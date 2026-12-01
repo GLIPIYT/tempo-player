@@ -228,6 +228,7 @@ export default function YearRecapExperience({
                 style={{ '--chart-value': point.seconds } as CSSProperties}>
                 <span aria-hidden="true" className="yr-chart-track"><i /></span>
                 <span aria-hidden="true">{monthName(index, 'short').replace(/\.$/, '')}</span>
+                {design === 'snow' && <strong aria-hidden="true">{time(point.seconds)}</strong>}
               </button>)}
             </div>
           </div>}
