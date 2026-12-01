@@ -19,12 +19,17 @@ interface UpdateDialogState {
 }
 
 /** Finds an update once per launch, or opens the same version browser after installation. */
-export default function UpdateWatcher() {
+export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) => void }) {
   const [dialog, setDialog] = useState<UpdateDialogState | null>(null)
+  const [checked, setChecked] = useState(false)
+
+  useEffect(() => {
+    if (checked && !dialog) onReady(true)
+  }, [checked, dialog, onReady])
 
   useEffect(() => {
     let cancelled = false
-    void (async () => {
+    const check = async () => {
       let current: string
       try {
         current = await appVersion()
@@ -61,7 +66,10 @@ export default function UpdateWatcher() {
         release => release.assetUrl !== null && !skipped.has(release.version),
       )
       if (candidate) setDialog({ releases, initialVersion: candidate.version, currentVersion: current })
-    })()
+    }
+    // Keep later startup offers blocked until we know whether the update
+    // dialog will open. A dismissed post-install dialog releases them too.
+    void check().finally(() => { if (!cancelled) setChecked(true) })
     return () => { cancelled = true }
   }, [])
 

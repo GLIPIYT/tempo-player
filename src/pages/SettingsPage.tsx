@@ -26,6 +26,7 @@ import {
   RotateCcw,
   ScanLine as ScanIcon,
   SlidersHorizontal,
+  Snowflake,
   Trash2,
   Type,
   Volume2,
@@ -1547,6 +1548,17 @@ export default function SettingsPage() {
               display={`${settings.background.blurPx}px`}
               onChange={(blurPx) => update({ background: { blurPx } })}
             />
+          </Card>
+          <Card defaultOpen title={t('Snowfall')} icon={Snowflake}>
+            <div className="set-row">
+              <span className="set-row-label">{t('Falling snow')}</span>
+              <SettingsSwitch checked={settings.background.snowfall} label={t('Falling snow')}
+                onClick={() => update({ background: { snowfall: !settings.background.snowfall } })} />
+            </div>
+            <CommitSlider label={t('Snow opacity')} min={0} max={100} step={1}
+              value={settings.background.snowOpacityPct} format={(value) => `${value}%`}
+              onCommit={(snowOpacityPct) => update({ background: { snowOpacityPct } })}
+              disabled={!settings.background.snowfall} />
           </Card>
           <Card title={t('Search for background images')} icon={Image}>
             <BackgroundSearchPanel

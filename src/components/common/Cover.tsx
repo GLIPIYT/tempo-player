@@ -154,7 +154,7 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, onSour
         src={cacheRetry?.toString() ?? url}
         alt=""
         loading={loading}
-        fetchPriority={fetchPriority}
+        {...{ fetchpriority: fetchPriority }}
         decoding="async"
         draggable={false}
         onError={() => {

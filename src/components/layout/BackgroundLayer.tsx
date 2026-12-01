@@ -1,6 +1,7 @@
 import { useEffect, type CSSProperties } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { useSettings } from '../../state/settings'
+import Snowfall from './Snowfall'
 
 function colorLuminance(color: string): number | null {
   const hex = color.match(/^#([\da-f]{3}|[\da-f]{6})$/i)
@@ -199,17 +200,21 @@ export default function BackgroundLayer() {
     }
   }, [bg.path, bg.dimPct, settings.theme])
 
-  if (bg.path === null) return null
+  const snowVisible = bg.snowfall && bg.snowOpacityPct > 0
+  if (!bg.path && !snowVisible) return null
   return (
     <div className="bg-layer" aria-hidden="true">
-      <div
-        className="bg-layer-img"
-        style={{
-          backgroundImage: `url("${convertFileSrc(bg.path)}")`,
-          filter: bg.blurPx > 0 ? `blur(${bg.blurPx}px)` : undefined,
-        }}
-      />
-      <div className="bg-layer-dim" style={{ '--wallpaper-dim': bg.dimPct / 100 } as CSSProperties} />
+      {bg.path && <>
+        <div
+          className="bg-layer-img"
+          style={{
+            backgroundImage: `url("${convertFileSrc(bg.path)}")`,
+            filter: bg.blurPx > 0 ? `blur(${bg.blurPx}px)` : undefined,
+          }}
+        />
+        <div className="bg-layer-dim" style={{ '--wallpaper-dim': bg.dimPct / 100 } as CSSProperties} />
+      </>}
+      {snowVisible && <Snowfall opacity={bg.snowOpacityPct} />}
     </div>
   )
 }

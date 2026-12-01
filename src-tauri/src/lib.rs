@@ -244,6 +244,7 @@ pub fn run() {
             commands::get_analytics,
             commands::get_history,
             commands::get_listening_period,
+            commands::get_year_recap,
             commands::clear_history,
             commands::get_covers_cache_info,
             commands::clear_covers_cache,

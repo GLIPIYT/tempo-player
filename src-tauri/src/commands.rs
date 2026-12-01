@@ -1336,6 +1336,17 @@ pub async fn get_listening_period(
 }
 
 #[tauri::command]
+pub async fn get_year_recap(
+    state: State<'_, AppState>,
+    boundaries: Vec<i64>,
+) -> Result<crate::models::YearRecapStats, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.get_year_recap(&boundaries))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub fn clear_history(state: State<'_, AppState>) -> Result<u32, String> {
     state.db.clear_history()
 }

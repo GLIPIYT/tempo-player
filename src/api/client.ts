@@ -20,6 +20,7 @@ import type {
   LibraryFolder,
   LrclibPublishRequest,
   ListeningPeriodStats,
+  YearRecapStats,
   ListeningScope,
   LyricsOverride,
   OnlineLyricsCandidateData,
@@ -288,6 +289,8 @@ export const api = {
       ...(referenceBefore === undefined ? {} : { referenceBefore }),
       ...(scope ? { scope } : {}),
     }),
+  getYearRecap: (boundaries: number[]) =>
+    invoke<YearRecapStats>('get_year_recap', { boundaries }),
 
   setTaskbarProgress: (position: number, duration: number, playing: boolean) =>
     invoke<void>('set_taskbar_progress', { position, duration, playing }),

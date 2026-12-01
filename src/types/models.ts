@@ -376,6 +376,16 @@ export interface ListeningScope {
   id: number
 }
 
+export interface YearRecapStats {
+  totalListenedSec: number
+  plays: number
+  uniqueTracks: number
+  uniqueArtists: number
+  months: ListeningPeriodBucket[]
+  topTracks: ListeningPeriodTopTrack[]
+  topArtists: ListeningPeriodTopArtist[]
+}
+
 export interface StatsSummary {
   totalMinutes: number
   plays: number

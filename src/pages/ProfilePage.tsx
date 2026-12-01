@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { BarChart3, CheckCircle2, ChevronRight, Clock3, ImagePlus, ListMusic, Music2, Pencil, Play, Plus, User, Users } from 'lucide-react'
+import { BarChart3, CheckCircle2, ChevronRight, Clock3, ImagePlus, ListMusic, Music2, Pencil, Play, Plus, Snowflake, User, Users } from 'lucide-react'
 import { api } from '../api/client'
 import { useAsync } from '../hooks/useAsync'
 import { useLibraryVersion } from '../hooks/useLibraryVersion'
@@ -20,6 +20,7 @@ import { createProfileEntityMenus } from '../features/profile/entityMenus'
 import { bumpLibraryVersion } from '../utils/libraryVersion'
 import { playlistDisplayName } from '../utils/playlists'
 import { historyDialogState } from '../features/listening-history/dialogState'
+import { getRecapSeason, openYearRecap, useRecapYear } from '../features/year-recap/season'
 import './profile-page.css'
 
 function localeFor(lang: 'ru' | 'en'): string {
@@ -47,6 +48,7 @@ export default function ProfilePage() {
   const t = useT()
   const version = useLibraryVersion()
   const lang = resolveLang(settings.lang)
+  const recapYear = useRecapYear()
   const [range, setRange] = useState<30 | 365>(365)
   const [editingName, setEditingName] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
@@ -157,7 +159,14 @@ export default function ProfilePage() {
         {headerArtwork && <div className="pf-passport-glow" aria-hidden="true"><Cover path={headerArtwork} label="" size={256} fetchPriority="low" thumbnailOnly /></div>}
         <div className="pf-identity">
           <span className="pf-kicker">{t('Profile')}</span>
-          {editingName ? <form className="pf-name-form" onSubmit={event => { event.preventDefault(); saveName() }}><input className="text-input" autoFocus value={nameDraft} aria-label={t('What should we call you?')} placeholder={t('What should we call you?')} maxLength={32} onChange={event => setNameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setEditingName(false) }} /><button type="submit" className="icon-btn" aria-label={t('Save')}><CheckCircle2 size={21} /></button></form> : <h1><button onClick={() => { setNameDraft(nickname ?? ''); setEditingName(true) }}>{nickname ?? t('Your profile')}<Pencil size={18} /></button></h1>}
+          {editingName ? <form className="pf-name-form" onSubmit={event => { event.preventDefault(); saveName() }}><input className="text-input" autoFocus value={nameDraft} aria-label={t('What should we call you?')} placeholder={t('What should we call you?')} maxLength={32} onChange={event => setNameDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setEditingName(false) }} /><button type="submit" className="icon-btn" aria-label={t('Save')}><CheckCircle2 size={21} /></button></form> : <div className="pf-name-row">
+            <h1><button onClick={() => { setNameDraft(nickname ?? ''); setEditingName(true) }}>{nickname ?? t('Your profile')}<Pencil size={18} /></button></h1>
+            {recapYear !== null && <button type="button" className="pf-year-recap"
+              title={t('Year in review')} aria-label={t('Year in review')} onClick={() => {
+                const eligible = getRecapSeason(new Date())
+                if (eligible) openYearRecap(eligible.recapYear)
+              }}><Snowflake size={20} /></button>}
+          </div>}
           <p>{t('Your music in numbers')}</p>
         </div>
         <button className="pf-avatar" title={t('Change avatar')} disabled={avatarBusy} onClick={() => void changeAvatar()}>

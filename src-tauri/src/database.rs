@@ -3879,7 +3879,36 @@ impl Db {
     ) -> Result<ListeningPeriodStats, String> {
         validate_listening_period_boundaries(boundaries)?;
         validate_listening_period_reference(boundaries, reference_before)?;
-        self.with_conn(|conn| fetch_listening_period(conn, boundaries, reference_before, scope))
+        let track_limit = if matches!(scope, Some(crate::models::ListeningScope::Artist(_))) { 6 } else { 3 };
+        self.with_conn(|conn| {
+            fetch_listening_period(conn, boundaries, reference_before, scope, (track_limit, 1))
+                .map(|report| report.period)
+        })
+    }
+
+    pub fn get_year_recap(&self, boundaries: &[i64]) -> Result<crate::models::YearRecapStats, String> {
+        const DAY: i64 = 24 * 60 * 60;
+        if boundaries.len() != 13 {
+            return Err("year recap requires 13 month boundaries".into());
+        }
+        validate_listening_boundaries(boundaries)?;
+        if boundaries.windows(2).any(|range| !(27 * DAY..=32 * DAY).contains(&(range[1] - range[0])))
+            || !(364 * DAY..=367 * DAY).contains(&(boundaries[12] - boundaries[0]))
+        {
+            return Err("invalid year recap month boundaries".into());
+        }
+        self.with_conn(|conn| {
+            let report = fetch_listening_period(conn, boundaries, None, None, (7, 4))?;
+            Ok(crate::models::YearRecapStats {
+                total_listened_sec: report.period.total_listened_sec,
+                plays: report.period.plays,
+                unique_tracks: report.period.unique_tracks,
+                unique_artists: report.unique_artists,
+                months: report.period.buckets,
+                top_tracks: report.period.top_tracks,
+                top_artists: report.top_artists,
+            })
+        })
     }
 
     pub fn clear_history(&self) -> Result<u32, String> {
@@ -4702,7 +4731,7 @@ struct ListeningPeriodRank {
     play_count: i64,
 }
 
-fn validate_listening_period_boundaries(boundaries: &[i64]) -> Result<(), String> {
+fn validate_listening_boundaries(boundaries: &[i64]) -> Result<(), String> {
     if !(2..=LISTENING_PERIOD_MAX_BUCKETS + 1).contains(&boundaries.len()) {
         return Err("listening period requires between 2 and 33 boundaries".to_string());
     }
@@ -4715,6 +4744,11 @@ fn validate_listening_period_boundaries(boundaries: &[i64]) -> Result<(), String
     if boundaries.windows(2).any(|window| window[0] >= window[1]) {
         return Err("listening period boundaries must be strictly increasing".to_string());
     }
+    Ok(())
+}
+
+fn validate_listening_period_boundaries(boundaries: &[i64]) -> Result<(), String> {
+    validate_listening_boundaries(boundaries)?;
     let span = boundaries[boundaries.len() - 1] - boundaries[0];
     if span > LISTENING_PERIOD_MAX_SPAN_SECS {
         return Err("listening period cannot span more than 32 days".to_string());
@@ -4755,14 +4789,20 @@ fn compare_listening_period_ranks(
         .then_with(|| a.0.cmp(&b.0))
 }
 
+struct ListeningPeriodReport {
+    period: ListeningPeriodStats,
+    unique_artists: i64,
+    top_artists: Vec<ListeningPeriodTopArtist>,
+}
+
 fn fetch_listening_period(
     conn: &Connection,
     boundaries: &[i64],
     reference_before: Option<i64>,
     scope: Option<crate::models::ListeningScope>,
-) -> Result<ListeningPeriodStats, String> {
+    (track_limit, artist_limit): (usize, usize),
+) -> Result<ListeningPeriodReport, String> {
     use crate::models::ListeningScope;
-    let track_limit = if matches!(scope, Some(ListeningScope::Artist(_))) { 6 } else { 3 };
     let (filter, entity_id) = match scope {
         Some(ListeningScope::Track(id)) => ("AND t.id = ?", Some(id)),
         Some(ListeningScope::Artist(id)) => ("AND t.artist_id = ?", Some(id)),
@@ -4876,11 +4916,13 @@ fn fetch_listening_period(
     }
     let top_track = top_tracks.first().cloned();
 
+    let unique_artists = i64::try_from(artist_ranks.len()).unwrap_or(i64::MAX);
     let mut ranked_artists: Vec<_> = artist_ranks.into_iter().collect();
     ranked_artists.sort_by(compare_listening_period_ranks);
-    let top_artist = if let Some((artist_id, rank)) = ranked_artists.first().copied() {
+    let mut top_artists = Vec::with_capacity(ranked_artists.len().min(artist_limit));
+    for (artist_id, rank) in ranked_artists.into_iter().take(artist_limit) {
         let sql = format!("SELECT {} FROM artists ar WHERE ar.id = ?1", ARTIST_COLUMNS);
-        conn.query_row(&sql, params![artist_id], |row| {
+        if let Some(artist) = conn.query_row(&sql, params![artist_id], |row| {
             Ok(ListeningPeriodTopArtist {
                 artist: map_artist(row)?,
                 listened_sec: rank.listened_sec,
@@ -4888,10 +4930,10 @@ fn fetch_listening_period(
             })
         })
         .optional()
-        .map_err(db_err)?
-    } else {
-        None
-    };
+        .map_err(db_err)? {
+            top_artists.push(artist);
+        }
+    }
 
     let previous_active_at = if let Some(reference) = reference_before {
         conn.query_row(
@@ -4905,7 +4947,7 @@ fn fetch_listening_period(
         None
     };
 
-    Ok(ListeningPeriodStats {
+    let period = ListeningPeriodStats {
         from: boundaries[0],
         to: boundaries[boundaries.len() - 1],
         previous_active_at,
@@ -4921,7 +4963,12 @@ fn fetch_listening_period(
         buckets,
         top_tracks,
         top_track,
-        top_artist,
+        top_artist: top_artists.first().cloned(),
+    };
+    Ok(ListeningPeriodReport {
+        period,
+        unique_artists,
+        top_artists,
     })
 }
 
@@ -6238,6 +6285,37 @@ mod tests {
             .map_err(db_err)
         })
         .unwrap();
+    }
+
+    #[test]
+    fn year_recap_groups_by_calendar_month_and_ranks_the_whole_year() {
+        let (db, dir) = test_db("year_recap");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let alpha = seed_track(&db, folder.id, &fixture_file(&dir, "alpha.mp3"), "First", "Alpha", None, 180.0);
+        let beta = seed_track(&db, folder.id, &fixture_file(&dir, "beta.mp3"), "Second", "Beta", None, 180.0);
+        let first = 1_767_225_600; // 2026-01-01 00:00 UTC
+        let mut edges = vec![first];
+        for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+            edges.push(edges.last().unwrap() + days * 86_400);
+        }
+        insert_period_history(&db, alpha, first - 1, Some(99.0), true);
+        insert_period_history(&db, alpha, first, Some(40.0), true);
+        insert_period_history(&db, beta, edges[5], Some(50.0), true);
+        insert_period_history(&db, alpha, edges[11], Some(30.0), false);
+        insert_period_history(&db, beta, edges[12], Some(99.0), true);
+
+        assert!(db.get_listening_period(&edges, None).is_err());
+        assert!(db.get_year_recap(&edges[..12]).is_err());
+        let recap = db.get_year_recap(&edges).unwrap();
+        assert_eq!((recap.plays, recap.unique_tracks, recap.unique_artists), (3, 2, 2));
+        assert_eq!(recap.total_listened_sec, 120.0);
+        assert_eq!(recap.months.len(), 12);
+        assert_eq!(recap.months[0].listened_sec, 40.0);
+        assert_eq!(recap.months[1].plays, 0);
+        assert_eq!(recap.months[5].listened_sec, 50.0);
+        assert_eq!(recap.months[11].listened_sec, 30.0);
+        assert_eq!(recap.top_tracks[0].track.id, alpha);
+        assert_eq!(recap.top_artists[0].artist.name, "Alpha");
     }
 
     #[test]

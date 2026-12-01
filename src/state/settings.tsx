@@ -97,6 +97,8 @@ export interface AppSettings {
     path: string | null
     dimPct: number
     blurPx: number
+    snowfall: boolean
+    snowOpacityPct: number
   }
   player: {
     waveform: boolean
@@ -189,7 +191,7 @@ export const defaultSettings: AppSettings = {
     progressClipToText: true,
   },
   font: { family: null, importedPath: null, sizePx: 13, uiScalePct: 100 },
-  background: { path: null, dimPct: 45, blurPx: 0 },
+  background: { path: null, dimPct: 45, blurPx: 0, snowfall: false, snowOpacityPct: 55 },
   player: { waveform: false, cacheWaveforms: false, companionEnabled: false, barStyle: 'classic' },
   sidebar: { grouped: true },
   // off by default: an always-on-top window appearing unprompted after an
@@ -342,6 +344,15 @@ type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? Partial<T[K]> : T
 
 type SettingsPatch = Omit<DeepPartial<AppSettings>, 'theme'> & { theme?: ActiveTheme }
 
+function normalizeBackground(background: AppSettings['background']): AppSettings['background'] {
+  const opacity = background.snowOpacityPct
+  return {
+    ...background,
+    snowfall: background.snowfall === true,
+    snowOpacityPct: Number.isFinite(opacity) ? Math.min(100, Math.max(0, Math.round(opacity))) : defaultSettings.background.snowOpacityPct,
+  }
+}
+
 /**
  * The current settings, mirrored at module level for the handful of places
  * that are not components - the player's track resolution and the provider
@@ -377,7 +388,7 @@ export function loadSettings(): AppSettings {
       },
       lyrics: normalizeLyrics(parsed.lyrics ?? {}),
       font: { ...defaultSettings.font, ...parsed.font },
-      background: { ...defaultSettings.background, ...parsed.background },
+      background: normalizeBackground({ ...defaultSettings.background, ...parsed.background }),
       player: {
         ...defaultSettings.player,
         ...parsed.player,
@@ -454,7 +465,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       },
       lyrics: normalizeLyrics({ ...prev.lyrics, ...patch.lyrics }),
       font: { ...prev.font, ...patch.font },
-      background: { ...prev.background, ...patch.background },
+      background: patch.background ? normalizeBackground({ ...prev.background, ...patch.background }) : prev.background,
       player: { ...prev.player, ...patch.player },
       sidebar: { ...prev.sidebar, ...patch.sidebar },
       miniPlayer: {

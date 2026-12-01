@@ -27,6 +27,24 @@
 .pf-passport-glow > .cover { width: 100% !important; height: 100% !important; object-fit: cover; }
 .pf-kicker { font-size: 10px; color: var(--text-muted); }
 .pf-identity { min-width: 0; }
+.pf-name-row { display: flex; align-items: center; gap: 8px; }
+.pf-name-row h1 { min-width: 0; }
+.pf-year-recap {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 10px;
+  color: var(--accent-strong, var(--accent));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  transition: background-color .18s ease, box-shadow .18s ease;
+}
+.pf-year-recap:hover {
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 26%, transparent);
+}
 .pf-identity h1 { margin: 8px 0 11px; font-size: clamp(36px, 5cqw, 62px); line-height: 1.08; letter-spacing: -.04em; }
 .pf-identity h1 > button { display: inline-flex; align-items: center; gap: 14px; text-align: left; overflow-wrap: anywhere; font: inherit; }
 .pf-identity h1 svg { color: var(--text-muted); opacity: 0; transition: opacity 150ms; }

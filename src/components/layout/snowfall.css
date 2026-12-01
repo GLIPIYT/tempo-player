@@ -1,0 +1,74 @@
+.snowfall {
+  --snow-color: #e9f4ff;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--snow-opacity, .55);
+}
+
+:is(html[data-theme-mode='light']:not(.has-bg), html[data-bright-wallpaper='true']) .bg-layer .snowfall {
+  --snow-color: #7d91b5;
+}
+
+.snowfall-layer {
+  position: absolute;
+  inset: calc(-1 * var(--snow-height)) -13px 0;
+  background-size: var(--snow-width) var(--snow-height);
+  animation: snowfall-descent var(--snow-duration) linear infinite;
+}
+
+.snowfall-far {
+  --snow-width: 290px;
+  --snow-height: 340px;
+  --snow-duration: 27s;
+  opacity: .46;
+  background-image:
+    radial-gradient(circle at 8% 17%, var(--snow-color) .8px, transparent 1.4px),
+    radial-gradient(circle at 68% 7%, var(--snow-color) 1px, transparent 1.6px),
+    radial-gradient(circle at 42% 25%, var(--snow-color) 1px, transparent 1.7px),
+    radial-gradient(circle at 88% 40%, var(--snow-color) .8px, transparent 1.5px),
+    radial-gradient(circle at 15% 47%, var(--snow-color) 1px, transparent 1.8px),
+    radial-gradient(circle at 57% 63%, var(--snow-color) .9px, transparent 1.6px),
+    radial-gradient(circle at 79% 81%, var(--snow-color) 1.1px, transparent 1.8px),
+    radial-gradient(circle at 30% 89%, var(--snow-color) 1px, transparent 1.8px);
+}
+
+.snowfall-middle {
+  --snow-width: 383px;
+  --snow-height: 437px;
+  --snow-duration: 23s;
+  opacity: .67;
+  animation-delay: -8s;
+  background-image:
+    radial-gradient(circle at 52% 12%, var(--snow-color) 1.2px, transparent 2.2px),
+    radial-gradient(circle at 19% 34%, var(--snow-color) 1.1px, transparent 1.8px),
+    radial-gradient(circle at 77% 42%, var(--snow-color) 1.3px, transparent 2px),
+    radial-gradient(circle at 39% 69%, var(--snow-color) 1.4px, transparent 2px),
+    radial-gradient(circle at 90% 86%, var(--snow-color) 1px, transparent 1.7px),
+    radial-gradient(circle at 11% 93%, var(--snow-color) 1.4px, transparent 2px);
+}
+
+.snowfall-near {
+  --snow-width: 507px;
+  --snow-height: 513px;
+  --snow-duration: 20s;
+  opacity: .86;
+  animation-delay: -13s;
+  background-image:
+    radial-gradient(circle at 88% 16%, var(--snow-color) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 27% 30%, var(--snow-color) 1.7px, transparent 3.2px),
+    radial-gradient(circle at 64% 59%, var(--snow-color) 1.7px, transparent 2.7px),
+    radial-gradient(circle at 14% 80%, var(--snow-color) 1.8px, transparent 3px);
+}
+
+@keyframes snowfall-descent {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(12px, calc(var(--snow-height) * .25)); }
+  75% { transform: translate(-12px, calc(var(--snow-height) * .75)); }
+  100% { transform: translate(0, var(--snow-height)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snowfall-layer { animation: none; }
+}

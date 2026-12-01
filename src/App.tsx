@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import PageOutlet from './app/PageOutlet'
 import AppBackgroundEffects from './app/AppBackgroundEffects'
 import Sidebar from './components/layout/Sidebar'
@@ -5,6 +6,7 @@ import TopBar from './components/layout/TopBar'
 import PlayerBar from './components/layout/PlayerBar'
 import TitleBar from './components/layout/TitleBar'
 import ListeningHistoryHost from './features/listening-history/ListeningHistoryHost'
+import YearRecapHost from './features/year-recap/YearRecapHost'
 import Onboarding from './components/onboarding/Onboarding'
 import PresenceBridge from './components/integration/PresenceBridge'
 import LyricsAnalysisBridge from './components/integration/LyricsAnalysisBridge'
@@ -30,6 +32,7 @@ import './styles/collections.css'
 import './styles/home.css'
 
 function Shell() {
+  const [updatesReady, setUpdatesReady] = useState(false)
   return (
     <>
       <div className="app-root">
@@ -50,7 +53,7 @@ function Shell() {
         <MiniPlayerBridge />
         <SystemBridge />
         <LoudnessBridge />
-        <UpdateWatcher />
+        <UpdateWatcher onReady={setUpdatesReady} />
         <CacheToasts />
         <CacheChoiceDialog />
         <CacheArtistDialog />
@@ -67,6 +70,7 @@ function Shell() {
       <Onboarding />
       <ContextMenuHost />
       <ListeningHistoryHost />
+      <YearRecapHost updatesReady={updatesReady} />
     </>
   )
 }

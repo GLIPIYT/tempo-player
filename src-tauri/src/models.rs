@@ -363,6 +363,18 @@ pub struct ListeningPeriodStats {
     pub top_artist: Option<ListeningPeriodTopArtist>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearRecapStats {
+    pub total_listened_sec: f64,
+    pub plays: i64,
+    pub unique_tracks: i64,
+    pub unique_artists: i64,
+    pub months: Vec<ListeningPeriodBucket>,
+    pub top_tracks: Vec<ListeningPeriodTopTrack>,
+    pub top_artists: Vec<ListeningPeriodTopArtist>,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "camelCase")]
 pub enum ListeningScope {
