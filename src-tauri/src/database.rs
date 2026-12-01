@@ -3899,6 +3899,10 @@ impl Db {
         }
         self.with_conn(|conn| {
             let report = fetch_listening_period(conn, boundaries, None, None, (7, 4))?;
+            let patterns = year_listening_patterns(
+                conn, boundaries[0], boundaries[12], report.period.total_listened_sec,
+                report.top_artists.first().map(|rank| rank.artist.id),
+            )?;
             Ok(crate::models::YearRecapStats {
                 total_listened_sec: report.period.total_listened_sec,
                 plays: report.period.plays,
@@ -3907,6 +3911,10 @@ impl Db {
                 months: report.period.buckets,
                 top_tracks: report.period.top_tracks,
                 top_artists: report.top_artists,
+                top_genres: patterns.genres,
+                replay_track: patterns.replay,
+                cover_plays: patterns.cover_plays,
+                leading_artist_genre: patterns.artist_genre,
             })
         })
     }
@@ -4970,6 +4978,141 @@ fn fetch_listening_period(
         unique_artists,
         top_artists,
     })
+}
+
+struct YearListeningPatterns {
+    genres: Vec<crate::models::YearRecapTopGenre>,
+    artist_genre: Option<crate::models::YearRecapTopGenre>,
+    replay: Option<ListeningPeriodTopTrack>,
+    cover_plays: i64,
+}
+
+fn recap_genres(raw: &str) -> HashSet<String> {
+    raw.split([',', ';', '|'])
+        .filter_map(|part| {
+            let label = part.to_lowercase().replace(['-', '–', '—', '_'], " ").replace('ё', "е");
+            let words = label.split_whitespace().collect::<Vec<_>>().join(" ");
+            let name = match words.as_str() {
+                "" | "unknown" | "none" | "other" | "music" | "неизвестно" | "музыка" => return None,
+                "hiphop" | "hip hop" | "hip hop/rap" | "hip hop & rap" | "хип хоп" => "Hip-hop",
+                "indie rock" | "инди рок" => "Indie Rock",
+                "alternative rock" | "alt rock" | "альтернативный рок" => "Alternative Rock",
+                "rnb" | "r&b" | "r&b/soul" | "r&b & soul" => "R&B",
+                "drum and bass" | "drum & bass" | "drum n bass" | "drum bass" | "dnb" => "Drum & Bass",
+                "lofi" | "lo fi" => "Lo-fi",
+                _ => words.as_str(),
+            };
+            Some(name.to_string())
+        })
+        .collect()
+}
+
+fn has_explicit_cover_marker(title: &str) -> bool {
+    let title = title.to_lowercase();
+    title.split(['(', '[', '{']).skip(1).any(|segment| {
+        let Some((marker, _)) = segment.split_once([')', ']', '}']) else { return false };
+        let marker = marker.trim();
+        matches!(marker, "cover" | "кавер") || marker.starts_with("cover by ") || marker.starts_with("кавер на ")
+    })
+}
+
+fn year_listening_patterns(
+    conn: &Connection,
+    start: i64,
+    end: i64,
+    total_seconds: f64,
+    leading_artist_id: Option<i64>,
+) -> Result<YearListeningPatterns, String> {
+    use crate::models::YearRecapTopGenre;
+    let mut genres = HashMap::<String, YearRecapTopGenre>::new();
+    let mut artist_genres = HashMap::<String, YearRecapTopGenre>::new();
+    let mut artist_seconds = 0.0;
+    let mut cover_plays = 0i64;
+    let mut replay = None;
+    {
+        let mut stmt = conn.prepare(
+            "SELECT h.track_id, t.genre, t.title, COUNT(*),
+                    SUM(CASE WHEN h.listened_sec >= 0 AND h.listened_sec <= ?3 THEN h.listened_sec ELSE 0 END),
+                    t.artist_id
+             FROM listening_history h JOIN tracks t ON t.id = h.track_id
+             WHERE h.played_at >= ?1 AND h.played_at < ?2
+             GROUP BY h.track_id
+             ORDER BY 4 DESC, 5 DESC, h.track_id ASC",
+        ).map_err(db_err)?;
+        let mut rows = stmt.query(params![start, end, f64::MAX]).map_err(db_err)?;
+        while let Some(row) = rows.next().map_err(db_err)? {
+            let id: i64 = row.get(0).map_err(db_err)?;
+            let genre: Option<String> = row.get(1).map_err(db_err)?;
+            let title: String = row.get(2).map_err(db_err)?;
+            let plays: i64 = row.get(3).map_err(db_err)?;
+            let seconds = row.get::<_, f64>(4).map_err(db_err)?.min(f64::MAX);
+            let artist_id: Option<i64> = row.get(5).map_err(db_err)?;
+            let leading_artist = leading_artist_id.is_some() && artist_id == leading_artist_id;
+            replay.get_or_insert((id, plays, seconds));
+            if has_explicit_cover_marker(&title) {
+                cover_plays = cover_plays.saturating_add(plays);
+            }
+            if leading_artist {
+                add_listening_seconds(&mut artist_seconds, seconds);
+            }
+            if seconds <= 0.0 { continue; }
+            let tags = genre.as_deref().map(recap_genres).unwrap_or_default();
+            if tags.is_empty() { continue; }
+            let seconds_per_tag = seconds / tags.len() as f64;
+            for genre in tags {
+                if leading_artist {
+                    record_year_genre(&mut artist_genres, genre.clone(), plays, seconds_per_tag);
+                }
+                record_year_genre(&mut genres, genre, plays, seconds_per_tag);
+            }
+        }
+    }
+
+    let mut genres = rank_year_genres(genres, total_seconds);
+    genres.truncate(8);
+    let artist_genre = rank_year_genres(artist_genres, artist_seconds)
+        .into_iter().find(|genre| genre.unique_tracks >= 2 && genre.plays >= 3);
+
+    let replay = match replay {
+        Some((id, play_count, listened_sec)) => {
+            let sql = format!("SELECT {} FROM {} WHERE t.id = ?1", TRACK_COLUMNS, TRACK_FROM);
+            conn.query_row(&sql, params![id], |row| {
+                Ok(ListeningPeriodTopTrack { track: map_track_at(row, 0)?, listened_sec, play_count })
+            }).optional().map_err(db_err)?
+        }
+        None => None,
+    };
+    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays })
+}
+
+fn record_year_genre(
+    genres: &mut HashMap<String, crate::models::YearRecapTopGenre>,
+    genre: String,
+    plays: i64,
+    seconds: f64,
+) {
+    let entry = genres.entry(genre.clone()).or_insert(crate::models::YearRecapTopGenre {
+        genre, listened_sec: 0.0, plays: 0, unique_tracks: 0, share_pct: 0.0,
+    });
+    add_listening_seconds(&mut entry.listened_sec, seconds);
+    entry.plays = entry.plays.saturating_add(plays);
+    entry.unique_tracks += 1;
+}
+
+fn rank_year_genres(
+    genres: HashMap<String, crate::models::YearRecapTopGenre>,
+    total_seconds: f64,
+) -> Vec<crate::models::YearRecapTopGenre> {
+    let mut genres: Vec<_> = genres.into_values().filter(|genre| genre.listened_sec > 0.0).collect();
+    for genre in &mut genres {
+        genre.share_pct = (genre.listened_sec / total_seconds.max(f64::EPSILON) * 100.0).min(100.0);
+    }
+    genres.sort_by(|a, b| {
+        b.listened_sec.total_cmp(&a.listened_sec)
+            .then_with(|| b.plays.cmp(&a.plays))
+            .then_with(|| a.genre.cmp(&b.genre))
+    });
+    genres
 }
 
 fn fetch_history_entries(
@@ -6291,8 +6434,13 @@ mod tests {
     fn year_recap_groups_by_calendar_month_and_ranks_the_whole_year() {
         let (db, dir) = test_db("year_recap");
         let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
-        let alpha = seed_track(&db, folder.id, &fixture_file(&dir, "alpha.mp3"), "First", "Alpha", None, 180.0);
-        let beta = seed_track(&db, folder.id, &fixture_file(&dir, "beta.mp3"), "Second", "Beta", None, 180.0);
+        let alpha = seed_track(&db, folder.id, &fixture_file(&dir, "alpha.mp3"), "First [Cover]", "Alpha", None, 180.0);
+        let beta = seed_track(&db, folder.id, &fixture_file(&dir, "beta.mp3"), "Take Cover", "Beta", None, 180.0);
+        db.with_conn(|conn| {
+            conn.execute("UPDATE tracks SET genre = ?1 WHERE id = ?2", params!["INDIE-ROCK; Hip Hop/Rap; hip-hop", alpha]).map_err(db_err)?;
+            conn.execute("UPDATE tracks SET genre = ?1 WHERE id = ?2", params!["indie rock", beta]).map_err(db_err)?;
+            Ok(())
+        }).unwrap();
         let first = 1_767_225_600; // 2026-01-01 00:00 UTC
         let mut edges = vec![first];
         for days in [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
@@ -6316,6 +6464,23 @@ mod tests {
         assert_eq!(recap.months[11].listened_sec, 30.0);
         assert_eq!(recap.top_tracks[0].track.id, alpha);
         assert_eq!(recap.top_artists[0].artist.name, "Alpha");
+        assert_eq!(recap.replay_track.unwrap().track.id, alpha);
+        assert_eq!(recap.cover_plays, 2);
+        assert_eq!(recap.top_genres.len(), 2);
+        assert_eq!(recap.top_genres[0].genre, "Indie Rock");
+        assert_eq!(recap.top_genres[0].listened_sec, 85.0);
+        assert_eq!((recap.top_genres[0].plays, recap.top_genres[0].unique_tracks), (3, 2));
+        assert_eq!(recap.top_genres[1].genre, "Hip-hop");
+        assert_eq!(recap.top_genres[1].listened_sec, 35.0);
+        assert!(recap.leading_artist_genre.is_none());
+
+        let gamma = seed_track(&db, folder.id, &fixture_file(&dir, "gamma.mp3"), "Third", "Alpha", None, 180.0);
+        db.with_conn(|conn| conn.execute("UPDATE tracks SET genre = 'Indie Rock' WHERE id = ?1", [gamma]).map_err(db_err)).unwrap();
+        insert_period_history(&db, gamma, edges[11], Some(50.0), true);
+        let artist_genre = db.get_year_recap(&edges).unwrap().leading_artist_genre.unwrap();
+        assert_eq!(artist_genre.genre, "Indie Rock");
+        assert_eq!((artist_genre.plays, artist_genre.unique_tracks), (3, 2));
+        assert_eq!(artist_genre.listened_sec, 85.0);
     }
 
     #[test]

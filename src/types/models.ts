@@ -384,6 +384,18 @@ export interface YearRecapStats {
   months: ListeningPeriodBucket[]
   topTracks: ListeningPeriodTopTrack[]
   topArtists: ListeningPeriodTopArtist[]
+  topGenres: YearRecapTopGenre[]
+  replayTrack: ListeningPeriodTopTrack | null
+  coverPlays: number
+  leadingArtistGenre: YearRecapTopGenre | null
+}
+
+export interface YearRecapTopGenre {
+  genre: string
+  listenedSec: number
+  plays: number
+  uniqueTracks: number
+  sharePct: number
 }
 
 export interface StatsSummary {

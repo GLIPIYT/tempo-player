@@ -3,13 +3,19 @@ import { api } from '../../api/client'
 import { useAsync } from '../../hooks/useAsync'
 import { resolveLang } from '../../i18n'
 import { useSettings } from '../../state/settings'
-import YearRecapExperience, { type RecapLanguage, type RecapStoryData } from './YearRecapExperience'
+import YearRecapExperience, { type RecapStoryData, type RecapTrack } from './YearRecapExperience'
+import type { RecapLanguage } from './genreScenes'
+import type { ListeningPeriodTopTrack } from '../../types/models'
 
 interface Props {
   mode: 'invite' | 'story'
   recapYear: number
   onDismiss: () => void
   onAccept: () => void
+}
+
+function recapTrack({ track, playCount }: ListeningPeriodTopTrack): RecapTrack {
+  return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays: playCount }
 }
 
 function Story({ year, lang, until, onDismiss, onAccept }: {
@@ -30,12 +36,14 @@ function Story({ year, lang, until, onDismiss, onAccept }: {
     uniqueTracks: stats.uniqueTracks,
     uniqueArtists: stats.uniqueArtists,
     months: stats.months.map(month => ({ seconds: month.listenedSec, plays: month.plays })),
-    tracks: stats.topTracks.map(({ track, playCount }) => ({
-      title: track.title, artist: track.artistName, cover: track.coverPath, plays: playCount,
-    })),
+    tracks: stats.topTracks.map(recapTrack),
     artists: stats.topArtists.map(({ artist, playCount }) => ({
       name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
     })),
+    genres: stats.topGenres ?? [],
+    replayTrack: stats.replayTrack ? recapTrack(stats.replayTrack) : null,
+    coverPlays: stats.coverPlays,
+    leadingArtistGenre: stats.leadingArtistGenre,
   } : null
   return <YearRecapExperience mode="story" year={year} lang={lang} data={data} until={until}
     loading={report.loading} error={Boolean(report.error)} onRetry={report.reload} onDismiss={onDismiss} onAccept={onAccept} />

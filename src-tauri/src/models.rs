@@ -373,6 +373,20 @@ pub struct YearRecapStats {
     pub months: Vec<ListeningPeriodBucket>,
     pub top_tracks: Vec<ListeningPeriodTopTrack>,
     pub top_artists: Vec<ListeningPeriodTopArtist>,
+    pub top_genres: Vec<YearRecapTopGenre>,
+    pub replay_track: Option<ListeningPeriodTopTrack>,
+    pub cover_plays: i64,
+    pub leading_artist_genre: Option<YearRecapTopGenre>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearRecapTopGenre {
+    pub genre: String,
+    pub listened_sec: f64,
+    pub plays: i64,
+    pub unique_tracks: i64,
+    pub share_pct: f64,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
