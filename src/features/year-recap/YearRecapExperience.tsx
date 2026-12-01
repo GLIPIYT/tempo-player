@@ -1,8 +1,9 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { ArrowDownRight, ArrowLeft, ArrowRight, AudioLines, Headphones, Pause, Play, Repeat2, Snowflake, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, AudioLines, Headphones, Pause, Play, Repeat2, Snowflake, X } from 'lucide-react'
 import Cover from '../../components/common/Cover'
 import Snowfall from '../../components/layout/Snowfall'
 import { findGenreScene, normalizeSceneGenre, openScene, strongestGenre, type RecapGenre, type RecapLanguage } from './genreScenes'
+import { GenreMix, MonthTimeline } from './RecapCharts'
 import './yearRecap.css'
 
 export interface RecapTrack {
@@ -125,7 +126,6 @@ export default function YearRecapExperience({
   year, lang, mode, data, until, loading, error, onRetry, onDismiss, onAccept,
 }: Props) {
   const [chapter, setChapter] = useState(0)
-  const [month, setMonth] = useState<number | null>(null)
   const ru = lang === 'ru'
   const langIndex = ru ? 0 : 1
   const locale = ru ? 'ru-RU' : 'en'
@@ -139,18 +139,17 @@ export default function YearRecapExperience({
       (scene !== openScene && findGenreScene(track.genre) === scene))) ?? []
   const artwork = sceneTracks.length ? sceneTracks : data?.tracks ?? []
   const replay = data?.replayTrack ?? data?.tracks[0]
-  const replayAlternatives = (data?.tracks ?? []).filter(track => track.title !== replay?.title || track.artist !== replay?.artist)
+  const replayAlternatives = (data?.tracks ?? [])
+    .filter(track => track.title !== replay?.title || track.artist !== replay?.artist)
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, 3)
   const leadingArtist = data?.artists[0]
-  const peak = ready ? data.months.reduce((best, item, index) => item.seconds > data.months[best].seconds ? index : best, 0) : 0
-  const chosen = month ?? peak
   const count = (value: number) => value.toLocaleString(locale)
   const time = (seconds: number) => {
     if (seconds >= 3600) return `${(seconds / 3600).toLocaleString(locale, { maximumFractionDigits: 1 })} ${ru ? 'ч' : 'h'}`
     if (seconds >= 60) return `${count(Math.floor(seconds / 60))} ${ru ? 'мин' : 'min'}`
     return `${count(Math.floor(seconds))} ${ru ? 'с' : 's'}`
   }
-  const monthName = (index: number, style: 'long' | 'short') =>
-    new Intl.DateTimeFormat(locale, { month: style }).format(new Date(year, index, 1))
   const label = ru ? 'Итоги года' : 'Year in review'
   const chapterLabel = chapter === 0 && !genre ? (ru ? 'Твой год в музыке' : 'Your year in music') : chapters[chapter][langIndex]
   const genreName = genre?.genre ?? ''
@@ -188,79 +187,70 @@ export default function YearRecapExperience({
               <span className="yr-label"><AudioLines size={18} />{chapterLabel}</span>
               <h1 className="yr-headline" aria-live="polite">{genre ? genreName : ru ? 'Год на повторе' : 'A year on repeat'}</h1>
               <p>{scene.line[langIndex]}</p>
-              {genre ? <div className="yr-genre-meta">
-                <span><b>{time(genre.listenedSec)}</b>{ru ? 'в этом жанре' : 'in this genre'}</span>
-                <span><b>{count(genre.uniqueTracks)}</b>{ru ? 'разных треков' : 'different tracks'}</span>
-                {genre.sharePct >= 1 && <span><b>{count(Math.round(genre.sharePct))}%</b>{ru ? 'от времени с музыкой' : 'of your listening time'}</span>}
-              </div> : <div className="yr-genre-meta"><span><b>{time(data.seconds)}</b>{ru ? 'с музыкой за год' : 'listening this year'}</span></div>}
+              <p className="yr-genre-total"><b>{time(genre?.listenedSec ?? data.seconds)}</b>{' '}
+                {genre ? (ru ? 'в этом жанре' : 'in this genre') : (ru ? 'с музыкой за год' : 'listening this year')}
+              </p>
             </div>
             <GenreArt type={scene.art} tracks={artwork.filter(track => track.cover)} />
+            {genre && <GenreMix genres={data.genres} primary={genre} lang={lang} />}
             <CoverCorner tracks={data.tracks} lang={lang} />
           </div>}
 
           {chapter === 1 && <div className="yr-replay">
             {replay ? <>
-              <div className="yr-replay-sleeve">
-                <div className="yr-replay-disc" aria-hidden="true" />
-                <Artwork name={replay.title} path={replay.cover} size={328} />
-              </div>
-              <div className="yr-replay-copy">
+              <div className="yr-replay-stage">
+                {replay.cover && <div className="yr-replay-wash" aria-hidden="true"><Artwork name={replay.title} path={replay.cover} size={194} /></div>}
                 <span className="yr-label"><Repeat2 size={17} />{chapterLabel}</span>
-                <h1 className="yr-headline" aria-live="polite">{replay.title}</h1>
-                <p className="yr-performer">{replay.artist}</p>
-                <div className="yr-replay-count"><b>{count(replay.plays)}×</b><span>{ru ? 'столько раз трек звучал за год' : 'times this track played this year'}</span></div>
-                {replayAlternatives.length > 0 && <ul className="yr-track-others" aria-label={ru ? 'Другие любимые треки' : 'Other top tracks'}>
-                  {replayAlternatives.slice(0, 3).map((track, index) => <li key={index}>
-                    <Artwork name={track.title} path={track.cover} size={29} />
-                    <span>{track.title}</span><b>{count(track.plays)}×</b>
-                  </li>)}
-                </ul>}
+                <div className="yr-replay-sleeve"><div className="yr-replay-disc" aria-hidden="true" />
+                  <Artwork name={replay.title} path={replay.cover} size={328} />
+                </div>
+                <div className="yr-replay-count"><b>{count(replay.plays)}<i>×</i></b><span>{ru ? 'прослушиваний за год' : 'plays this year'}</span></div>
+                <div className="yr-replay-copy">
+                  <h1 className="yr-headline" aria-live="polite">{replay.title}</h1>
+                  {replay.artist && <p className="yr-performer">{replay.artist}</p>}
+                </div>
               </div>
+              {replayAlternatives.length > 0 && <div className="yr-replay-other">
+                <span>{ru ? 'Ещё на повторе' : 'Also on repeat'}</span>
+                <ul className="yr-track-others">
+                  {replayAlternatives.map((track, index) => <li key={index}
+                    style={{ '--track-share': `${Math.min(1, track.plays / Math.max(1, replay.plays)) * 100}%`, '--track-order': index } as CSSProperties}>
+                    <Artwork name={track.title} path={track.cover} size={34} />
+                    <span><strong title={track.title}>{track.title}</strong><i aria-hidden="true" /></span>
+                    <b>{count(track.plays)}×</b>
+                  </li>)}
+                </ul>
+              </div>}
             </> : <div className="yr-status"><h1>{chapterLabel}</h1><p>{ru ? 'Данные о треках недоступны.' : 'Track details are unavailable.'}</p></div>}
           </div>}
 
           {chapter === 2 && <div className="yr-artist">
             {leadingArtist ? <>
+              {leadingArtist.cover && <div className="yr-artist-portrait" aria-hidden="true">
+                <Artwork name={leadingArtist.name} path={leadingArtist.cover} size={488} />
+              </div>}
               <div className="yr-artist-copy">
                 <span className="yr-label"><Headphones size={17} />{chapterLabel}</span>
                 <h1 className="yr-headline" aria-live="polite">{leadingArtist.name}</h1>
-                <p>{ru ? 'С музыкой этого исполнителя ты провёл больше всего времени.' : 'You spent more listening time with this artist than any other.'}</p>
                 <div className="yr-artist-tally"><b>{count(leadingArtist.plays)}</b>{ru ? 'прослушиваний' : 'plays'}</div>
                 {data.leadingArtistGenre && <div className="yr-artist-genre">
                   <AudioLines size={17} />
-                  <span>{ru ? 'Больше всего с этим артистом звучал' : 'Your main genre with this artist'} <strong>{data.leadingArtistGenre.genre}</strong></span>
+                  <span>{ru ? 'Главный жанр с этим артистом' : 'Your main genre with this artist'} <strong>{data.leadingArtistGenre.genre}</strong></span>
                 </div>}
               </div>
-              <div className="yr-artist-profile">
-                <Artwork name={leadingArtist.name} path={leadingArtist.cover} size={369} />
-                {data.artists.length > 1 && <ul aria-label={ru ? 'Другие любимые исполнители' : 'Other top artists'}>
-                  {data.artists.slice(1, 4).map((artist, index) => <li key={index}><span>{artist.name}</span><b>{count(artist.plays)}×</b></li>)}
-                </ul>}
-              </div>
+              {data.artists.length > 1 && <ul className="yr-artist-credits" aria-label={ru ? 'Другие любимые исполнители' : 'Other top artists'}>
+                {data.artists.slice(1, 4).map((artist, index) => <li key={index}>
+                  <Artwork name={artist.name} path={artist.cover} size={37} />
+                  <span><strong>{artist.name}</strong><small>{count(artist.plays)}×</small></span>
+                </li>)}
+              </ul>}
             </> : <div className="yr-status"><h1>{chapterLabel}</h1><p>{ru ? 'Данные об исполнителях недоступны.' : 'Artist details are unavailable.'}</p></div>}
           </div>}
 
-          {chapter === 3 && <div className="yr-activity">
-            <div className="yr-calendar-head">
-              <div><span className="yr-label">{chapterLabel}</span><h1 className="yr-headline" aria-live="polite">{monthName(chosen, 'long')}</h1></div>
-              <div className="yr-month-readout">
-                <b>{time(data.months[chosen].seconds)}</b>
-                <span>{count(data.months[chosen].plays)} · {ru ? 'прослушивания' : 'plays'}</span>
-              </div>
-            </div>
-            <div className="yr-chart" role="group" aria-label={ru ? 'Время прослушивания по месяцам' : 'Listening time by month'} style={{ '--chart-max': Math.max(1, data.months[peak].seconds) } as CSSProperties}>
-              {data.months.map((point, index) => <button key={index} type="button" aria-pressed={chosen === index}
-                aria-label={`${monthName(index, 'long')}, ${time(point.seconds)}`} onClick={() => setMonth(index)}
-                onPointerEnter={event => { if (event.pointerType === 'mouse') setMonth(index) }}
-                style={{ '--chart-value': point.seconds } as CSSProperties}>
-                <span aria-hidden="true" className="yr-chart-track"><i /></span>
-                <span aria-hidden="true">{monthName(index, 'short').replace(/\.$/, '')}</span>
-              </button>)}
-            </div>
-            <p>{ru ? 'Больше всего музыки было в этом месяце' : 'The most music played this month'} <ArrowDownRight size={15} /> <strong>{monthName(peak, 'long')}</strong></p>
-          </div>}
+          {chapter === 3 && <MonthTimeline months={data.months} year={year} lang={lang} formatTime={time} />}
 
           {chapter === 4 && <div className="yr-finale">
+            <div className="yr-finale-disc" aria-hidden="true"><Snowflake size={41} strokeWidth={1} /></div>
             <div className="yr-final-head">
               <span className="yr-label">{chapterLabel}</span>
               <h1 className="yr-headline" aria-live="polite">{ru ? `Твой ${year}` : `Your ${year}`}</h1>

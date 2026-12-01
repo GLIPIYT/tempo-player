@@ -7,7 +7,7 @@ import './preview.css'
 
 const year = 2026
 const hours = [11.4, 8.6, 12.1, 16.3, 10.1, 9.2, 15, 13.4, 19.8, 24.7, 37.5, 6]
-const plays = [411, 325, 413, 621, 390, 328, 552, 492, 708, 904, 1268, 149]
+const plays = [411, 325, 413, 621, 390, 328, 552, 492, 708, 1446, 1268, 149]
 const genre = new URLSearchParams(location.search).get('genre') ?? 'Indie Rock'
 const tracks = fixtureAnalytics.topTracks.map(({ track, playCount }, index) => ({
   title: track.title, artist: track.artistName, cover: track.coverPath,
@@ -24,7 +24,13 @@ const data: RecapStoryData = {
   artists: fixtureAnalytics.topArtists.map(({ artist, playCount }) => ({
     name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
   })),
-  genres: genre ? [{ genre, listenedSec: 51.8 * 3600, plays: 1774, uniqueTracks: 138, sharePct: 51.8 * 3600 / totalSeconds * 100 }] : [],
+  genres: genre ? [
+    { genre, listenedSec: 51.8 * 3600, plays: 1774, uniqueTracks: 138, sharePct: 51.8 * 3600 / totalSeconds * 100 },
+    ...['Shoegaze', 'Post-punk', 'Alternative Rock'].filter(name => name !== genre).slice(0, 2).map((name, index) => {
+      const listenedSec = (index === 0 ? 37.2 : 25.9) * 3600
+      return { genre: name, listenedSec, plays: 1020 - index * 205, uniqueTracks: 79 - index * 15, sharePct: listenedSec / totalSeconds * 100 }
+    }),
+  ] : [],
   replayTrack: [...tracks].sort((a, b) => b.plays - a.plays)[0],
   coverPlays: 59,
   leadingArtistGenre: { genre: 'Alternative Rock', listenedSec: 14.5 * 3600, plays: 543, uniqueTracks: 47, sharePct: 58 },
@@ -45,7 +51,7 @@ function Preview() {
     <div className="winter-preview-player">
       {mode === 'closed'
         ? <button className="winter-profile-action" type="button" onClick={() => setMode('story')} aria-label="Итоги года" title="Итоги года"><Snowflake size={22} /> Итоги года</button>
-        : <YearRecapExperience mode={mode} year={year} lang="ru" until={new Date(year + 1, 0, 14)} data={data}
+        : <YearRecapExperience key={mode} mode={mode} year={year} lang="ru" until={new Date(year + 1, 0, 14)} data={data}
           onAccept={() => setMode('story')} onDismiss={() => setMode('closed')} />}
     </div>
   </main>

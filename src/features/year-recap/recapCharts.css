@@ -1,0 +1,140 @@
+.yr-timeline {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 20px;
+  padding: 27px var(--yr-gutter) 23px;
+  min-width: 0;
+  background:
+    radial-gradient(ellipse at 63% 106%, #4f317668, transparent 73%),
+    radial-gradient(ellipse at 10% 12%, #264d533b, transparent 54%);
+}
+
+.yr-timeline-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 18px; }
+.yr-timeline-top h1 { margin-top: 6px; font-size: clamp(29px, 7.5cqw, 75px); text-transform: capitalize; }
+.yr-timeline-mode {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--yr-edge);
+  border-radius: 8px;
+}
+.yr-timeline-mode button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--yr-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.yr-timeline-mode button[aria-pressed='true'] { background: #e8e4ff; color: #242135; }
+.yr-timeline-value { grid-column: 2; grid-row: 1; align-self: end; display: grid; justify-items: end; gap: 4px; margin-top: 54px; }
+.yr-timeline-value strong { color: var(--yr-accent); font: 730 clamp(23px, 5cqw, 48px)/.95 var(--yr-display); letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+.yr-timeline-value span { color: var(--yr-muted); font-size: 12px; }
+.yr-timeline-plot { position: relative; min-height: 175px; min-width: 0; margin-bottom: 20px; color: var(--yr-accent); }
+.yr-timeline-plot > svg, .yr-timeline-months { position: absolute; inset: 0; width: 100%; height: 100%; }
+.yr-timeline-guide { stroke: var(--yr-edge); stroke-dasharray: 4 5; vector-effect: non-scaling-stroke; }
+.yr-timeline-fill { animation: yr-trace-fill .88s cubic-bezier(.44,.05,.22,1) both; }
+.yr-timeline-line, .yr-timeline-glow {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  vector-effect: non-scaling-stroke;
+  animation: yr-draw-line .88s cubic-bezier(.31,.03,.19,1) both;
+}
+.yr-timeline-glow { stroke-width: 6; opacity: .23; filter: blur(2px); }
+@keyframes yr-draw-line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes yr-trace-fill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+.yr-timeline-months { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.yr-timeline-months button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--yr-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.yr-timeline-months button::before {
+  position: absolute;
+  content: '';
+  inset: var(--month-dot) auto 4px 50%;
+  border-left: 1px dashed currentColor;
+  opacity: 0;
+}
+.yr-timeline-months button[aria-pressed='true']::before { opacity: .42; }
+.yr-timeline-months button[aria-pressed='true'], .yr-timeline-months button[data-peak='true'] { color: var(--yr-ink); }
+.yr-timeline-months button span { position: absolute; top: 100%; padding-top: 5px; }
+.yr-timeline-dot {
+  position: absolute;
+  top: var(--month-dot);
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--yr-accent);
+  border-radius: 50%;
+  background: var(--yr-paper);
+  transform: translate(-50%, -50%);
+  animation: yr-point-in .29s ease both;
+  animation-delay: calc(60ms + var(--month-order) * 55ms);
+}
+.yr-timeline-months button[data-peak='true'] .yr-timeline-dot {
+  width: 13px;
+  height: 13px;
+  background: var(--yr-accent);
+  box-shadow: 0 0 15px 3px color-mix(in srgb, var(--yr-accent) 46%, transparent);
+}
+.yr-timeline-months button[aria-pressed='true'] .yr-timeline-dot { width: 14px; height: 14px; background: var(--yr-ink); box-shadow: 0 0 0 5px color-mix(in srgb, var(--yr-accent) 28%, transparent); }
+@keyframes yr-point-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.25); } }
+.yr-timeline-peak { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--yr-muted); margin: 0; font-size: 12px; }
+.yr-timeline-peak span { width: 7px; height: 7px; background: var(--yr-accent); border-radius: 50%; }
+.yr-timeline-peak strong { color: var(--yr-ink); text-transform: capitalize; }
+
+.yr-genre-mix { position: relative; z-index: 1; grid-column: 1/-1; width: min(100%, 614px); padding-top: 9px; }
+.yr-genre-mix-bar {
+  display: flex;
+  gap: 3px;
+  height: 16px;
+  overflow: hidden;
+  border-radius: 3px;
+  animation: yr-trace-fill .87s .08s cubic-bezier(.25,.03,.2,1) both;
+}
+.yr-genre-mix-bar span, .yr-genre-mix-key i { background: var(--genre-fill); }
+.yr-genre-mix-bar span { flex: var(--genre-weight) 1 0; min-width: 1px; border-radius: 2px; }
+.yr-genre-mix-bar span:nth-child(1), .yr-genre-mix-key li:nth-child(1) { --genre-fill: var(--yr-accent); }
+.yr-genre-mix-bar span:nth-child(2), .yr-genre-mix-key li:nth-child(2) { --genre-fill: color-mix(in srgb, var(--yr-accent) 58%, var(--yr-ink)); }
+.yr-genre-mix-bar span:nth-child(3), .yr-genre-mix-key li:nth-child(3) { --genre-fill: color-mix(in srgb, var(--yr-accent) 55%, var(--yr-paper)); }
+.yr-genre-mix [data-other='true'] { --genre-fill: color-mix(in srgb, var(--yr-ink) 29%, var(--yr-paper)); }
+.yr-genre-mix-key { display: flex; flex-wrap: wrap; gap: 5px 16px; list-style: none; margin: 8px 0 0; padding: 0; }
+.yr-genre-mix-key li { display: flex; align-items: center; min-width: 0; gap: 5px; color: var(--yr-muted); font-size: 12px; }
+.yr-genre-mix-key i { width: 8px; height: 8px; flex: none; border-radius: 2px; }
+.yr-genre-mix-key span { overflow: hidden; max-width: 17ch; white-space: nowrap; text-overflow: ellipsis; text-transform: capitalize; }
+.yr-genre-mix-key [data-other='true'] span { max-width: none; text-transform: none; }
+.yr-genre-mix-key b { color: var(--yr-ink); font-variant-numeric: tabular-nums; }
+
+@container (max-width: 580px) {
+  .yr-timeline { gap: 15px; }
+  .yr-timeline-mode button { font-size: 11px; }
+  .yr-timeline-mode button svg { display: none; }
+  .yr-timeline-value { margin-top: 47px; }
+  .yr-timeline-months button { font-size: clamp(9px, 2.4cqw, 11px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .yr-timeline-fill, .yr-timeline-line, .yr-timeline-glow, .yr-timeline-dot, .yr-genre-mix-bar { animation: none; }
+}
