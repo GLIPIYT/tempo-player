@@ -11,15 +11,7 @@ export default function TopBar() {
   const timerRef = useRef<number | null>(null)
 
   useEffect(() => {
-    const unsubscribe = searchStore.subscribe(() => {
-      if (timerRef.current != null) {
-        window.clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-      setValue(searchStore.get())
-    })
     return () => {
-      unsubscribe()
       if (timerRef.current != null) window.clearTimeout(timerRef.current)
     }
   }, [])

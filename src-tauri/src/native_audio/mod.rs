@@ -3,8 +3,8 @@ pub mod models;
 pub mod output;
 pub mod queue;
 pub mod resolver;
-
 mod actor;
+mod recap;
 pub(crate) mod track_preferences;
 
 use std::sync::atomic::AtomicBool;

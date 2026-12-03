@@ -388,6 +388,8 @@ export interface YearRecapStats {
   returnPlays: YearRecapMoment[]
   coverTracks: ListeningPeriodTopTrack[]
   topGenres: YearRecapTopGenre[]
+  genreTrack: ListeningPeriodTopTrack | null
+  monthTracks: (ListeningPeriodTopTrack | null)[]
   replayTrack: ListeningPeriodTopTrack | null
   coverPlays: number
   topCoverTrack: Track | null

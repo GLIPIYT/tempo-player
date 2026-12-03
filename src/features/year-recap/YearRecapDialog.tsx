@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { useAsync } from '../../hooks/useAsync'
 import { resolveLang } from '../../i18n'
 import { useSettings } from '../../state/settings'
-import { useNav } from '../../state/nav'
-import { searchStore } from '../../utils/searchStore'
+import { localTrackToUnified } from '../../providers/localProvider'
 import YearRecapExperience, { type RecapStoryData, type RecapTrack } from './YearRecapExperience'
 import { RecapLoading } from './RecapOpening'
+import { collectRecapOriginals } from './recapOriginals'
+import { createRecapMusic } from './recapMusic'
 import type { ListeningPeriodTopTrack, Track, YearRecapMoment } from '../../types/models'
 
 interface Props {
@@ -15,20 +16,30 @@ interface Props {
 }
 
 function recapTrack(track: Track, plays = 0): RecapTrack {
-  return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays }
+  return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays,
+    audio: localTrackToUnified(track) }
 }
 
 const rankedTrack = ({ track, playCount, listenedSec }: ListeningPeriodTopTrack) => ({ ...recapTrack(track, playCount), listenedSec })
 const recapMoment = (moment: YearRecapMoment) => ({ ...moment, track: recapTrack(moment.track) })
 
+async function loadRecap(recapYear: number) {
+  const stats = await api.getYearRecap(Array.from({ length: 13 }, (_, index) => new Date(recapYear, index, 1).getTime() / 1000))
+  const covers = stats.coverTracks?.map(entry => entry.track) ?? (stats.topCoverTrack ? [stats.topCoverTrack] : [])
+  const originals = await collectRecapOriginals(covers)
+  return { stats, originals }
+}
+
 export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
   const { settings } = useSettings()
-  const { navigate } = useNav()
   const lang = resolveLang(settings.lang)
   const dialog = useRef<HTMLDialogElement>(null)
   const [opening, setOpening] = useState(true)
+  const [musicEnabled, setMusicEnabled] = useState(true)
+  const [music] = useState(createRecapMusic)
+  const reportJob = useRef<ReturnType<typeof loadRecap> | null>(null)
   const report = useAsync(
-    () => api.getYearRecap(Array.from({ length: 13 }, (_, index) => new Date(recapYear, index, 1).getTime() / 1000)),
+    () => reportJob.current ??= loadRecap(recapYear),
     [recapYear],
   )
   const loading = opening || report.loading
@@ -36,37 +47,43 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
     const element = dialog.current
     if (!element) return
     element.showModal()
+    music.setEnabled(true)
     const timer = window.setTimeout(() => setOpening(false), 720)
-    return () => { window.clearTimeout(timer); element.close() }
-  }, [])
+    return () => { window.clearTimeout(timer); music.setEnabled(false); element.close() }
+  }, [music])
   useEffect(() => {
     if (!loading) dialog.current?.querySelector<HTMLButtonElement>('.yr-welcome-start, .yr-close')?.focus({ preventScroll: true })
   }, [loading])
 
-  const stats = report.data
-  const data: RecapStoryData | null = stats ? {
-    seconds: stats.totalListenedSec,
-    plays: stats.plays,
-    uniqueTracks: stats.uniqueTracks,
-    uniqueArtists: stats.uniqueArtists,
-    months: stats.months.map(month => ({ seconds: month.listenedSec })),
-    tracks: stats.topTracks.map(rankedTrack),
-    artists: stats.topArtists.map(({ artist, playCount }) => ({
-      name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
-    })),
-    genres: stats.topGenres ?? [],
-    replayTrack: stats.replayTrack ? rankedTrack(stats.replayTrack) : null,
-    coverPlays: stats.coverPlays,
-    leadingArtistGenre: stats.leadingArtistGenre,
-    firstPlay: stats.firstPlay && recapMoment(stats.firstPlay),
-    returns: stats.returnPlays?.map(recapMoment) ?? (stats.returnPlay ? [recapMoment(stats.returnPlay)] : []),
-    coverTracks: stats.coverTracks?.map(rankedTrack) ?? (stats.topCoverTrack ? [recapTrack(stats.topCoverTrack)] : []),
-    artistTracks: stats.topArtistTracks?.map(rankedTrack),
-  } : null
-  const searchSoundCloud = (query: string) => {
-    searchStore.set(query)
-    navigate({ name: 'search', source: 'soundcloud' })
-    onDismiss()
+  const data = useMemo<RecapStoryData | null>(() => {
+    if (!report.data) return null
+    const { stats, originals } = report.data
+    return {
+      seconds: stats.totalListenedSec,
+      plays: stats.plays,
+      uniqueTracks: stats.uniqueTracks,
+      uniqueArtists: stats.uniqueArtists,
+      months: stats.months.map(month => ({ seconds: month.listenedSec })),
+      tracks: stats.topTracks.map(rankedTrack),
+      artists: stats.topArtists.map(({ artist, playCount }) => ({
+        name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
+      })),
+      genres: stats.topGenres ?? [],
+      replayTrack: stats.replayTrack ? rankedTrack(stats.replayTrack) : null,
+      coverPlays: stats.coverPlays,
+      leadingArtistGenre: stats.leadingArtistGenre,
+      firstPlay: stats.firstPlay && recapMoment(stats.firstPlay),
+      returns: stats.returnPlays?.map(recapMoment) ?? (stats.returnPlay ? [recapMoment(stats.returnPlay)] : []),
+      coverTracks: stats.coverTracks?.map(entry => ({ ...rankedTrack(entry), original: originals.get(entry.track.id) }))
+        ?? (stats.topCoverTrack ? [{ ...recapTrack(stats.topCoverTrack), original: originals.get(stats.topCoverTrack.id) }] : []),
+      artistTracks: stats.topArtistTracks?.map(rankedTrack),
+      genreTrack: stats.genreTrack && rankedTrack(stats.genreTrack),
+      monthTracks: stats.monthTracks?.map(entry => entry && rankedTrack(entry)),
+    }
+  }, [report.data])
+  const changeMusic = (enabled: boolean) => {
+    music.setEnabled(enabled)
+    setMusicEnabled(enabled)
   }
 
   return <dialog ref={dialog} className={`yr-dialog${loading ? ' yr-loading-overlay' : ''}`} aria-label={lang === 'ru' ? 'Итоги года' : 'Year in review'}
@@ -76,6 +93,8 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
     {loading
       ? <RecapLoading ru={lang === 'ru'} />
       : <YearRecapExperience year={recapYear} lang={lang} data={data} error={Boolean(report.error)}
-        onRetry={report.reload} onDismiss={onDismiss} onSearch={searchSoundCloud} />}
+        onRetry={() => { reportJob.current = null; report.reload() }}
+        onDismiss={onDismiss} musicEnabled={musicEnabled} onMusicChange={changeMusic}
+        onPlayTrack={music.play} onStopTrack={music.stop} onPlayOriginal={music.playOriginal} />}
   </dialog>
 }

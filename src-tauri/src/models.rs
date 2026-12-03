@@ -377,6 +377,8 @@ pub struct YearRecapStats {
     pub return_plays: Vec<YearRecapMoment>,
     pub cover_tracks: Vec<ListeningPeriodTopTrack>,
     pub top_genres: Vec<YearRecapTopGenre>,
+    pub genre_track: Option<ListeningPeriodTopTrack>,
+    pub month_tracks: Vec<Option<ListeningPeriodTopTrack>>,
     pub replay_track: Option<ListeningPeriodTopTrack>,
     pub cover_plays: i64,
     pub top_cover_track: Option<Track>,

@@ -23,12 +23,13 @@ function lineThrough(points: Point[]) {
 
 const russianMonthCases = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре']
 
-export function MonthTimeline({ months, tracks, year, lang, formatTime }: {
+export function MonthTimeline({ months, tracks, year, lang, formatTime, onChoose }: {
   months: Month[]
   tracks: RecapArtwork[]
   year: number
   lang: 'ru' | 'en'
   formatTime: (seconds: number) => string
+  onChoose: (month: number) => void
 }) {
   const id = useId()
   const [selected, setSelected] = useState<number | null>(null)
@@ -101,7 +102,7 @@ export function MonthTimeline({ months, tracks, year, lang, formatTime }: {
           {points.map((point, month) => <button key={month} type="button"
             aria-pressed={index === month} aria-label={`${label(month, 'long')}, ${formatTime(values[month])}`}
             data-peak={month === peak && max > 0}
-            onClick={() => setSelected(month)} onFocus={() => setSelected(month)}
+            onClick={() => { setSelected(month); onChoose(month) }} onFocus={() => setSelected(month)}
             onPointerEnter={event => { if (event.pointerType === 'mouse') setSelected(month) }}
             onKeyDown={event => goToMonth(event, month)}
             style={{ '--month-dot': `${100 * point.y / plotHeight}%`, '--month-order': month } as CSSProperties}>
@@ -111,7 +112,7 @@ export function MonthTimeline({ months, tracks, year, lang, formatTime }: {
         </div>
       </div>
     </div>
-    <CoverCorner tracks={tracks} lang={lang} corner="bottom-left" />
+    <CoverCorner tracks={tracks} corner="bottom-left" />
   </section>
 }
 

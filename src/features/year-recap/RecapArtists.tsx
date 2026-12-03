@@ -58,6 +58,6 @@ export function ArtistTracks({ artist, tracks, lang, formatTime }: {
         <span>{track.listenedSec ? formatTime(track.listenedSec) : `${track.plays}×`}</span>
       </li>)}
     </ol>
-    <CoverCorner tracks={tracks} lang={lang} corner="bottom-left" />
+    <CoverCorner tracks={tracks} corner="bottom-left" />
   </div>
 }

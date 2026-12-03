@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, AudioLines, Disc3, Headphones, Music2, Snowflake } from 'lucide-react'
+import { ArrowRight, AudioLines, Disc3, Headphones, Music2, Snowflake, Volume2, VolumeX } from 'lucide-react'
 import { Artwork, type RecapArtwork } from './RecapArtwork'
 import './recapOpening.css'
 
@@ -25,11 +25,13 @@ export function RecapLoading({ ru }: { ru: boolean }) {
   </div>
 }
 
-export function RecapWelcome({ year, ru, tracks, onStart }: {
+export function RecapWelcome({ year, ru, tracks, onStart, musicEnabled, onMusicChange }: {
   year: number
   ru: boolean
   tracks: RecapArtwork[]
   onStart: () => void
+  musicEnabled: boolean
+  onMusicChange: (enabled: boolean) => void
 }) {
   const [leaving, setLeaving] = useState(false)
   const art = useRef<HTMLDivElement>(null)
@@ -72,6 +74,11 @@ export function RecapWelcome({ year, ru, tracks, onStart }: {
     </div>
     <button className="yr-welcome-start" type="button" aria-disabled={leaving} onClick={start}>
       {ru ? 'Посмотреть мой год' : 'See my year'}<ArrowRight size={19} />
+    </button>
+    <button className="yr-welcome-sound" type="button" aria-label={ru ? 'Музыка в итогах' : 'Recap soundtrack'}
+      aria-pressed={musicEnabled} disabled={leaving} onClick={() => onMusicChange(!musicEnabled)}
+      title={musicEnabled ? (ru ? 'Выключить музыку в итогах' : 'Mute recap soundtrack') : (ru ? 'Включить музыку в итогах' : 'Enable recap soundtrack')}>
+      {musicEnabled ? <Volume2 size={20} /> : <VolumeX size={20} />}
     </button>
   </div>
 }

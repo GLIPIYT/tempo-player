@@ -55,6 +55,7 @@ const data: RecapStoryData = {
 
 function Preview() {
   const [opening, setOpening] = useState(1)
+  const [musicEnabled, setMusicEnabled] = useState(true)
   return <main className="winter-preview">
     <header className="winter-preview-header">
       <a href="./" aria-label="Итоги года Tempo"><Snowflake size={20} /> Tempo</a>
@@ -67,7 +68,7 @@ function Preview() {
       {opening === 0
         ? <button className="winter-profile-action" type="button" onClick={() => setOpening(1)} aria-label="Итоги года" title="Итоги года"><Snowflake size={22} /> Итоги года</button>
         : <YearRecapExperience key={opening} year={year} lang="ru" data={data} onDismiss={() => setOpening(0)}
-          onSearch={query => window.open(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, '_blank', 'noopener')} />}
+          musicEnabled={musicEnabled} onMusicChange={setMusicEnabled} />}
     </div>
   </main>
 }

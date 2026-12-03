@@ -3903,7 +3903,7 @@ impl Db {
                 conn, boundaries[0], boundaries[12], report.period.total_listened_sec,
                 report.top_artists.first().map(|rank| rank.artist.id),
             )?;
-            let moments = fetch_year_moments(conn, boundaries[0], boundaries[12])?;
+            let moments = fetch_year_moments(conn, boundaries)?;
             Ok(crate::models::YearRecapStats {
                 total_listened_sec: report.period.total_listened_sec,
                 plays: report.period.plays,
@@ -3922,6 +3922,8 @@ impl Db {
                 return_plays: moments.return_plays,
                 top_artist_tracks: patterns.artist_tracks,
                 cover_tracks: patterns.cover_tracks,
+                genre_track: patterns.genre_track,
+                month_tracks: moments.month_tracks,
             })
         })
     }
@@ -4995,26 +4997,40 @@ struct YearListeningPatterns {
     top_cover: Option<Track>,
     artist_tracks: Vec<ListeningPeriodTopTrack>,
     cover_tracks: Vec<ListeningPeriodTopTrack>,
+    genre_track: Option<ListeningPeriodTopTrack>,
 }
 
 struct YearMoments {
     first_play: Option<crate::models::YearRecapMoment>,
     return_plays: Vec<crate::models::YearRecapMoment>,
+    month_tracks: Vec<Option<ListeningPeriodTopTrack>>,
 }
 
-fn fetch_year_moments(conn: &Connection, start: i64, end: i64) -> Result<YearMoments, String> {
+fn fetch_year_moments(conn: &Connection, boundaries: &[i64]) -> Result<YearMoments, String> {
     use crate::models::YearRecapMoment;
     const MIN_RETURN_GAP: i64 = 14 * 86_400;
     let mut first = None;
     let mut track_gaps = HashMap::<i64, (i64, Option<(i64, i64)>)>::new();
+    let mut month_ranks = vec![None; boundaries.len() - 1];
+    let mut current_month = 0;
+    let mut track_ranks = HashMap::<i64, ListeningPeriodRank>::new();
     let mut stmt = conn.prepare(
-        "SELECT h.track_id, h.played_at FROM listening_history h JOIN tracks t ON t.id = h.track_id
+        "SELECT h.track_id, h.played_at, h.listened_sec FROM listening_history h JOIN tracks t ON t.id = h.track_id
          WHERE h.played_at >= ?1 AND h.played_at < ?2 ORDER BY h.played_at, h.id",
     ).map_err(db_err)?;
-    let mut rows = stmt.query(params![start, end]).map_err(db_err)?;
+    let mut rows = stmt.query(params![boundaries[0], boundaries[boundaries.len() - 1]]).map_err(db_err)?;
     while let Some(row) = rows.next().map_err(db_err)? {
         let track_id: i64 = row.get(0).map_err(db_err)?;
         let played_at: i64 = row.get(1).map_err(db_err)?;
+        let month = boundaries.partition_point(|edge| *edge <= played_at) - 1;
+        if month != current_month {
+            month_ranks[current_month] = track_ranks.drain().min_by(compare_listening_period_ranks);
+            current_month = month;
+        }
+        let listened = row.get::<_, Option<f64>>(2).map_err(db_err)?.unwrap_or(0.0);
+        let rank = track_ranks.entry(track_id).or_default();
+        add_listening_seconds(&mut rank.listened_sec, listened);
+        rank.play_count = rank.play_count.saturating_add(1);
         first.get_or_insert((track_id, played_at));
         let (previous, longest) = track_gaps.entry(track_id).or_insert((played_at, None));
         let gap = played_at - *previous;
@@ -5025,6 +5041,11 @@ fn fetch_year_moments(conn: &Connection, start: i64, end: i64) -> Result<YearMom
     }
     drop(rows);
     drop(stmt);
+    month_ranks[current_month] = track_ranks.into_iter().min_by(compare_listening_period_ranks);
+    let month_tracks = month_ranks.into_iter().map(|rank| {
+        rank.map(|(id, rank)| load_recap_rank(conn, id, rank.play_count, rank.listened_sec))
+            .transpose().map(Option::flatten)
+    }).collect::<Result<Vec<_>, _>>()?;
 
     let first_play = match first {
         Some((id, played_at)) => recap_track_by_id(conn, id)?.map(|track| YearRecapMoment { track, played_at, previous_at: None }),
@@ -5041,12 +5062,23 @@ fn fetch_year_moments(conn: &Connection, start: i64, end: i64) -> Result<YearMom
             return_plays.push(YearRecapMoment { track, played_at, previous_at: Some(previous) });
         }
     }
-    Ok(YearMoments { first_play, return_plays })
+    Ok(YearMoments { first_play, return_plays, month_tracks })
 }
 
 fn recap_track_by_id(conn: &Connection, id: i64) -> Result<Option<Track>, String> {
     let sql = format!("SELECT {} FROM {} WHERE t.id = ?1", TRACK_COLUMNS, TRACK_FROM);
     conn.query_row(&sql, params![id], |row| map_track_at(row, 0)).optional().map_err(db_err)
+}
+
+fn load_recap_rank(
+    conn: &Connection,
+    id: i64,
+    play_count: i64,
+    listened_sec: f64,
+) -> Result<Option<ListeningPeriodTopTrack>, String> {
+    recap_track_by_id(conn, id).map(|track| {
+        track.map(|track| ListeningPeriodTopTrack { track, listened_sec, play_count })
+    })
 }
 
 fn recap_genres(raw: &str) -> HashSet<String> {
@@ -5091,6 +5123,7 @@ fn year_listening_patterns(
     use crate::models::YearRecapTopGenre;
     let mut genres = HashMap::<String, YearRecapTopGenre>::new();
     let mut artist_genres = HashMap::<String, YearRecapTopGenre>::new();
+    let mut genre_ranks = HashMap::<String, (i64, ListeningPeriodRank)>::new();
     let mut artist_seconds = 0.0;
     let mut cover_plays = 0i64;
     const COVER_LIMIT: usize = 6;
@@ -5132,6 +5165,11 @@ fn year_listening_patterns(
             if tags.is_empty() { continue; }
             let seconds_per_tag = seconds / tags.len() as f64;
             for genre in tags {
+                let rank = (id, ListeningPeriodRank { listened_sec: seconds, play_count: plays });
+                let best = genre_ranks.entry(genre.clone()).or_insert(rank);
+                if compare_listening_period_ranks(&rank, best).is_lt() {
+                    *best = rank;
+                }
                 if leading_artist {
                     record_year_genre(&mut artist_genres, genre.clone(), plays, seconds_per_tag);
                 }
@@ -5148,18 +5186,19 @@ fn year_listening_patterns(
     artist_ranks.sort_unstable_by(|a, b| {
         b.2.total_cmp(&a.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0))
     });
-    let load_rank = |(id, play_count, listened_sec)| {
-        recap_track_by_id(conn, id).map(|track| {
-            track.map(|track| ListeningPeriodTopTrack { track, listened_sec, play_count })
-        })
-    };
+    let load_rank = |(id, play_count, listened_sec)| load_recap_rank(conn, id, play_count, listened_sec);
+    let genre_track = genres.iter()
+        .find(|genre| genre.unique_tracks >= 2 && genre.plays >= 3)
+        .and_then(|genre| genre_ranks.get(&genre.genre))
+        .map(|(id, rank)| load_recap_rank(conn, *id, rank.play_count, rank.listened_sec))
+        .transpose()?.flatten();
     let replay = replay.map(load_rank).transpose()?.flatten();
     let cover_tracks = cover_ranks.into_iter().filter_map(|rank| load_rank(rank).transpose())
         .collect::<Result<Vec<_>, _>>()?;
     let artist_tracks = artist_ranks.into_iter().take(5).filter_map(|rank| load_rank(rank).transpose())
         .collect::<Result<Vec<_>, _>>()?;
     let top_cover = cover_tracks.first().map(|entry| entry.track.clone());
-    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays, top_cover, artist_tracks, cover_tracks })
+    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays, top_cover, artist_tracks, cover_tracks, genre_track })
 }
 
 fn record_year_genre(
@@ -6539,6 +6578,10 @@ mod tests {
         assert_eq!(recap.months[1].plays, 0);
         assert_eq!(recap.months[5].listened_sec, 50.0);
         assert_eq!(recap.months[11].listened_sec, 30.0);
+        assert_eq!(recap.month_tracks[0].as_ref().unwrap().track.id, alpha);
+        assert!(recap.month_tracks[1].is_none());
+        assert_eq!(recap.month_tracks[5].as_ref().unwrap().track.id, beta);
+        assert_eq!(recap.genre_track.as_ref().unwrap().track.id, alpha);
         assert_eq!(recap.top_tracks[0].track.id, alpha);
         assert_eq!(recap.top_artists[0].artist.name, "Alpha");
         assert_eq!(recap.replay_track.unwrap().track.id, alpha);

@@ -205,6 +205,7 @@ pub fn run(
         db,
         sender,
         engine,
+        recap: super::recap::RecapTransport::default(),
         browser: None,
         persisted,
         preference_reader,
@@ -264,6 +265,9 @@ pub fn run(
         }
     }
 
+    if actor.recap.locked() {
+        actor.recap.unlock(&actor.app, &mut actor.engine);
+    }
     actor.finish_session("exit");
     actor.last_position = actor.current_position();
     actor.pause_output();
@@ -316,6 +320,7 @@ struct Actor {
     db: Arc<crate::database::Db>,
     sender: Sender<ActorMessage>,
     engine: OutputEngine,
+    recap: super::recap::RecapTransport,
     browser: Option<BrowserOutput>,
     persisted: NativePersistedState,
     preference_reader: Option<rusqlite::Connection>,
@@ -615,16 +620,25 @@ impl Actor {
             .map_or_else(|| self.engine.position(), |browser| browser.position)
     }
     fn transport_duration(&self) -> Option<f64> {
+        if self.recap.locked() {
+            return None;
+        }
         self.browser
             .as_ref()
             .map_or_else(|| self.engine.duration(), |browser| Some(browser.duration))
     }
     fn transport_is_playing(&self) -> bool {
+        if self.recap.locked() {
+            return false;
+        }
         self.browser
             .as_ref()
             .map_or_else(|| self.engine.is_playing(), |browser| browser.playing)
     }
     fn transport_buffering(&self) -> bool {
+        if self.recap.locked() {
+            return false;
+        }
         self.browser
             .as_ref()
             .map_or_else(|| self.engine.buffering(), |browser| browser.buffering)
@@ -724,6 +738,19 @@ impl Actor {
             .get("op")
             .and_then(Value::as_str)
             .ok_or("native audio command is missing op")?;
+        if matches!(op, "recapLock" | "recapUnlock" | "recapStop" | "recapPlay") {
+            return self.recap_command(op, &command);
+        }
+        if self.recap.locked() && matches!(op,
+            "replace" | "toggle" | "play" | "pause" | "next" | "previous" |
+            "seek" | "clear" | "append" | "remove" | "move"
+        ) {
+            if self.recap.blocks_ordinary_playback() {
+                return Ok(());
+            }
+            self.recap.unlock(&self.app, &mut self.engine);
+            self.update_spectrum_capture();
+        }
         self.current_error = None;
         let mut changed = false;
         let mut persist = false;
@@ -747,7 +774,7 @@ impl Actor {
                     self.apply_settings(settings);
                     self.persisted.initialized = true;
                     self.invalidate_continuation();
-                    if self.persisted.queue.is_empty() {
+                    if self.persisted.queue.is_empty() && !self.recap.locked() {
                         self.stop_current("clear");
                     } else {
                         self.last_position = 0.0;
@@ -1059,7 +1086,65 @@ impl Actor {
         Ok(())
     }
 
+    fn recap_command(&mut self, op: &str, command: &Value) -> Result<(), String> {
+        let session = command.get("session").and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 64
+                && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+            .ok_or("invalid recap playback session")?;
+
+        if op == "recapLock" {
+            let blocking = command.get("blocking").and_then(Value::as_bool).unwrap_or(true);
+            if self.recap.owns(session) && blocking == self.recap.blocks_ordinary_playback() {
+                return Ok(());
+            }
+            if self.recap.locked() {
+                self.recap.stop(&self.app, &mut self.engine);
+            } else {
+                let browser_may_be_starting = self.browser.is_some() || self.pending_start.is_some();
+                self.pause_current();
+                self.finish_session("stop");
+                self.stop_output_keep_queue();
+                if browser_may_be_starting {
+                    crate::soundcloud_browser::close_all(&self.app);
+                }
+            }
+            self.recap.lock(session.to_owned(), blocking);
+            self.update_spectrum_capture();
+            self.persist_now();
+            self.emit_state();
+            return Ok(());
+        }
+
+        if !self.recap.owns(session) {
+            return Ok(());
+        }
+        match op {
+            "recapUnlock" => {
+                self.recap.unlock(&self.app, &mut self.engine);
+                self.update_spectrum_capture();
+                self.emit_state();
+            }
+            "recapStop" => self.recap.stop(&self.app, &mut self.engine),
+            "recapPlay" => {
+                let track = TrackPayload::parse(
+                    command.get("track").cloned().ok_or("recap playback track is missing")?,
+                )?;
+                let position = command.get("position").and_then(Value::as_f64)
+                    .filter(|value| value.is_finite() && *value >= 0.0)
+                    .ok_or("invalid recap playback position")?;
+                let position = track.duration().map_or(position, |duration| position.min(duration));
+                self.recap.play(&self.app, &mut self.engine, track.0, position, self.persisted.settings.clone());
+            }
+            _ => return Err("unsupported recap playback command".into()),
+        }
+        Ok(())
+    }
+
     fn tick(&mut self) {
+        self.recap.tick(&self.app, &mut self.engine, &self.persisted.settings);
+        if self.recap.locked() {
+            return;
+        }
         self.poll_browser();
         self.sample_fading_listening();
         let position_before_tick = self.current_position();
@@ -2159,6 +2244,7 @@ impl Actor {
         self.persisted.settings = settings;
         self.refresh_track_preferences();
         self.configure_selected_output();
+        self.recap.configure(&mut self.engine, &self.persisted.settings);
     }
 
     fn sample_listening(&mut self) {
@@ -2275,7 +2361,7 @@ impl Actor {
                 .browser
                 .as_ref()
                 .is_some_and(|browser| browser.pending_seek.is_some())
-            || self.engine.seek_pending()
+            || (!self.recap.locked() && self.engine.seek_pending())
     }
 
     fn preparing(&self) -> bool {
@@ -2434,8 +2520,9 @@ impl Actor {
     }
 
     fn update_spectrum_capture(&mut self) {
-        self.engine
-            .set_spectrum_enabled((self.spectrum_enabled || self.analysis_enabled) && self.visible);
+        self.engine.set_spectrum_enabled(
+            !self.recap.locked() && (self.spectrum_enabled || self.analysis_enabled) && self.visible,
+        );
         if let Some(browser) = self.browser.as_ref() {
             if let Err(error) = browser.handle.configure(self.browser_settings()) {
                 self.current_error = Some(error);

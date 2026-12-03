@@ -11,7 +11,7 @@ export type BaseView =
   | { name: 'playlists' }
   | { name: 'profile' }
   | { name: 'settings' }
-  | { name: 'search'; source?: 'soundcloud' }
+  | { name: 'search' }
   | { name: 'album'; id: number }
   | { name: 'artist'; id: number }
   | { name: 'local-artist'; artistName: string; imagePath: string | null }

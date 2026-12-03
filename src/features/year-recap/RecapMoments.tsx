@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { AudioLines, CalendarDays, Music2, Repeat2, Search } from 'lucide-react'
+import { CalendarDays, Music2, Repeat2 } from 'lucide-react'
 import { Artwork, CoverCorner } from './RecapArtwork'
 import type { RecapLanguage } from './genreScenes'
 
-type Track = { title: string; artist: string | null; cover: string | null }
-export type RecapMoment = { track: Track; playedAt: number; previousAt: number | null }
+import type { RecapTrack } from './YearRecapExperience'
+
+type Track = Pick<RecapTrack, 'title' | 'artist' | 'cover'>
+export type RecapMoment = { track: RecapTrack; playedAt: number; previousAt: number | null }
 
 function MomentTrack({ track }: { track: Track }) {
   return <div className="yr-moment-track">
@@ -32,7 +34,7 @@ export function FirstPlay({ moment, lang, tracks }: { moment: RecapMoment; lang:
       </div>
     </div>
     <MomentTrack track={moment.track} />
-    <CoverCorner tracks={[moment.track, ...tracks]} lang={lang} corner="top-right" />
+    <CoverCorner tracks={[moment.track, ...tracks]} corner="top-right" />
   </div>
 }
 
@@ -60,11 +62,15 @@ export function ReturnPlay({ moment, returns, lang }: { moment: RecapMoment; ret
       <ReturnDates moment={moment} lang={lang} />
     </div>
     <MomentTrack track={moment.track} />
-    <CoverCorner tracks={returns.map(entry => entry.track)} lang={lang} corner="bottom-left" large />
+    <CoverCorner tracks={returns.map(entry => entry.track)} corner="bottom-left" large />
   </div>
 }
 
-export function MoreReturns({ moments, lang }: { moments: RecapMoment[]; lang: RecapLanguage }) {
+export function MoreReturns({ moments, lang, onChoose }: {
+  moments: RecapMoment[]
+  lang: RecapLanguage
+  onChoose: (track: RecapTrack) => void
+}) {
   const [selected, setSelected] = useState(0)
   const ru = lang === 'ru'
   const moment = moments[selected]
@@ -72,7 +78,7 @@ export function MoreReturns({ moments, lang }: { moments: RecapMoment[]; lang: R
     <h1 className="yr-headline">{ru ? 'Ещё вернулись в очередь' : 'More comebacks'}</h1>
     <ul className="yr-track-picker" aria-label={ru ? 'Треки, которые вернулись' : 'Tracks you returned to'}>
       {moments.map((entry, index) => <li key={index}>
-        <button type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>
+        <button type="button" aria-pressed={selected === index} onClick={() => { setSelected(index); onChoose(entry.track) }}>
           <Artwork name={entry.track.title} path={entry.track.cover} size={38} />
           <span><strong title={entry.track.title}>{entry.track.title}</strong><small>{entry.track.artist}</small></span>
         </button>
@@ -85,51 +91,6 @@ export function MoreReturns({ moments, lang }: { moments: RecapMoment[]; lang: R
         <ReturnDates moment={moment} lang={lang} />
       </div>
     </div>
-    <CoverCorner tracks={moments.map(entry => entry.track)} lang={lang} corner="bottom-right" />
-  </div>
-}
-
-type CoverTrack = Track & { plays: number }
-
-function originalSearchTitle(title: string): string {
-  const namedOriginal = title.match(/[([{]\s*(?:cover\s+of|кавер\s+на)\s+([^)\]}]+)[)\]}]/iu)
-  return namedOriginal?.[1].trim() || title
-    .replace(/[([{]\s*(?:cover(?:\s+by\s+[^)\]}]+)?|кавер)\s*[)\]}]/giu, ' ')
-    .replace(/\s+/g, ' ').trim()
-}
-
-export function CoverPlays({ plays, tracks, lang, onSearch }: {
-  plays: number
-  tracks: CoverTrack[]
-  lang: RecapLanguage
-  onSearch: (query: string) => void
-}) {
-  const [selected, setSelected] = useState(0)
-  const ru = lang === 'ru'
-  const track = tracks[selected]
-  const originalTitle = track && originalSearchTitle(track.title)
-  return <div className="yr-cover-plays">
-    <div className="yr-cover-plays-copy">
-      <h1 className="yr-headline"><AudioLines size={24} />{ru ? 'Каверы' : 'Covers'}</h1>
-      <p><strong>{plays.toLocaleString(ru ? 'ru-RU' : 'en')}</strong> {ru ? 'прослушиваний треков с пометкой о кавере' : 'plays of tracks marked as covers'}</p>
-    </div>
-    {track && <div className="yr-cover-feature" key={selected}>
-      <Artwork name={track.title} path={track.cover} size={181} />
-      <strong>{track.title}</strong>
-      {track.artist && <span>{track.artist}</span>}
-      {originalTitle && <button className="yr-primary" type="button" onClick={() => onSearch(originalTitle)}>
-        <Search size={16} />{ru ? 'Искать оригинал в SoundCloud' : 'Find the original on SoundCloud'}
-      </button>}
-    </div>}
-    {tracks.length > 1 && <ul className="yr-track-picker" aria-label={ru ? 'Прослушанные каверы' : 'Covers you played'}>
-      {tracks.map((entry, index) => <li key={index}>
-        <button type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>
-          <Artwork name={entry.title} path={entry.cover} size={38} />
-          <span><strong title={entry.title}>{entry.title}</strong><small>{entry.artist}</small></span>
-          <b>{entry.plays}×</b>
-        </button>
-      </li>)}
-    </ul>}
-    <CoverCorner tracks={tracks} lang={lang} corner="bottom-right" large />
+    <CoverCorner tracks={moments.map(entry => entry.track)} corner="bottom-right" />
   </div>
 }

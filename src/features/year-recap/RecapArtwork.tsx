@@ -1,7 +1,6 @@
-import { useState, type CSSProperties, type PointerEvent } from 'react'
-import { AudioLines, Pause, Play } from 'lucide-react'
+import { type CSSProperties, type PointerEvent } from 'react'
+import { AudioLines } from 'lucide-react'
 import Cover from '../../components/common/Cover'
-import type { RecapLanguage } from './genreScenes'
 
 export type RecapArtwork = { title: string; cover: string | null }
 
@@ -9,13 +8,11 @@ export function Artwork({ name, path, size }: { name: string; path: string | nul
   return <Cover path={path} label={name} size={size} loading="eager" thumbnailOnly />
 }
 
-export function CoverCorner({ tracks, lang, corner = 'bottom-right', large = false }: {
+export function CoverCorner({ tracks, corner = 'bottom-right', large = false }: {
   tracks: RecapArtwork[]
-  lang: RecapLanguage
   corner?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left'
   large?: boolean
 }) {
-  const [paused, setPaused] = useState(false)
   const seen = new Set<string>()
   const covers = tracks.filter(track => {
     if (!track.cover || seen.has(track.cover)) return false
@@ -25,11 +22,7 @@ export function CoverCorner({ tracks, lang, corner = 'bottom-right', large = fal
   if (!covers.length) return null
   const loop = covers.length > 1
   const copies = loop ? Math.ceil(8 / covers.length) + 1 : 1
-  const label = paused
-    ? (lang === 'ru' ? 'Продолжить движение обложек' : 'Resume cover motion')
-    : (lang === 'ru' ? 'Остановить движение обложек' : 'Pause cover motion')
-
-  return <div className="yr-cover-corner" data-corner={corner} data-large={large} data-paused={paused} data-loop={loop}>
+  return <div className="yr-cover-corner" data-corner={corner} data-large={large} data-loop={loop} aria-hidden="true">
     <div className="yr-cover-rows" aria-hidden="true">
       {[0, 1, 2].map(row => {
         const start = row * 2 % covers.length
@@ -41,9 +34,6 @@ export function CoverCorner({ tracks, lang, corner = 'bottom-right', large = fal
         </div>
       })}
     </div>
-    {loop && <button className="yr-icon yr-motion" type="button" aria-label={label} title={label} onClick={() => setPaused(!paused)}>
-      {paused ? <Play size={14} /> : <Pause size={14} />}
-    </button>}
   </div>
 }
 

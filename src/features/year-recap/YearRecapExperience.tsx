@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { ArrowLeft, ArrowRight, AudioLines, Headphones, Repeat2, Snowflake, X } from 'lucide-react'
+import type { UnifiedTrack } from '../../types/models'
 import { findGenreScene, normalizeSceneGenre, openScene, strongestGenre, type RecapGenre, type RecapLanguage } from './genreScenes'
 import { GenreMix, MonthTimeline } from './RecapCharts'
 import { Artwork, CoverCorner, GenreRecord } from './RecapArtwork'
-import { CoverPlays, FirstPlay, MoreReturns, ReturnPlay, type RecapMoment } from './RecapMoments'
+import { FirstPlay, MoreReturns, ReturnPlay, type RecapMoment } from './RecapMoments'
+import RecapCovers from './RecapCovers'
 import { ArtistTracks, RecapArtists } from './RecapArtists'
 import { RecapWelcome } from './RecapOpening'
 import './yearRecap.css'
@@ -16,6 +18,8 @@ export interface RecapTrack {
   genre?: string | null
   plays: number
   listenedSec?: number
+  audio?: UnifiedTrack
+  original?: UnifiedTrack
 }
 
 export interface RecapStoryData {
@@ -34,6 +38,8 @@ export interface RecapStoryData {
   returns?: RecapMoment[]
   coverTracks?: RecapTrack[]
   artistTracks?: RecapTrack[]
+  genreTrack?: RecapTrack | null
+  monthTracks?: (RecapTrack | null)[]
 }
 
 type Props = {
@@ -43,7 +49,11 @@ type Props = {
   error?: boolean
   onRetry?: () => void
   onDismiss: () => void
-  onSearch: (query: string) => void
+  musicEnabled: boolean
+  onMusicChange: (enabled: boolean) => void
+  onPlayTrack?: (track: UnifiedTrack | undefined) => void
+  onStopTrack?: () => void
+  onPlayOriginal?: (track: UnifiedTrack) => void
 }
 
 const chapterNames = {
@@ -61,7 +71,7 @@ const chapterNames = {
 type Chapter = keyof typeof chapterNames
 
 export default function YearRecapExperience({
-  year, lang, data, error, onRetry, onDismiss, onSearch,
+  year, lang, data, error, onRetry, onDismiss, musicEnabled, onMusicChange, onPlayTrack, onStopTrack, onPlayOriginal,
 }: Props) {
   const [started, setStarted] = useState(false)
   const [chapter, setChapter] = useState(0)
@@ -97,6 +107,25 @@ export default function YearRecapExperience({
     .sort((a, b) => b.plays - a.plays)
     .slice(0, 3)
   const leadingArtist = data?.artists[0]
+  const peakMonth = data?.months.reduce((peak, month, index, months) => month.seconds > months[peak].seconds ? index : peak, 0) ?? 0
+  const artistTrack = data?.artistTracks?.[0]
+  const primaryTrack = {
+    genre: data?.genreTrack ?? sceneTracks[0],
+    replay,
+    artist: artistTrack,
+    'artist-tracks': artistTrack,
+    timeline: data?.monthTracks?.[peakMonth],
+    first: data?.firstPlay?.track,
+    return: returns[0]?.track,
+    'more-returns': returns[1]?.track,
+    covers: data?.coverTracks?.[0],
+    finale: data?.tracks[0],
+  }[current]
+  const chapterAudio = (primaryTrack ?? data?.tracks[0] ?? replay)?.audio
+  useEffect(() => {
+    if (started && ready && musicEnabled) onPlayTrack?.(chapterAudio)
+  }, [started, ready, musicEnabled, current, chapterAudio, onPlayTrack])
+  const playSelection = (track: RecapTrack) => onPlayTrack?.(track.audio)
   const count = (value: number) => value.toLocaleString(locale)
   const time = (seconds: number) => {
     if (seconds >= 3600) return `${(seconds / 3600).toLocaleString(locale, { maximumFractionDigits: 1 })} ${ru ? 'ч' : 'h'}`
@@ -109,6 +138,7 @@ export default function YearRecapExperience({
   const goTo = (index: number) => {
     const next = Math.max(0, Math.min(chapters.length - 1, index))
     if (next === chapter || chapterTimer.current !== undefined) return
+    onStopTrack?.()
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setChapter(next)
       return
@@ -132,7 +162,8 @@ export default function YearRecapExperience({
     <section className={`yr-panel ${welcome || !ready ? 'yr-invite-panel' : `yr-page-${current}`}`} data-scene={scene.id}
       style={{ '--yr-scene-paper': paper, '--yr-scene-ink': ink, '--yr-scene-accent': accent } as CSSProperties}
       aria-label={welcome || !ready ? label : chapterLabel} onKeyDown={onKeyDown}>
-      {welcome && <RecapWelcome year={year} ru={ru} tracks={data.tracks} onStart={() => setStarted(true)} />}
+      {welcome && <RecapWelcome year={year} ru={ru} tracks={data.tracks} onStart={() => setStarted(true)}
+        musicEnabled={musicEnabled} onMusicChange={onMusicChange} />}
       {!welcome && <header className="yr-header">
         <span className="yr-mark"><Snowflake size={16} />{label} {year}</span>
         {ready && <span className="yr-issue-page">{String(chapter + 1).padStart(2, '0')} / {String(chapters.length).padStart(2, '0')}</span>}
@@ -159,7 +190,7 @@ export default function YearRecapExperience({
               </div>
               <GenreRecord style={scene.art} track={sceneTracks.find(track => track.cover)} />
               {genre && <GenreMix genres={data.genres} primary={genre} lang={lang} />}
-              <CoverCorner tracks={data.tracks} lang={lang} />
+              <CoverCorner tracks={data.tracks} />
             </div>}
 
             {current === 'replay' && <div className="yr-replay">
@@ -175,7 +206,7 @@ export default function YearRecapExperience({
                     {replay.artist && <p className="yr-performer">{replay.artist}</p>}
                     <div className="yr-replay-count"><b>{count(replay.plays)}<i>×</i></b><span>{ru ? 'прослушиваний за год' : 'plays this year'}</span></div>
                   </div>
-                  <CoverCorner tracks={[replay, ...replayAlternatives]} lang={lang} corner="top-left" />
+                  <CoverCorner tracks={[replay, ...replayAlternatives]} corner="top-left" />
                 </div>
                 {replayAlternatives.length > 0 && <div className="yr-replay-other">
                   <span>{ru ? 'Ещё на повторе' : 'Also on repeat'}</span>
@@ -196,11 +227,16 @@ export default function YearRecapExperience({
               : <div className="yr-status"><h1>{chapterLabel}</h1><p>{ru ? 'Данные об исполнителях недоступны.' : 'Artist details are unavailable.'}</p></div>)}
             {current === 'artist-tracks' && leadingArtist && data.artistTracks &&
               <ArtistTracks artist={leadingArtist} tracks={data.artistTracks} lang={lang} formatTime={time} />}
-            {current === 'timeline' && <MonthTimeline months={data.months} tracks={data.tracks} year={year} lang={lang} formatTime={time} />}
+            {current === 'timeline' && <MonthTimeline months={data.months} tracks={data.tracks} year={year} lang={lang} formatTime={time}
+              onChoose={month => {
+                const track = data.monthTracks?.[month]
+                if (track) playSelection(track)
+              }} />}
             {current === 'first' && data.firstPlay && <FirstPlay moment={data.firstPlay} tracks={data.tracks} lang={lang} />}
             {current === 'return' && <ReturnPlay moment={returns[0]} returns={returns} lang={lang} />}
-            {current === 'more-returns' && <MoreReturns moments={returns.slice(1)} lang={lang} />}
-            {current === 'covers' && data.coverPlays && <CoverPlays plays={data.coverPlays} tracks={data.coverTracks ?? []} lang={lang} onSearch={onSearch} />}
+            {current === 'more-returns' && <MoreReturns moments={returns.slice(1)} lang={lang} onChoose={playSelection} />}
+            {current === 'covers' && data.coverPlays && <RecapCovers plays={data.coverPlays} tracks={data.coverTracks ?? []} lang={lang}
+              onPlay={track => onPlayTrack?.(track)} onOriginal={track => onPlayOriginal?.(track)} />}
 
             {current === 'finale' && <div className="yr-finale">
               <div className="yr-finale-ripples" aria-hidden="true" />
@@ -220,7 +256,7 @@ export default function YearRecapExperience({
                 <div><dt>{ru ? 'Разных треков' : 'Different tracks'}</dt><dd>{count(data.uniqueTracks)}</dd></div>
                 <div><dt>{ru ? 'Исполнители' : 'Artists'}</dt><dd>{count(data.uniqueArtists)}</dd></div>
               </dl>
-              <CoverCorner tracks={data.tracks} lang={lang} corner="bottom-left" large />
+              <CoverCorner tracks={data.tracks} corner="bottom-left" large />
             </div>}
           </div>
         </div>
