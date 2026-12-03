@@ -3923,6 +3923,7 @@ impl Db {
                 top_artist_tracks: patterns.artist_tracks,
                 cover_tracks: patterns.cover_tracks,
                 genre_track: patterns.genre_track,
+                genre_tracks: patterns.genre_tracks,
                 month_tracks: moments.month_tracks,
             })
         })
@@ -4998,6 +4999,7 @@ struct YearListeningPatterns {
     artist_tracks: Vec<ListeningPeriodTopTrack>,
     cover_tracks: Vec<ListeningPeriodTopTrack>,
     genre_track: Option<ListeningPeriodTopTrack>,
+    genre_tracks: Vec<ListeningPeriodTopTrack>,
 }
 
 struct YearMoments {
@@ -5123,7 +5125,8 @@ fn year_listening_patterns(
     use crate::models::YearRecapTopGenre;
     let mut genres = HashMap::<String, YearRecapTopGenre>::new();
     let mut artist_genres = HashMap::<String, YearRecapTopGenre>::new();
-    let mut genre_ranks = HashMap::<String, (i64, ListeningPeriodRank)>::new();
+    const GENRE_TRACK_LIMIT: usize = 6;
+    let mut genre_ranks = HashMap::<String, Vec<(i64, ListeningPeriodRank)>>::new();
     let mut artist_seconds = 0.0;
     let mut cover_plays = 0i64;
     const COVER_LIMIT: usize = 6;
@@ -5166,9 +5169,11 @@ fn year_listening_patterns(
             let seconds_per_tag = seconds / tags.len() as f64;
             for genre in tags {
                 let rank = (id, ListeningPeriodRank { listened_sec: seconds, play_count: plays });
-                let best = genre_ranks.entry(genre.clone()).or_insert(rank);
-                if compare_listening_period_ranks(&rank, best).is_lt() {
-                    *best = rank;
+                let ranked = genre_ranks.entry(genre.clone()).or_default();
+                let index = ranked.partition_point(|entry| compare_listening_period_ranks(entry, &rank).is_lt());
+                if index < GENRE_TRACK_LIMIT {
+                    ranked.insert(index, rank);
+                    ranked.truncate(GENRE_TRACK_LIMIT);
                 }
                 if leading_artist {
                     record_year_genre(&mut artist_genres, genre.clone(), plays, seconds_per_tag);
@@ -5187,18 +5192,20 @@ fn year_listening_patterns(
         b.2.total_cmp(&a.2).then_with(|| b.1.cmp(&a.1)).then_with(|| a.0.cmp(&b.0))
     });
     let load_rank = |(id, play_count, listened_sec)| load_recap_rank(conn, id, play_count, listened_sec);
-    let genre_track = genres.iter()
+    let genre_tracks = genres.iter()
         .find(|genre| genre.unique_tracks >= 2 && genre.plays >= 3)
         .and_then(|genre| genre_ranks.get(&genre.genre))
-        .map(|(id, rank)| load_recap_rank(conn, *id, rank.play_count, rank.listened_sec))
-        .transpose()?.flatten();
+        .into_iter().flatten()
+        .filter_map(|(id, rank)| load_recap_rank(conn, *id, rank.play_count, rank.listened_sec).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    let genre_track = genre_tracks.first().cloned();
     let replay = replay.map(load_rank).transpose()?.flatten();
     let cover_tracks = cover_ranks.into_iter().filter_map(|rank| load_rank(rank).transpose())
         .collect::<Result<Vec<_>, _>>()?;
     let artist_tracks = artist_ranks.into_iter().take(5).filter_map(|rank| load_rank(rank).transpose())
         .collect::<Result<Vec<_>, _>>()?;
     let top_cover = cover_tracks.first().map(|entry| entry.track.clone());
-    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays, top_cover, artist_tracks, cover_tracks, genre_track })
+    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays, top_cover, artist_tracks, cover_tracks, genre_track, genre_tracks })
 }
 
 fn record_year_genre(
@@ -6582,6 +6589,7 @@ mod tests {
         assert!(recap.month_tracks[1].is_none());
         assert_eq!(recap.month_tracks[5].as_ref().unwrap().track.id, beta);
         assert_eq!(recap.genre_track.as_ref().unwrap().track.id, alpha);
+        assert_eq!(recap.genre_tracks.iter().map(|rank| rank.track.id).collect::<Vec<_>>(), [alpha, beta]);
         assert_eq!(recap.top_tracks[0].track.id, alpha);
         assert_eq!(recap.top_artists[0].artist.name, "Alpha");
         assert_eq!(recap.replay_track.unwrap().track.id, alpha);

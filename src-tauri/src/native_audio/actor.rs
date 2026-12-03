@@ -1124,7 +1124,7 @@ impl Actor {
                 self.update_spectrum_capture();
                 self.emit_state();
             }
-            "recapStop" => self.recap.stop(&self.app, &mut self.engine),
+            "recapStop" => self.recap.fade_out(&self.app, &mut self.engine),
             "recapPlay" => {
                 let track = TrackPayload::parse(
                     command.get("track").cloned().ok_or("recap playback track is missing")?,

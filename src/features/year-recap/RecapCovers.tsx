@@ -5,14 +5,15 @@ import type { RecapLanguage } from './genreScenes'
 import type { RecapTrack } from './YearRecapExperience'
 import './recapCovers.css'
 
-export default function RecapCovers({ plays, tracks, lang, onPlay, onOriginal }: {
+export default function RecapCovers({ plays, tracks, lang, initialTrack, onPlay, onOriginal }: {
   plays: number
   tracks: RecapTrack[]
   lang: RecapLanguage
+  initialTrack?: UnifiedTrack
   onPlay: (track: UnifiedTrack | undefined) => void
   onOriginal: (track: UnifiedTrack) => void
 }) {
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState(() => Math.max(0, tracks.findIndex(track => track.audio === initialTrack)))
   const [previewed, setPreviewed] = useState<number | null>(null)
   const track = tracks[selected]
   const original = track?.original

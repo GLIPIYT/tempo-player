@@ -15,7 +15,14 @@
 
 .yr-dialog::backdrop { background: #100e1ad4; backdrop-filter: blur(11px); }
 .yr-dialog[open] { animation: yr-open .3s cubic-bezier(.21,.8,.2,1) both; }
+.yr-dialog[open][data-closing='true'] {
+  pointer-events: none;
+  animation: yr-close .53s cubic-bezier(.34,0,.25,1) both;
+}
+.yr-dialog[open][data-closing='true']::backdrop { animation: yr-backdrop-out .53s ease both; }
 @keyframes yr-open { from { opacity: 0; transform: translateY(11px) scale(.99); } }
+@keyframes yr-close { to { opacity: 0; transform: translateY(13px) scale(.986); } }
+@keyframes yr-backdrop-out { to { opacity: 0; } }
 
 .yr-panel {
   --yr-paper: #ded3e8;
@@ -40,7 +47,7 @@
   border: 1px solid var(--yr-edge);
   color: var(--yr-ink);
   background-color: var(--yr-paper);
-  transition: background-color .38s ease, color .28s ease, border-color .38s ease;
+  transition: background-color .55s ease, color .44s ease, border-color .55s ease;
   font: 14px/1.45 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
 }
 
@@ -98,19 +105,25 @@
   overflow-wrap: anywhere;
 }
 .yr-story-frame {
+  --yr-enter-x: 28px;
+  --yr-exit-x: -24px;
   display: grid;
   min-width: 0;
-  transition: opacity .145s ease, transform .145s ease;
 }
-.yr-story-frame[data-leaving='true'] { opacity: 0; transform: translateY(-4px); pointer-events: none; }
+.yr-story-frame[data-direction='back'] { --yr-enter-x: -28px; --yr-exit-x: 24px; }
+.yr-story-frame[data-leaving='true'] {
+  pointer-events: none;
+  animation: yr-chapter-out var(--yr-chapter-exit, 310ms) cubic-bezier(.42,0,.4,1) both;
+}
 .yr-story {
   position: relative;
   min-width: 0;
   min-height: 448px;
   display: grid;
-  animation: yr-chapter .37s cubic-bezier(.2,.8,.2,1) both;
+  animation: yr-chapter-in .51s cubic-bezier(.17,.72,.26,1) both;
 }
-@keyframes yr-chapter { from { opacity: 0; transform: translateY(7px); } }
+@keyframes yr-chapter-out { to { opacity: 0; transform: translateX(var(--yr-exit-x)); } }
+@keyframes yr-chapter-in { from { opacity: 0; transform: translateX(var(--yr-enter-x)); } }
 .yr-status { display: grid; align-content: center; justify-items: center; gap: 15px; text-align: center; padding: 36px 22px; }
 .yr-status svg, .yr-status p { color: var(--yr-muted); }
 .yr-status h1 { font-size: clamp(26px, 5cqw, 45px); letter-spacing: -.05em; }
@@ -210,6 +223,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .yr-dialog[open], .yr-story, .yr-cover-corner, .yr-cover-corner[data-loop='true'] .yr-cover-belt { animation: none; }
+  .yr-dialog[open][data-closing='true'] { animation: yr-backdrop-out .18s ease both; }
+  .yr-dialog[open][data-closing='true']::backdrop { animation-duration: .18s; }
   .yr-cover-belt > div:nth-child(n + 2) { display: none; }
   .yr-panel, .yr-panel *, .yr-panel *::before { transition-duration: 0s !important; }
 }

@@ -281,17 +281,8 @@ impl OutputEngine {
                     .loudness
                     .seed_live_gain(old.controls.live_loudness_gain());
             }
-            if fade && old.requested_playing && old.player.is_some() {
-                let start_volume = old.player.as_ref().map(Player::volume).unwrap_or(0.0);
-                old.fade = Some(Fade {
-                    started: Instant::now(),
-                    duration: Duration::from_secs_f64(fade_sec.clamp(0.0, 30.0)),
-                    from: start_volume,
-                    to: 0.0,
-                    paused_at: None,
-                    paused_total: Duration::ZERO,
-                });
-                self.outgoing.push(old);
+            if fade {
+                self.fade_track_out(old, Duration::from_secs_f64(fade_sec.clamp(0.0, 30.0)));
             } else {
                 old.shutdown();
             }
@@ -509,6 +500,30 @@ impl OutputEngine {
             track.shutdown();
         }
         self.stop_outgoing();
+    }
+
+    pub(super) fn fade_out(&mut self, duration: Duration) {
+        self.pending.take();
+        self.recovery.take();
+        if let Some(track) = self.active.take() {
+            self.stop_outgoing();
+            self.fade_track_out(track, duration);
+        }
+    }
+
+    fn fade_track_out(&mut self, mut track: ActiveTrack, duration: Duration) {
+        let Some(player) = track.player.as_ref().filter(|_| track.requested_playing) else {
+            return;
+        };
+        track.fade = Some(Fade {
+            started: Instant::now(),
+            duration,
+            from: player.volume(),
+            to: 0.0,
+            paused_at: None,
+            paused_total: Duration::ZERO,
+        });
+        self.outgoing.push(track);
     }
 
     fn stop_outgoing(&mut self) {

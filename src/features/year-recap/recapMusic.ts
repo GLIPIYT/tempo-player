@@ -26,18 +26,28 @@ export function createRecapMusic() {
   const cues = new Map<string, Promise<number>>()
   let enabled = false
   let auditioning = false
+  let auditionRelease: number | undefined
   let generation = 0
   let commands = Promise.resolve()
   const send = (command: Command) => {
     commands = commands.then(() => invoke<void>('native_audio_command', { command: { ...command, session } }))
       .catch(error => console.warn('[tempo recap audio]', error))
   }
+  const clearAuditionRelease = () => {
+    window.clearTimeout(auditionRelease)
+    auditionRelease = undefined
+  }
+  const releaseAudition = () => {
+    clearAuditionRelease()
+    auditioning = false
+    send({ op: 'recapUnlock' })
+  }
   const stop = () => {
     generation++
     if (enabled) send({ op: 'recapStop' })
-    if (auditioning) {
-      auditioning = false
-      send({ op: 'recapUnlock' })
+    if (auditioning && auditionRelease === undefined) {
+      send({ op: 'recapStop' })
+      auditionRelease = window.setTimeout(releaseAudition, 510)
     }
   }
   const playCue = (track: UnifiedTrack) => {
@@ -57,9 +67,13 @@ export function createRecapMusic() {
   return {
     setEnabled(value: boolean) {
       if (value === enabled) {
-        if (auditioning) stop()
+        if (auditioning) {
+          generation++
+          releaseAudition()
+        }
         return
       }
+      clearAuditionRelease()
       enabled = value
       auditioning = false
       generation++
@@ -72,6 +86,7 @@ export function createRecapMusic() {
       if (enabled) {
         play(track)
       } else {
+        clearAuditionRelease()
         auditioning = true
         send({ op: 'recapLock', blocking: false })
         playCue(track)

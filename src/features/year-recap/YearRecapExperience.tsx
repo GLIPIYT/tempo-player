@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { ArrowLeft, ArrowRight, AudioLines, Headphones, Repeat2, Snowflake, X } from 'lucide-react'
 import type { UnifiedTrack } from '../../types/models'
 import { findGenreScene, normalizeSceneGenre, openScene, strongestGenre, type RecapGenre, type RecapLanguage } from './genreScenes'
@@ -8,6 +8,7 @@ import { FirstPlay, MoreReturns, ReturnPlay, type RecapMoment } from './RecapMom
 import RecapCovers from './RecapCovers'
 import { ArtistTracks, RecapArtists } from './RecapArtists'
 import { RecapWelcome } from './RecapOpening'
+import { planRecapSoundtrack, type RecapChapter } from './recapSoundtrack'
 import './yearRecap.css'
 import './recapScenes.css'
 
@@ -39,6 +40,7 @@ export interface RecapStoryData {
   coverTracks?: RecapTrack[]
   artistTracks?: RecapTrack[]
   genreTrack?: RecapTrack | null
+  genreTracks?: RecapTrack[]
   monthTracks?: (RecapTrack | null)[]
 }
 
@@ -47,6 +49,7 @@ type Props = {
   lang: RecapLanguage
   data?: RecapStoryData | null
   error?: boolean
+  closing?: boolean
   onRetry?: () => void
   onDismiss: () => void
   musicEnabled: boolean
@@ -68,25 +71,28 @@ const chapterNames = {
   covers: ['Каверы', 'Covers'],
   finale: ['Твой год в музыке', 'Your year in music'],
 } as const
-type Chapter = keyof typeof chapterNames
+const CHAPTER_EXIT_MS = 310
 
 export default function YearRecapExperience({
-  year, lang, data, error, onRetry, onDismiss, musicEnabled, onMusicChange, onPlayTrack, onStopTrack, onPlayOriginal,
+  year, lang, data, error, closing = false, onRetry, onDismiss, musicEnabled, onMusicChange, onPlayTrack, onStopTrack, onPlayOriginal,
 }: Props) {
   const [started, setStarted] = useState(false)
   const [chapter, setChapter] = useState(0)
   const [leaving, setLeaving] = useState(false)
+  const [direction, setDirection] = useState<'forward' | 'back'>('forward')
   const chapterTimer = useRef<number | undefined>(undefined)
+  const panel = useRef<HTMLElement>(null)
   const forward = useRef<HTMLButtonElement>(null)
   useEffect(() => () => window.clearTimeout(chapterTimer.current), [])
   useEffect(() => { if (started) forward.current?.focus({ preventScroll: true }) }, [started])
+  useEffect(() => { if (panel.current) panel.current.inert = closing }, [closing])
   const ru = lang === 'ru'
   const langIndex = ru ? 0 : 1
   const locale = ru ? 'ru-RU' : 'en'
   const ready = data && data.plays > 0
   const welcome = ready && !started
   const returns = data?.returns ?? []
-  const chapters: Chapter[] = ['genre', 'replay', 'artist']
+  const chapters: RecapChapter[] = ['genre', 'replay', 'artist']
   if (data?.artists[0] && data.artistTracks?.length) chapters.push('artist-tracks')
   chapters.push('timeline')
   if (data?.firstPlay) chapters.push('first')
@@ -107,24 +113,11 @@ export default function YearRecapExperience({
     .sort((a, b) => b.plays - a.plays)
     .slice(0, 3)
   const leadingArtist = data?.artists[0]
-  const peakMonth = data?.months.reduce((peak, month, index, months) => month.seconds > months[peak].seconds ? index : peak, 0) ?? 0
-  const artistTrack = data?.artistTracks?.[0]
-  const primaryTrack = {
-    genre: data?.genreTrack ?? sceneTracks[0],
-    replay,
-    artist: artistTrack,
-    'artist-tracks': artistTrack,
-    timeline: data?.monthTracks?.[peakMonth],
-    first: data?.firstPlay?.track,
-    return: returns[0]?.track,
-    'more-returns': returns[1]?.track,
-    covers: data?.coverTracks?.[0],
-    finale: data?.tracks[0],
-  }[current]
-  const chapterAudio = (primaryTrack ?? data?.tracks[0] ?? replay)?.audio
+  const soundtrack = useMemo(() => data && planRecapSoundtrack(data), [data])
+  const chapterAudio = soundtrack?.[current]
   useEffect(() => {
-    if (started && ready && musicEnabled) onPlayTrack?.(chapterAudio)
-  }, [started, ready, musicEnabled, current, chapterAudio, onPlayTrack])
+    if (started && ready && musicEnabled && !closing) onPlayTrack?.(chapterAudio)
+  }, [started, ready, musicEnabled, closing, current, chapterAudio, onPlayTrack])
   const playSelection = (track: RecapTrack) => onPlayTrack?.(track.audio)
   const count = (value: number) => value.toLocaleString(locale)
   const time = (seconds: number) => {
@@ -137,21 +130,22 @@ export default function YearRecapExperience({
   const genreName = genre?.genre ?? ''
   const goTo = (index: number) => {
     const next = Math.max(0, Math.min(chapters.length - 1, index))
-    if (next === chapter || chapterTimer.current !== undefined) return
+    if (closing || next === chapter || chapterTimer.current !== undefined) return
     onStopTrack?.()
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setChapter(next)
       return
     }
+    setDirection(next > chapter ? 'forward' : 'back')
     setLeaving(true)
     chapterTimer.current = window.setTimeout(() => {
       setChapter(next)
       setLeaving(false)
       chapterTimer.current = undefined
-    }, 145)
+    }, CHAPTER_EXIT_MS)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!ready || !started || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('.yr-chart')) return
+    if (closing || !ready || !started || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('.yr-chart')) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     event.stopPropagation()
@@ -159,7 +153,7 @@ export default function YearRecapExperience({
   }
 
   return (
-    <section className={`yr-panel ${welcome || !ready ? 'yr-invite-panel' : `yr-page-${current}`}`} data-scene={scene.id}
+    <section ref={panel} className={`yr-panel ${welcome || !ready ? 'yr-invite-panel' : `yr-page-${current}`}`} data-scene={scene.id}
       style={{ '--yr-scene-paper': paper, '--yr-scene-ink': ink, '--yr-scene-accent': accent } as CSSProperties}
       aria-label={welcome || !ready ? label : chapterLabel} onKeyDown={onKeyDown}>
       {welcome && <RecapWelcome year={year} ru={ru} tracks={data.tracks} onStart={() => setStarted(true)}
@@ -176,7 +170,8 @@ export default function YearRecapExperience({
         {!error && <p>{ru ? `Tempo пока не записал прослушивания за ${year} год.` : `Tempo hasn’t recorded any listening for ${year} yet.`}</p>}
         {error && <button type="button" className="yr-primary" onClick={onRetry}>{ru ? 'Повторить' : 'Try again'}</button>}
       </div> : started && <>
-        <div className="yr-story-frame" data-leaving={leaving}>
+        <div className="yr-story-frame" data-leaving={leaving} data-direction={direction}
+          style={{ '--yr-chapter-exit': `${CHAPTER_EXIT_MS}ms` } as CSSProperties}>
           <div className="yr-story" key={chapter}>
             {current === 'genre' && <div className={`yr-genre yr-genre-${scene.art}`}>
               <div className="yr-genre-copy">
@@ -234,8 +229,10 @@ export default function YearRecapExperience({
               }} />}
             {current === 'first' && data.firstPlay && <FirstPlay moment={data.firstPlay} tracks={data.tracks} lang={lang} />}
             {current === 'return' && <ReturnPlay moment={returns[0]} returns={returns} lang={lang} />}
-            {current === 'more-returns' && <MoreReturns moments={returns.slice(1)} lang={lang} onChoose={playSelection} />}
+            {current === 'more-returns' && <MoreReturns moments={returns.slice(1)} lang={lang} onChoose={playSelection}
+              initialTrack={musicEnabled ? chapterAudio : undefined} />}
             {current === 'covers' && data.coverPlays && <RecapCovers plays={data.coverPlays} tracks={data.coverTracks ?? []} lang={lang}
+              initialTrack={musicEnabled ? chapterAudio : undefined}
               onPlay={track => onPlayTrack?.(track)} onOriginal={track => onPlayOriginal?.(track)} />}
 
             {current === 'finale' && <div className="yr-finale">

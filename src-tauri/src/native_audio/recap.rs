@@ -1,5 +1,6 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tauri::{async_runtime, AppHandle};
@@ -10,6 +11,8 @@ use super::resolver::{self, PreparedTrack, PreparedTransport};
 use crate::soundcloud_browser::{self, BrowserEvent, BrowserPlayback, BrowserSettings};
 
 const MAX_PREPARATIONS: usize = 2;
+const FADE_IN: Duration = Duration::from_millis(820);
+const FADE_OUT: Duration = Duration::from_millis(440);
 
 struct Request {
     track: Value,
@@ -26,6 +29,55 @@ struct Preparation {
 struct BrowserPreview {
     handle: BrowserPlayback,
     events: Receiver<BrowserEvent>,
+    level: f64,
+    fade: Option<BrowserFade>,
+}
+
+struct BrowserFade {
+    from: f64,
+    to: f64,
+    started: Instant,
+    duration: Duration,
+}
+
+impl BrowserPreview {
+    fn fade_out(&mut self) {
+        if self.fade.as_ref().is_none_or(|fade| fade.to != 0.0) {
+            self.fade = Some(BrowserFade {
+                from: self.level,
+                to: 0.0,
+                started: Instant::now(),
+                duration: FADE_OUT,
+            });
+        }
+    }
+
+    fn update(&mut self, settings: &NativeSettings) -> bool {
+        for _ in 0..64 {
+            match self.events.try_recv() {
+                Ok(BrowserEvent::Finished | BrowserEvent::Failed(_))
+                | Err(TryRecvError::Disconnected) => return false,
+                Err(TryRecvError::Empty) => break,
+                Ok(_) => {}
+            }
+        }
+        if let Some(fade) = &self.fade {
+            let progress = (fade.started.elapsed().as_secs_f64() / fade.duration.as_secs_f64()).min(1.0);
+            self.level = fade.from + (fade.to - fade.from) * progress;
+            if self.configure(settings).is_err() {
+                return false;
+            }
+            if progress == 1.0 {
+                self.fade = None;
+                return self.level > 0.0;
+            }
+        }
+        true
+    }
+
+    fn configure(&self, settings: &NativeSettings) -> Result<(), String> {
+        self.handle.configure(browser_settings(settings, self.level))
+    }
 }
 
 struct BrowserStartup {
@@ -42,6 +94,7 @@ pub(super) struct RecapTransport {
     generation: u64,
     waiting: Option<Request>,
     preparations: Vec<Preparation>,
+    ready: Option<(PreparedTrack, f64)>,
     browser_start: Option<BrowserStartup>,
     browser: Option<BrowserPreview>,
 }
@@ -77,7 +130,7 @@ impl RecapTransport {
         position: f64,
         mut settings: NativeSettings,
     ) {
-        self.stop(app, engine);
+        self.fade_out(app, engine);
         settings.cache_before_play = false;
         settings.playback_rate = 1.0;
         self.waiting = Some(Request {
@@ -89,14 +142,27 @@ impl RecapTransport {
     }
 
     pub fn stop(&mut self, app: &AppHandle, engine: &mut OutputEngine) {
+        self.cancel_preparation(app);
+        self.browser = None;
+        engine.stop();
+    }
+
+    pub fn fade_out(&mut self, app: &AppHandle, engine: &mut OutputEngine) {
+        self.cancel_preparation(app);
+        if let Some(browser) = self.browser.as_mut() {
+            browser.fade_out();
+        }
+        engine.fade_out(FADE_OUT);
+    }
+
+    fn cancel_preparation(&mut self, app: &AppHandle) {
         self.generation = self.generation.wrapping_add(1);
         self.waiting = None;
-        self.browser = None;
+        self.ready = None;
         if let Some(startup) = self.browser_start.take() {
             startup.task.abort();
             soundcloud_browser::close_all(app);
         }
-        engine.stop();
     }
 
     fn prepare_next(&mut self, app: &AppHandle) {
@@ -148,7 +214,7 @@ impl RecapTransport {
         self.prepare_next(app);
         if let Some((result, position)) = ready {
             match result {
-                Ok(prepared) => self.install(app, engine, prepared, position, settings),
+                Ok(prepared) => self.ready = Some((prepared, position)),
                 Err(error) => eprintln!("[tempo recap] preview source unavailable: {error}"),
             }
         }
@@ -158,6 +224,11 @@ impl RecapTransport {
         }
         if engine.ended() {
             engine.stop();
+        }
+        if self.browser.is_none() && engine.outgoing_clock().is_none() {
+            if let Some((prepared, position)) = self.ready.take() {
+                self.install(app, engine, prepared, position, settings);
+            }
         }
     }
 
@@ -172,14 +243,14 @@ impl RecapTransport {
         match prepared.transport {
             PreparedTransport::Native(audio) => {
                 if let Err(error) =
-                    engine.install(audio, true, 0.18, false, output_settings(settings))
+                    engine.install(audio, true, FADE_IN.as_secs_f64(), false, output_settings(settings))
                 {
                     eprintln!("[tempo recap] could not play preview: {error}");
                 }
             }
             PreparedTransport::Browser(descriptor) => {
                 let app = app.clone();
-                let settings = browser_settings(settings);
+                let settings = browser_settings(settings, 0.0);
                 let generation = self.generation;
                 let (sender, result) = mpsc::channel();
                 let task = async_runtime::spawn(async move {
@@ -191,6 +262,8 @@ impl RecapTransport {
                     .map(|handle| BrowserPreview {
                         handle,
                         events: receiver,
+                        level: 0.0,
+                        fade: None,
                     });
                     let _ = sender.send(started);
                 });
@@ -204,9 +277,15 @@ impl RecapTransport {
             match start.result.try_recv() {
                 Ok(result) => {
                     self.browser_start = None;
-                    match result.and_then(|preview| {
-                        preview.handle.configure(browser_settings(settings))?;
+                    match result.and_then(|mut preview| {
+                        preview.configure(settings)?;
                         preview.handle.play()?;
+                        preview.fade = Some(BrowserFade {
+                            from: 0.0,
+                            to: 1.0,
+                            started: Instant::now(),
+                            duration: FADE_IN,
+                        });
                         Ok(preview)
                     }) {
                         Ok(preview) => self.browser = Some(preview),
@@ -219,18 +298,8 @@ impl RecapTransport {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(preview) = self.browser.as_ref() {
-            for _ in 0..64 {
-                match preview.events.try_recv() {
-                    Ok(BrowserEvent::Finished | BrowserEvent::Failed(_))
-                    | Err(TryRecvError::Disconnected) => {
-                        self.browser = None;
-                        break;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Ok(_) => {}
-                }
-            }
+        if self.browser.as_mut().is_some_and(|preview| !preview.update(settings)) {
+            self.browser = None;
         }
     }
 
@@ -238,7 +307,7 @@ impl RecapTransport {
         if self.locked() {
             engine.configure(output_settings(settings));
             if let Some(preview) = self.browser.as_ref() {
-                let _ = preview.handle.configure(browser_settings(settings));
+                let _ = preview.configure(settings);
             }
         }
     }
@@ -255,9 +324,9 @@ fn output_settings(settings: &NativeSettings) -> OutputSettings {
     }
 }
 
-fn browser_settings(settings: &NativeSettings) -> BrowserSettings {
+fn browser_settings(settings: &NativeSettings, level: f64) -> BrowserSettings {
     BrowserSettings {
-        volume: f64::from(settings.volume),
+        volume: f64::from(settings.volume) * level,
         playback_rate: 1.0,
         preserve_pitch: settings.preserve_pitch,
         normalize: settings.normalize,

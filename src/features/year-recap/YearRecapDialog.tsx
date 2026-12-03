@@ -14,6 +14,7 @@ interface Props {
   recapYear: number
   onDismiss: () => void
 }
+const RECAP_CLOSE_MS = 540
 
 function recapTrack(track: Track, plays = 0): RecapTrack {
   return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays,
@@ -34,7 +35,9 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
   const { settings } = useSettings()
   const lang = resolveLang(settings.lang)
   const dialog = useRef<HTMLDialogElement>(null)
+  const closeTimer = useRef<number | undefined>(undefined)
   const [opening, setOpening] = useState(true)
+  const [closing, setClosing] = useState(false)
   const [musicEnabled, setMusicEnabled] = useState(true)
   const [music] = useState(createRecapMusic)
   const reportJob = useRef<ReturnType<typeof loadRecap> | null>(null)
@@ -49,7 +52,12 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
     element.showModal()
     music.setEnabled(true)
     const timer = window.setTimeout(() => setOpening(false), 720)
-    return () => { window.clearTimeout(timer); music.setEnabled(false); element.close() }
+    return () => {
+      window.clearTimeout(timer)
+      window.clearTimeout(closeTimer.current)
+      music.setEnabled(false)
+      element.close()
+    }
   }, [music])
   useEffect(() => {
     if (!loading) dialog.current?.querySelector<HTMLButtonElement>('.yr-welcome-start, .yr-close')?.focus({ preventScroll: true })
@@ -78,6 +86,7 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
         ?? (stats.topCoverTrack ? [{ ...recapTrack(stats.topCoverTrack), original: originals.get(stats.topCoverTrack.id) }] : []),
       artistTracks: stats.topArtistTracks?.map(rankedTrack),
       genreTrack: stats.genreTrack && rankedTrack(stats.genreTrack),
+      genreTracks: stats.genreTracks?.map(rankedTrack),
       monthTracks: stats.monthTracks?.map(entry => entry && rankedTrack(entry)),
     }
   }, [report.data])
@@ -85,16 +94,23 @@ export default function YearRecapDialog({ recapYear, onDismiss }: Props) {
     music.setEnabled(enabled)
     setMusicEnabled(enabled)
   }
+  const dismiss = () => {
+    if (closeTimer.current !== undefined) return
+    music.stop()
+    setClosing(true)
+    closeTimer.current = window.setTimeout(onDismiss, RECAP_CLOSE_MS)
+  }
 
   return <dialog ref={dialog} className={`yr-dialog${loading ? ' yr-loading-overlay' : ''}`} aria-label={lang === 'ru' ? 'Итоги года' : 'Year in review'}
-    onCancel={event => { event.preventDefault(); onDismiss() }}
-    onClick={event => { if (event.target === event.currentTarget) onDismiss() }}
+    data-closing={closing}
+    onCancel={event => { event.preventDefault(); dismiss() }}
+    onClick={event => { if (event.target === event.currentTarget) dismiss() }}
     onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation() }}>
     {loading
       ? <RecapLoading ru={lang === 'ru'} />
-      : <YearRecapExperience year={recapYear} lang={lang} data={data} error={Boolean(report.error)}
+      : <YearRecapExperience year={recapYear} lang={lang} data={data} error={Boolean(report.error)} closing={closing}
         onRetry={() => { reportJob.current = null; report.reload() }}
-        onDismiss={onDismiss} musicEnabled={musicEnabled} onMusicChange={changeMusic}
+        onDismiss={dismiss} musicEnabled={musicEnabled} onMusicChange={changeMusic}
         onPlayTrack={music.play} onStopTrack={music.stop} onPlayOriginal={music.playOriginal} />}
   </dialog>
 }

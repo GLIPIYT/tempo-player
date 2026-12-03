@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CalendarDays, Music2, Repeat2 } from 'lucide-react'
+import type { UnifiedTrack } from '../../types/models'
 import { Artwork, CoverCorner } from './RecapArtwork'
 import type { RecapLanguage } from './genreScenes'
 
@@ -66,12 +67,13 @@ export function ReturnPlay({ moment, returns, lang }: { moment: RecapMoment; ret
   </div>
 }
 
-export function MoreReturns({ moments, lang, onChoose }: {
+export function MoreReturns({ moments, lang, initialTrack, onChoose }: {
   moments: RecapMoment[]
   lang: RecapLanguage
+  initialTrack?: UnifiedTrack
   onChoose: (track: RecapTrack) => void
 }) {
-  const [selected, setSelected] = useState(0)
+  const [selected, setSelected] = useState(() => Math.max(0, moments.findIndex(moment => moment.track.audio === initialTrack)))
   const ru = lang === 'ru'
   const moment = moments[selected]
   return <div className="yr-more-returns">
