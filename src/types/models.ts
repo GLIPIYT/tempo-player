@@ -384,6 +384,9 @@ export interface YearRecapStats {
   months: ListeningPeriodBucket[]
   topTracks: ListeningPeriodTopTrack[]
   topArtists: ListeningPeriodTopArtist[]
+  topArtistTracks: ListeningPeriodTopTrack[]
+  returnPlays: YearRecapMoment[]
+  coverTracks: ListeningPeriodTopTrack[]
   topGenres: YearRecapTopGenre[]
   replayTrack: ListeningPeriodTopTrack | null
   coverPlays: number
@@ -391,7 +394,6 @@ export interface YearRecapStats {
   leadingArtistGenre: YearRecapTopGenre | null
   firstPlay: YearRecapMoment | null
   returnPlay: YearRecapMoment | null
-  topTrackMonths: { trackId: number; plays: number[] }[]
 }
 
 export interface YearRecapMoment {

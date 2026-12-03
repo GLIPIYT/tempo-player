@@ -16,12 +16,18 @@ const tracks = fixtureAnalytics.topTracks.map(({ track, playCount }, index) => (
 const totalSeconds = hours.reduce((total, value) => total + value * 3600, 0)
 const stamp = (month: number, day: number) => new Date(year, month - 1, day, 17).getTime() / 1000
 const cover = { ...tracks[3], title: 'Пожалуйста, только не домой (cover)', artist: 'пэс', plays: 24 }
+const returns = [
+  { track: tracks[2], playedAt: stamp(11, 23), previousAt: stamp(2, 9) },
+  { track: tracks[3], playedAt: stamp(11, 5), previousAt: stamp(4, 9) },
+  { track: tracks[4], playedAt: stamp(10, 4), previousAt: stamp(5, 15) },
+  { track: tracks[5], playedAt: stamp(11, 11), previousAt: stamp(7, 19) },
+]
 const data: RecapStoryData = {
   seconds: totalSeconds,
   plays: plays.reduce((total, value) => total + value, 0),
   uniqueTracks: 1189,
   uniqueArtists: 328,
-  months: hours.map((value, index) => ({ seconds: value * 3600, plays: plays[index] })),
+  months: hours.map(value => ({ seconds: value * 3600 })),
   tracks,
   artists: fixtureAnalytics.topArtists.map(({ artist, playCount }) => ({
     name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
@@ -35,33 +41,33 @@ const data: RecapStoryData = {
   ] : [],
   replayTrack: [...tracks].sort((a, b) => b.plays - a.plays)[0],
   coverPlays: 59,
-  topCoverTrack: cover,
+  coverTracks: [
+    cover,
+    { ...tracks[4], title: 'Будка (кавер)', plays: 19 },
+    { ...tracks[5], title: 'Солнце (cover)', plays: 16 },
+  ],
   firstPlay: { track: tracks[4], playedAt: stamp(1, 3), previousAt: null },
-  returnPlay: { track: tracks[2], playedAt: stamp(11, 23), previousAt: stamp(2, 9) },
-  trackActivity: tracks.slice(0, 4).map((track, index) => ({
-    title: track.title,
-    plays: plays.map((count, month) => (Math.floor(count * (index + 2) / 22) + month * (4 - index)) % (35 * (index + 2))),
-  })),
+  returns,
+  artistTracks: tracks.filter(track => track.artist === fixtureAnalytics.topArtists[0]?.artist.name)
+    .map(track => ({ ...track, listenedSec: track.plays * 132 })),
   leadingArtistGenre: { genre: 'Alternative Rock', listenedSec: 14.5 * 3600, plays: 543, uniqueTracks: 47, sharePct: 58 },
 }
 
 function Preview() {
-  const [mode, setMode] = useState<'invite' | 'story' | 'closed'>('story')
+  const [opening, setOpening] = useState(1)
   return <main className="winter-preview">
     <header className="winter-preview-header">
       <a href="./" aria-label="Итоги года Tempo"><Snowflake size={20} /> Tempo</a>
       <div>
         <span>Итоги года · Пример</span>
-        <button type="button" className="winter-reset" onClick={() => setMode(mode === 'invite' ? 'story' : 'invite')}>
-          {mode === 'invite' ? 'К итогам' : 'Показать приглашение'}
-        </button>
+        <button type="button" className="winter-reset" onClick={() => setOpening(id => id + 1)}>Открыть заново</button>
       </div>
     </header>
     <div className="winter-preview-player">
-      {mode === 'closed'
-        ? <button className="winter-profile-action" type="button" onClick={() => setMode('story')} aria-label="Итоги года" title="Итоги года"><Snowflake size={22} /> Итоги года</button>
-        : <YearRecapExperience key={mode} mode={mode} year={year} lang="ru" until={new Date(year + 1, 0, 14)} data={data}
-          onAccept={() => setMode('story')} onDismiss={() => setMode('closed')} />}
+      {opening === 0
+        ? <button className="winter-profile-action" type="button" onClick={() => setOpening(1)} aria-label="Итоги года" title="Итоги года"><Snowflake size={22} /> Итоги года</button>
+        : <YearRecapExperience key={opening} year={year} lang="ru" data={data} onDismiss={() => setOpening(0)}
+          onSearch={query => window.open(`https://soundcloud.com/search/sounds?q=${encodeURIComponent(query)}`, '_blank', 'noopener')} />}
     </div>
   </main>
 }

@@ -25,7 +25,7 @@ export function claimAutomaticRecapInvite(seasonId: string, storage: Pick<Storag
   } catch { return false }
 }
 
-interface RecapOpenState { mode: 'invite' | 'story'; recapYear: number }
+interface RecapOpenState { recapYear: number }
 let openState: RecapOpenState | null = null
 const listeners = new Set<() => void>()
 
@@ -39,13 +39,9 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener) }
 }
 
-export function openYearRecap(recapYear: number, mode: RecapOpenState['mode'] = 'story') {
-  if (mode === 'story') claimAutomaticRecapInvite(String(recapYear))
-  publish({ recapYear, mode })
-}
-
-export function acceptYearRecapInvite() {
-  if (openState) publish({ ...openState, mode: 'story' })
+export function openYearRecap(recapYear: number, automatic = false) {
+  const firstOpen = claimAutomaticRecapInvite(String(recapYear))
+  if (!automatic || firstOpen) publish({ recapYear })
 }
 
 export function closeYearRecap() { publish(null) }

@@ -1,4 +1,6 @@
 .yr-timeline {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, .76fr) minmax(0, 1.24fr);
   gap: clamp(15px, 3.2cqw, 31px);
@@ -11,56 +13,22 @@
 }
 
 .yr-timeline-lead h1 { margin-top: 7px; font-size: clamp(26px, 5.2cqw, 54px); text-transform: capitalize; }
-.yr-timeline-value { display: grid; gap: 6px; margin-block: 19px 16px; }
-.yr-timeline-value strong { color: var(--yr-accent); font: 680 clamp(35px, 7.1cqw, 73px)/.87 var(--yr-numeric); letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
-.yr-timeline-value span, .yr-timeline-share { color: var(--yr-muted); }
-.yr-timeline-share { margin: 8px 0 0; }
-.yr-timeline-share b { color: var(--yr-ink); }
+.yr-timeline-lead { position: relative; z-index: 1; }
+.yr-timeline-month-copy { min-height: 135px; animation: yr-month-copy .23s ease-out both; }
+.yr-timeline-month-copy p { margin: 12px 0 0; max-width: 29ch; color: var(--yr-muted); font-size: clamp(14px, 1.65cqw, 17px); }
+.yr-timeline-month-copy p strong { color: var(--yr-accent); white-space: nowrap; }
+@keyframes yr-month-copy { from { opacity: .44; transform: translateY(3px); } }
 .yr-timeline-card {
+  position: relative;
+  z-index: 1;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
   min-width: 0;
-  min-height: 270px;
-  padding: 14px 14px 8px;
+  min-height: 235px;
+  padding: 15px 14px 11px;
   border: 1px solid var(--yr-edge);
   border-radius: 12px;
   background: linear-gradient(155deg, #5c537233, #10091c41);
 }
-.yr-timeline-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-.yr-timeline-controls select {
-  min-width: 0;
-  max-width: 100%;
-  height: 33px;
-  padding: 0 25px 0 8px;
-  border: 1px solid var(--yr-edge);
-  border-radius: 6px;
-  color: var(--yr-ink);
-  background: #2a2439;
-  font: inherit;
-}
-.yr-timeline-mode {
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--yr-edge);
-  border-radius: 8px;
-}
-.yr-timeline-mode button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 31px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--yr-muted);
-  font: inherit;
-  cursor: pointer;
-}
-.yr-timeline-mode button[aria-pressed='true'] { background: #e8e4ff; color: #242135; }
 .yr-timeline-plot { position: relative; min-height: 175px; min-width: 0; margin-bottom: 20px; color: var(--yr-accent); }
 .yr-timeline-plot > svg, .yr-timeline-months { position: absolute; inset: 0; width: 100%; height: 100%; }
 .yr-timeline-guide { stroke: var(--yr-edge); stroke-dasharray: 4 5; vector-effect: non-scaling-stroke; }
@@ -122,9 +90,6 @@
 }
 .yr-timeline-months button[aria-pressed='true'] .yr-timeline-dot { width: 14px; height: 14px; background: var(--yr-ink); box-shadow: 0 0 0 5px color-mix(in srgb, var(--yr-accent) 28%, transparent); }
 @keyframes yr-point-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.25); } }
-.yr-timeline-peak { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; color: var(--yr-muted); margin: 0; font-size: 12px; }
-.yr-timeline-peak span { width: 7px; height: 7px; background: var(--yr-accent); border-radius: 50%; }
-.yr-timeline-peak strong { color: var(--yr-ink); text-transform: capitalize; }
 
 .yr-genre-mix { position: relative; z-index: 1; grid-column: 1/-1; width: min(100%, 614px); padding-top: 9px; }
 .yr-genre-mix-bar {
@@ -150,17 +115,15 @@
 
 @container (max-width: 580px) {
   .yr-timeline { gap: 15px; }
-  .yr-timeline-mode button { font-size: 11px; }
-  .yr-timeline-mode button svg { display: none; }
   .yr-timeline-months button { font-size: clamp(9px, 2.4cqw, 11px); }
 }
 
 @container (max-width: 490px) {
   .yr-timeline { grid-template-columns: minmax(0, 1fr); align-content: center; padding-block: 17px; }
-  .yr-timeline-value { margin-block: 12px 8px; }
+  .yr-timeline-month-copy { min-height: 105px; }
   .yr-timeline-card { min-height: 220px; padding: 8px 8px 3px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .yr-timeline-fill, .yr-timeline-line, .yr-timeline-glow, .yr-timeline-dot, .yr-genre-mix-bar { animation: none; }
+  .yr-timeline-fill, .yr-timeline-line, .yr-timeline-glow, .yr-timeline-dot, .yr-timeline-month-copy, .yr-genre-mix-bar { animation: none; }
 }

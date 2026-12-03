@@ -351,7 +351,7 @@ const ScRowMenu = forwardRef<ScRowMenuHandle, ScRowMenuProps>(function ScRowMenu
   )
 })
 
-export default function SearchPage() {
+export default function SearchPage({ initialSource = 'all' }: { initialSource?: SearchSource }) {
   const t = useT()
   const { settings } = useSettings()
   const [lyricMatches, setLyricMatches] = useState<{ query: string; tracks: Track[] }>({ query: '', tracks: [] })
@@ -386,7 +386,7 @@ export default function SearchPage() {
   /** Which of YouTube Music's collection sections the current tab is asking for, if any. */
   const ytSection: YtCollectionSection | null =
     tab === 'albums' ? 'albums' : tab === 'artists' ? 'artists' : tab === 'playlists' ? 'playlists' : null
-  const [source, setSource] = useState<SearchSource>('all')
+  const [source, setSource] = useState<SearchSource>(initialSource)
   const trimmed = query.trim()
   const providerQuery = normalizeProviderSearchQuery(trimmed)
   const lyricsSearchEnabled = settings.lyrics.cacheOnline && settings.lyrics.searchCached

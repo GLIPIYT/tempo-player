@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { acceptYearRecapInvite, claimAutomaticRecapInvite, closeYearRecap, getRecapSeason, openYearRecap, useYearRecapState } from './season'
+import { closeYearRecap, getRecapSeason, openYearRecap, useYearRecapState } from './season'
 import { useSettings } from '../../state/settings'
 
 const YearRecapDialog = lazy(() => import('./YearRecapDialog'))
@@ -14,11 +14,11 @@ export default function YearRecapHost({ updatesReady }: { updatesReady: boolean 
 
   useEffect(() => {
     if (!enabled || !launchSeason || state || getRecapSeason(new Date())?.seasonId !== launchSeason.seasonId) return
-    if (claimAutomaticRecapInvite(launchSeason.seasonId)) openYearRecap(launchSeason.recapYear, 'invite')
+    openYearRecap(launchSeason.recapYear, true)
   }, [enabled, launchSeason, state])
 
   if (!enabled || !state) return null
   return <Suspense fallback={null}>
-    <YearRecapDialog mode={state.mode} recapYear={state.recapYear} onDismiss={closeYearRecap} onAccept={acceptYearRecapInvite} />
+    <YearRecapDialog key={state.recapYear} recapYear={state.recapYear} onDismiss={closeYearRecap} />
   </Suspense>
 }

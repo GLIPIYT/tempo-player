@@ -1,0 +1,135 @@
+.yr-dialog.yr-loading-overlay[open] {
+  inset: 0;
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+  overflow: hidden;
+}
+.yr-loading {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  text-align: center;
+  font: 610 clamp(20px, 3vw, 29px)/1.25 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+}
+.yr-loading-step {
+  display: grid;
+  justify-items: center;
+  gap: 19px;
+  min-width: 240px;
+  animation: yr-loading-step 1.75s ease both;
+  text-shadow: 0 0 22px #d4b8ff85;
+}
+.yr-loading-step svg {
+  filter: drop-shadow(0 0 12px #caa8ffc9);
+  animation: yr-loading-hop 1.1s cubic-bezier(.3,.55,.44,1) .06s both;
+}
+@keyframes yr-loading-step {
+  0%, 100% { opacity: 0; transform: translateY(5px); }
+  17%, 82% { opacity: 1; transform: none; }
+}
+@keyframes yr-loading-hop {
+  0%, 47%, 100% { transform: none; }
+  26% { transform: translateY(-11px) rotate(-8deg); }
+  63% { transform: translateY(-5px) rotate(4deg); }
+}
+.yr-invite-panel:has(.yr-welcome) { grid-template-rows: 1fr; }
+.yr-welcome {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 100%;
+  padding: clamp(24px, 5cqw, 49px) var(--yr-gutter) clamp(27px, 5.3cqw, 52px);
+  background: radial-gradient(ellipse at 50% 34%, #58366a, #20192f 72%);
+}
+.yr-welcome-art {
+  position: absolute;
+  z-index: -1;
+  inset: -45px -60px;
+  display: grid;
+  align-content: center;
+  gap: 7px;
+  opacity: .48;
+  transform: rotate(-9deg) scale(1.05);
+  mask-image: radial-gradient(ellipse at center, #000 12%, #000b 57%, transparent 98%);
+  animation: yr-welcome-art-in .9s cubic-bezier(.2,.8,.2,1) both;
+}
+.yr-welcome::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(ellipse at center, #21152ee8 5%, #21152eb3 43%, #21152e24 88%),
+    linear-gradient(0deg, #1d142c 0, transparent 37%);
+}
+.yr-welcome-belt { display: flex; width: max-content; animation: yr-welcome-flow 48s linear infinite; }
+.yr-welcome-belt:nth-child(even) { animation-duration: 58s; animation-direction: reverse; animation-delay: -18s; }
+.yr-welcome-belt:nth-child(3) { animation-delay: -13s; }
+.yr-welcome-strip { display: flex; gap: 7px; padding-right: 7px; }
+.yr-welcome-strip .cover {
+  width: clamp(88px, 15cqw, 147px) !important;
+  height: clamp(88px, 15cqw, 147px) !important;
+  border-radius: 5px !important;
+  object-fit: cover;
+}
+.yr-welcome-copy { align-self: center; display: grid; justify-items: center; text-align: center; }
+.yr-welcome-year {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  color: #f0d7ff;
+  font-weight: 650;
+}
+.yr-welcome-year b { padding-left: 9px; border-left: 1px solid #efccff6e; font-weight: 550; }
+.yr-welcome h1 {
+  max-width: 13ch;
+  margin: 0;
+  color: #fff2f8;
+  font: 600 clamp(38px, 8.7cqw, 88px)/.93 var(--yr-editorial);
+  letter-spacing: -.067em;
+  text-wrap: balance;
+  text-shadow: 0 3px 34px #2b1539bd;
+}
+.yr-welcome-copy p { max-width: 39ch; margin: 17px 0 0; color: #f8e6ff; font-size: clamp(14px, 2cqw, 18px); text-wrap: balance; }
+.yr-welcome-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 13px;
+  margin-top: 21px;
+  padding: 14px 22px;
+  border: 1px solid #fff9;
+  border-radius: 28px;
+  background: linear-gradient(114deg, #fbf1ff, #d6bef9);
+  color: #2e2043;
+  box-shadow: 0 8px 25px #0f081e90, 0 0 23px #d4a9ff59;
+  font: inherit;
+  font-weight: 730;
+  cursor: pointer;
+}
+.yr-welcome-start:hover { box-shadow: 0 8px 25px #0f081e90, 0 0 32px #dab4ff96; }
+.yr-welcome-year, .yr-welcome h1, .yr-welcome-copy p, .yr-welcome-start { animation: yr-welcome-in .56s cubic-bezier(.18,.84,.27,1) both; }
+.yr-welcome h1 { animation-delay: .08s; }
+.yr-welcome-copy p { animation-delay: .17s; }
+.yr-welcome-start { animation-delay: .26s; }
+.yr-welcome[data-leaving='true'] .yr-welcome-copy, .yr-welcome[data-leaving='true'] .yr-welcome-start { animation: yr-welcome-text-out .28s ease both; }
+.yr-welcome[data-leaving='true'] .yr-welcome-art { animation: yr-welcome-art-out .38s .22s ease both; }
+@keyframes yr-welcome-flow { to { transform: translateX(-50%); } }
+@keyframes yr-welcome-in { from { opacity: 0; transform: translateY(15px); } }
+@keyframes yr-welcome-art-in { from { opacity: 0; transform: rotate(-9deg) scale(.99) translateX(25px); } }
+@keyframes yr-welcome-text-out { to { opacity: 0; transform: translateY(-6px); } }
+@keyframes yr-welcome-art-out { to { opacity: 0; transform: rotate(-9deg) scale(1.12); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .yr-loading-step, .yr-loading-step svg, .yr-welcome-art, .yr-welcome-belt,
+  .yr-welcome-year, .yr-welcome h1, .yr-welcome-copy p, .yr-welcome-start { animation: none; }
+  .yr-welcome-strip + .yr-welcome-strip { display: none; }
+}

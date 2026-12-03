@@ -39,7 +39,7 @@ function CurrentPage() {
     case 'settings':
       return <SettingsPage />
     case 'search':
-      return <SearchPage />
+      return <SearchPage key={view.source} initialSource={view.source} />
     case 'album':
       return <AlbumDetailPage key={view.id} albumId={view.id} />
     case 'artist':
