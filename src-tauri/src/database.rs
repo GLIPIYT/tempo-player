@@ -3903,6 +3903,14 @@ impl Db {
                 conn, boundaries[0], boundaries[12], report.period.total_listened_sec,
                 report.top_artists.first().map(|rank| rank.artist.id),
             )?;
+            let mut selected_tracks = Vec::with_capacity(4);
+            for entry in patterns.replay.iter().chain(report.period.top_tracks.iter()) {
+                if !selected_tracks.contains(&entry.track.id) {
+                    selected_tracks.push(entry.track.id);
+                    if selected_tracks.len() == 4 { break; }
+                }
+            }
+            let moments = fetch_year_moments(conn, boundaries, &selected_tracks)?;
             Ok(crate::models::YearRecapStats {
                 total_listened_sec: report.period.total_listened_sec,
                 plays: report.period.plays,
@@ -3914,7 +3922,11 @@ impl Db {
                 top_genres: patterns.genres,
                 replay_track: patterns.replay,
                 cover_plays: patterns.cover_plays,
+                top_cover_track: patterns.top_cover,
                 leading_artist_genre: patterns.artist_genre,
+                first_play: moments.first_play,
+                return_play: moments.return_play,
+                top_track_months: moments.months,
             })
         })
     }
@@ -4985,6 +4997,66 @@ struct YearListeningPatterns {
     artist_genre: Option<crate::models::YearRecapTopGenre>,
     replay: Option<ListeningPeriodTopTrack>,
     cover_plays: i64,
+    top_cover: Option<Track>,
+}
+
+struct YearMoments {
+    first_play: Option<crate::models::YearRecapMoment>,
+    return_play: Option<crate::models::YearRecapMoment>,
+    months: Vec<crate::models::YearRecapTrackMonths>,
+}
+
+fn fetch_year_moments(
+    conn: &Connection,
+    boundaries: &[i64],
+    selected_tracks: &[i64],
+) -> Result<YearMoments, String> {
+    use crate::models::{YearRecapMoment, YearRecapTrackMonths};
+    const MIN_RETURN_GAP: i64 = 14 * 86_400;
+    let mut first = None;
+    let mut longest = None::<(i64, i64, i64)>;
+    let mut last_play = HashMap::new();
+    let mut months: Vec<_> = selected_tracks.iter().map(|&track_id| YearRecapTrackMonths {
+        track_id,
+        plays: vec![0; boundaries.len() - 1],
+    }).collect();
+    let mut stmt = conn.prepare(
+        "SELECT h.track_id, h.played_at FROM listening_history h JOIN tracks t ON t.id = h.track_id
+         WHERE h.played_at >= ?1 AND h.played_at < ?2 ORDER BY h.played_at, h.id",
+    ).map_err(db_err)?;
+    let mut rows = stmt.query(params![boundaries[0], boundaries[boundaries.len() - 1]]).map_err(db_err)?;
+    while let Some(row) = rows.next().map_err(db_err)? {
+        let track_id: i64 = row.get(0).map_err(db_err)?;
+        let played_at: i64 = row.get(1).map_err(db_err)?;
+        first.get_or_insert((track_id, played_at));
+        if let Some(previous) = last_play.insert(track_id, played_at) {
+            let gap = played_at - previous;
+            if gap >= MIN_RETURN_GAP && longest.is_none_or(|(_, from, to)| gap > to - from) {
+                longest = Some((track_id, previous, played_at));
+            }
+        }
+        if let Some(series) = months.iter_mut().find(|series| series.track_id == track_id) {
+            let month = boundaries.partition_point(|edge| *edge <= played_at) - 1;
+            series.plays[month] = series.plays[month].saturating_add(1);
+        }
+    }
+    drop(rows);
+    drop(stmt);
+
+    let first_play = match first {
+        Some((id, played_at)) => recap_track_by_id(conn, id)?.map(|track| YearRecapMoment { track, played_at, previous_at: None }),
+        None => None,
+    };
+    let return_play = match longest {
+        Some((id, previous, played_at)) => recap_track_by_id(conn, id)?.map(|track| YearRecapMoment { track, played_at, previous_at: Some(previous) }),
+        None => None,
+    };
+    Ok(YearMoments { first_play, return_play, months })
+}
+
+fn recap_track_by_id(conn: &Connection, id: i64) -> Result<Option<Track>, String> {
+    let sql = format!("SELECT {} FROM {} WHERE t.id = ?1", TRACK_COLUMNS, TRACK_FROM);
+    conn.query_row(&sql, params![id], |row| map_track_at(row, 0)).optional().map_err(db_err)
 }
 
 fn recap_genres(raw: &str) -> HashSet<String> {
@@ -5028,6 +5100,7 @@ fn year_listening_patterns(
     let mut artist_genres = HashMap::<String, YearRecapTopGenre>::new();
     let mut artist_seconds = 0.0;
     let mut cover_plays = 0i64;
+    let mut top_cover_id = None;
     let mut replay = None;
     {
         let mut stmt = conn.prepare(
@@ -5051,6 +5124,7 @@ fn year_listening_patterns(
             replay.get_or_insert((id, plays, seconds));
             if has_explicit_cover_marker(&title) {
                 cover_plays = cover_plays.saturating_add(plays);
+                top_cover_id.get_or_insert(id);
             }
             if leading_artist {
                 add_listening_seconds(&mut artist_seconds, seconds);
@@ -5082,7 +5156,11 @@ fn year_listening_patterns(
         }
         None => None,
     };
-    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays })
+    let top_cover = match top_cover_id {
+        Some(id) => recap_track_by_id(conn, id)?,
+        None => None,
+    };
+    Ok(YearListeningPatterns { genres, artist_genre, replay, cover_plays, top_cover })
 }
 
 fn record_year_genre(
@@ -6466,6 +6544,13 @@ mod tests {
         assert_eq!(recap.top_artists[0].artist.name, "Alpha");
         assert_eq!(recap.replay_track.unwrap().track.id, alpha);
         assert_eq!(recap.cover_plays, 2);
+        assert_eq!(recap.top_cover_track.unwrap().id, alpha);
+        let first_play = recap.first_play.unwrap();
+        assert_eq!((first_play.track.id, first_play.played_at), (alpha, first));
+        let returned = recap.return_play.unwrap();
+        assert_eq!((returned.track.id, returned.previous_at, returned.played_at), (alpha, Some(first), edges[11]));
+        assert_eq!(recap.top_track_months[0].track_id, alpha);
+        assert_eq!(recap.top_track_months[0].plays, vec![1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
         assert_eq!(recap.top_genres.len(), 2);
         assert_eq!(recap.top_genres[0].genre, "Indie Rock");
         assert_eq!(recap.top_genres[0].listened_sec, 85.0);

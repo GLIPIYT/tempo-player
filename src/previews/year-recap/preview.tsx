@@ -14,6 +14,8 @@ const tracks = fixtureAnalytics.topTracks.map(({ track, playCount }, index) => (
   genre: index < 3 ? genre : track.genre, plays: playCount,
 }))
 const totalSeconds = hours.reduce((total, value) => total + value * 3600, 0)
+const stamp = (month: number, day: number) => new Date(year, month - 1, day, 17).getTime() / 1000
+const cover = { ...tracks[3], title: 'Пожалуйста, только не домой (cover)', artist: 'пэс', plays: 24 }
 const data: RecapStoryData = {
   seconds: totalSeconds,
   plays: plays.reduce((total, value) => total + value, 0),
@@ -33,6 +35,13 @@ const data: RecapStoryData = {
   ] : [],
   replayTrack: [...tracks].sort((a, b) => b.plays - a.plays)[0],
   coverPlays: 59,
+  topCoverTrack: cover,
+  firstPlay: { track: tracks[4], playedAt: stamp(1, 3), previousAt: null },
+  returnPlay: { track: tracks[2], playedAt: stamp(11, 23), previousAt: stamp(2, 9) },
+  trackActivity: tracks.slice(0, 4).map((track, index) => ({
+    title: track.title,
+    plays: plays.map((count, month) => (Math.floor(count * (index + 2) / 22) + month * (4 - index)) % (35 * (index + 2))),
+  })),
   leadingArtistGenre: { genre: 'Alternative Rock', listenedSec: 14.5 * 3600, plays: 543, uniqueTracks: 47, sharePct: 58 },
 }
 

@@ -5,7 +5,7 @@ import { resolveLang } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import YearRecapExperience, { type RecapStoryData, type RecapTrack } from './YearRecapExperience'
 import type { RecapLanguage } from './genreScenes'
-import type { ListeningPeriodTopTrack } from '../../types/models'
+import type { ListeningPeriodTopTrack, Track } from '../../types/models'
 
 interface Props {
   mode: 'invite' | 'story'
@@ -14,9 +14,11 @@ interface Props {
   onAccept: () => void
 }
 
-function recapTrack({ track, playCount }: ListeningPeriodTopTrack): RecapTrack {
-  return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays: playCount }
+function recapTrack(track: Track, plays = 0): RecapTrack {
+  return { title: track.title, artist: track.artistName, cover: track.coverPath, genre: track.genre, plays }
 }
+
+const rankedTrack = ({ track, playCount }: ListeningPeriodTopTrack) => recapTrack(track, playCount)
 
 function Story({ year, lang, until, onDismiss, onAccept }: {
   year: number
@@ -30,20 +32,28 @@ function Story({ year, lang, until, onDismiss, onAccept }: {
     [year],
   )
   const stats = report.data
+  const tracks = stats ? [stats.replayTrack, ...stats.topTracks] : []
   const data: RecapStoryData | null = stats ? {
     seconds: stats.totalListenedSec,
     plays: stats.plays,
     uniqueTracks: stats.uniqueTracks,
     uniqueArtists: stats.uniqueArtists,
     months: stats.months.map(month => ({ seconds: month.listenedSec, plays: month.plays })),
-    tracks: stats.topTracks.map(recapTrack),
+    tracks: stats.topTracks.map(rankedTrack),
     artists: stats.topArtists.map(({ artist, playCount }) => ({
       name: artist.name, cover: artist.imagePath ?? null, plays: playCount,
     })),
     genres: stats.topGenres ?? [],
-    replayTrack: stats.replayTrack ? recapTrack(stats.replayTrack) : null,
+    replayTrack: stats.replayTrack ? rankedTrack(stats.replayTrack) : null,
     coverPlays: stats.coverPlays,
     leadingArtistGenre: stats.leadingArtistGenre,
+    firstPlay: stats.firstPlay && { ...stats.firstPlay, track: recapTrack(stats.firstPlay.track) },
+    returnPlay: stats.returnPlay && { ...stats.returnPlay, track: recapTrack(stats.returnPlay.track) },
+    topCoverTrack: stats.topCoverTrack && recapTrack(stats.topCoverTrack),
+    trackActivity: stats.topTrackMonths?.flatMap(series => {
+      const ranked = tracks.find(entry => entry?.track.id === series.trackId)
+      return ranked ? [{ title: ranked.track.title, plays: series.plays }] : []
+    }),
   } : null
   return <YearRecapExperience mode="story" year={year} lang={lang} data={data} until={until}
     loading={report.loading} error={Boolean(report.error)} onRetry={report.reload} onDismiss={onDismiss} onAccept={onAccept} />

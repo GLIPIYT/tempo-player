@@ -1,10 +1,12 @@
 import { useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { ArrowLeft, ArrowRight, AudioLines, Headphones, Pause, Play, Repeat2, Snowflake, X } from 'lucide-react'
-import Cover from '../../components/common/Cover'
+import { ArrowLeft, ArrowRight, AudioLines, Headphones, Repeat2, Snowflake, X } from 'lucide-react'
 import Snowfall from '../../components/layout/Snowfall'
 import { findGenreScene, normalizeSceneGenre, openScene, strongestGenre, type RecapGenre, type RecapLanguage } from './genreScenes'
 import { GenreMix, MonthTimeline } from './RecapCharts'
+import { Artwork, CoverCorner, GenreRecord } from './RecapArtwork'
+import { CoverPlays, FirstPlay, ReturnPlay, type RecapMoment } from './RecapMoments'
 import './yearRecap.css'
+import './recapScenes.css'
 
 export interface RecapTrack {
   title: string
@@ -26,6 +28,10 @@ export interface RecapStoryData {
   replayTrack?: RecapTrack | null
   coverPlays?: number
   leadingArtistGenre?: RecapGenre | null
+  firstPlay?: RecapMoment | null
+  returnPlay?: RecapMoment | null
+  topCoverTrack?: RecapTrack | null
+  trackActivity?: { title: string; plays: number[] }[]
 }
 
 type Props = {
@@ -41,60 +47,17 @@ type Props = {
   onAccept: () => void
 }
 
-const chapters = [
-  ['Жанр года', 'Genre of the year'],
-  ['На повторе', 'On repeat'],
-  ['Исполнитель года', 'Artist of the year'],
-  ['Как звучал год', 'How the year sounded'],
-  ['Сохранить в памяти', 'A year to remember'],
-] as const
-
-const wave = [18, 30, 52, 33, 75, 43, 62, 90, 67, 45, 70, 31, 57, 35, 29, 49, 17, 26, 13]
-
-function Artwork({ name, path, size }: { name: string; path: string | null; size: number }) {
-  return <Cover path={path} label={name} size={size} loading="eager" thumbnailOnly />
-}
-
-function CoverCorner({ tracks, lang }: { tracks: RecapTrack[]; lang: RecapLanguage }) {
-  const [paused, setPaused] = useState(false)
-  const seen = new Set<string>()
-  const covers = tracks.filter(track => {
-    if (!track.cover || seen.has(track.cover)) return false
-    seen.add(track.cover)
-    return true
-  }).slice(0, 7)
-  if (!covers.length) return null
-  const loop = covers.length >= 4
-  const text = paused
-    ? (lang === 'ru' ? 'Продолжить движение обложек' : 'Resume cover motion')
-    : (lang === 'ru' ? 'Остановить движение обложек' : 'Pause cover motion')
-  return <div className="yr-cover-corner" data-paused={paused} data-loop={loop}>
-    <div className="yr-cover-rows" aria-hidden="true">
-      {[0, 1, 2].map(row => {
-        const start = row * 2 % covers.length
-        const items = [...covers.slice(start), ...covers.slice(0, start)]
-        return <div className="yr-cover-row" key={row}>
-          <div className="yr-cover-belt">{(loop ? [0, 1, 2] : [0]).map(copy => <div key={copy}>
-            {items.map(track => <Artwork key={track.cover} name={track.title} path={track.cover} size={65} />)}
-          </div>)}</div>
-        </div>
-      })}
-    </div>
-    {loop && <button className="yr-icon yr-motion" type="button" aria-label={text} title={text} onClick={() => setPaused(!paused)}>
-      {paused ? <Play size={14} /> : <Pause size={14} />}
-    </button>}
-  </div>
-}
-
-function GenreArt({ type, tracks }: { type: string; tracks: RecapTrack[] }) {
-  return <div className={`yr-genre-art yr-art-${type}`} aria-hidden="true">
-    <div className="yr-art-wave">{wave.map((height, index) => <i key={index} style={{ '--wave': `${height}%` } as CSSProperties} />)}</div>
-    {tracks.slice(0, 3).map((track, index) => <figure key={track.title + index}>
-      <Artwork name={track.title} path={track.cover} size={295} />
-      <figcaption>{track.title}</figcaption>
-    </figure>)}
-  </div>
-}
+const chapterNames = {
+  genre: ['Жанр года', 'Genre of the year'],
+  replay: ['На повторе', 'On repeat'],
+  artist: ['Исполнитель года', 'Artist of the year'],
+  timeline: ['Как звучал год', 'How the year sounded'],
+  first: ['Первый трек года', 'First track of the year'],
+  return: ['Возвращение года', 'Comeback of the year'],
+  covers: ['Каверы', 'Covers'],
+  finale: ['Твой год в музыке', 'Your year in music'],
+} as const
+type Chapter = keyof typeof chapterNames
 
 function Invitation({ year, until, ru, locale, onAccept, onDismiss }: {
   year: number
@@ -131,13 +94,18 @@ export default function YearRecapExperience({
   const locale = ru ? 'ru-RU' : 'en'
   const story = mode === 'story'
   const ready = story && data && data.plays > 0
+  const chapters: Chapter[] = ['genre', 'replay', 'artist', 'timeline']
+  if (data?.firstPlay) chapters.push('first')
+  if (data?.returnPlay) chapters.push('return')
+  if (data?.coverPlays) chapters.push('covers')
+  chapters.push('finale')
+  const current = chapters[chapter]
   const genre = ready ? strongestGenre(data.genres) : null
   const scene = genre ? findGenreScene(genre.genre) : openScene
   const [paper, ink, accent] = scene.palette
   const sceneTracks = data?.tracks.filter(track => track.genre &&
     (normalizeSceneGenre(track.genre) === normalizeSceneGenre(genre?.genre ?? '') ||
       (scene !== openScene && findGenreScene(track.genre) === scene))) ?? []
-  const artwork = sceneTracks.length ? sceneTracks : data?.tracks ?? []
   const replay = data?.replayTrack ?? data?.tracks[0]
   const replayAlternatives = (data?.tracks ?? [])
     .filter(track => track.title !== replay?.title || track.artist !== replay?.artist)
@@ -151,11 +119,11 @@ export default function YearRecapExperience({
     return `${count(Math.floor(seconds))} ${ru ? 'с' : 's'}`
   }
   const label = ru ? 'Итоги года' : 'Year in review'
-  const chapterLabel = chapter === 0 && !genre ? (ru ? 'Твой год в музыке' : 'Your year in music') : chapters[chapter][langIndex]
+  const chapterLabel = current === 'genre' && !genre ? chapterNames.finale[langIndex] : chapterNames[current][langIndex]
   const genreName = genre?.genre ?? ''
   const goTo = (index: number) => setChapter(Math.max(0, Math.min(chapters.length - 1, index)))
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!ready || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('.yr-chart')) return
+    if (!ready || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('.yr-chart, select')) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     event.stopPropagation()
@@ -163,7 +131,7 @@ export default function YearRecapExperience({
   }
 
   return (
-    <section className={`yr-panel ${!story ? 'yr-invite-panel' : `yr-page-${chapter}`}`} data-scene={scene.id}
+    <section className={`yr-panel ${!story ? 'yr-invite-panel' : `yr-page-${current}`}`} data-scene={scene.id}
       style={{ '--yr-scene-paper': paper, '--yr-scene-ink': ink, '--yr-scene-accent': accent } as CSSProperties}
       aria-label={story ? chapterLabel : label} onKeyDown={onKeyDown}>
       <header className="yr-header">
@@ -182,33 +150,35 @@ export default function YearRecapExperience({
         {error && <button type="button" className="yr-primary" onClick={onRetry}>{ru ? 'Повторить' : 'Try again'}</button>}
       </div> : <>
         <div className="yr-story" key={chapter}>
-          {chapter === 0 && <div className={`yr-genre yr-genre-${scene.art}`}>
+          {current === 'genre' && <div className={`yr-genre yr-genre-${scene.art}`}>
             <div className="yr-genre-copy">
               <span className="yr-label"><AudioLines size={18} />{chapterLabel}</span>
               <h1 className="yr-headline" aria-live="polite">{genre ? genreName : ru ? 'Год на повторе' : 'A year on repeat'}</h1>
               <p>{scene.line[langIndex]}</p>
-              <p className="yr-genre-total"><b>{time(genre?.listenedSec ?? data.seconds)}</b>{' '}
-                {genre ? (ru ? 'в этом жанре' : 'in this genre') : (ru ? 'с музыкой за год' : 'listening this year')}
-              </p>
+              <div className="yr-genre-total">
+                <strong>{time(genre?.listenedSec ?? data.seconds)}</strong>
+                <span>{genre ? (ru ? 'с музыкой этого жанра' : 'listening to this genre') : (ru ? 'с музыкой за год' : 'listening this year')}</span>
+              </div>
             </div>
-            <GenreArt type={scene.art} tracks={artwork.filter(track => track.cover)} />
+            <GenreRecord style={scene.art} track={sceneTracks.find(track => track.cover)} />
             {genre && <GenreMix genres={data.genres} primary={genre} lang={lang} />}
             <CoverCorner tracks={data.tracks} lang={lang} />
           </div>}
 
-          {chapter === 1 && <div className="yr-replay">
+          {current === 'replay' && <div className="yr-replay">
             {replay ? <>
               <div className="yr-replay-stage">
                 {replay.cover && <div className="yr-replay-wash" aria-hidden="true"><Artwork name={replay.title} path={replay.cover} size={194} /></div>}
-                <span className="yr-label"><Repeat2 size={17} />{chapterLabel}</span>
                 <div className="yr-replay-sleeve"><div className="yr-replay-disc" aria-hidden="true" />
                   <Artwork name={replay.title} path={replay.cover} size={328} />
                 </div>
-                <div className="yr-replay-count"><b>{count(replay.plays)}<i>×</i></b><span>{ru ? 'прослушиваний за год' : 'plays this year'}</span></div>
                 <div className="yr-replay-copy">
-                  <h1 className="yr-headline" aria-live="polite">{replay.title}</h1>
+                  <span className="yr-label"><Repeat2 size={17} />{chapterLabel}</span>
+                  <h1 className="yr-headline" aria-live="polite" title={replay.title}>{replay.title}</h1>
                   {replay.artist && <p className="yr-performer">{replay.artist}</p>}
+                  <div className="yr-replay-count"><b>{count(replay.plays)}<i>×</i></b><span>{ru ? 'прослушиваний за год' : 'plays this year'}</span></div>
                 </div>
+                <CoverCorner tracks={[replay, ...replayAlternatives]} lang={lang} corner="top-left" />
               </div>
               {replayAlternatives.length > 0 && <div className="yr-replay-other">
                 <span>{ru ? 'Ещё на повторе' : 'Also on repeat'}</span>
@@ -224,7 +194,7 @@ export default function YearRecapExperience({
             </> : <div className="yr-status"><h1>{chapterLabel}</h1><p>{ru ? 'Данные о треках недоступны.' : 'Track details are unavailable.'}</p></div>}
           </div>}
 
-          {chapter === 2 && <div className="yr-artist">
+          {current === 'artist' && <div className="yr-artist">
             {leadingArtist ? <>
               {leadingArtist.cover && <div className="yr-artist-portrait" aria-hidden="true">
                 <Artwork name={leadingArtist.name} path={leadingArtist.cover} size={488} />
@@ -232,12 +202,12 @@ export default function YearRecapExperience({
               <div className="yr-artist-copy">
                 <span className="yr-label"><Headphones size={17} />{chapterLabel}</span>
                 <h1 className="yr-headline" aria-live="polite">{leadingArtist.name}</h1>
-                <div className="yr-artist-tally"><b>{count(leadingArtist.plays)}</b>{ru ? 'прослушиваний' : 'plays'}</div>
-                {data.leadingArtistGenre && <div className="yr-artist-genre">
-                  <AudioLines size={17} />
-                  <span>{ru ? 'Главный жанр с этим артистом' : 'Your main genre with this artist'} <strong>{data.leadingArtistGenre.genre}</strong></span>
-                </div>}
               </div>
+              <div className="yr-artist-tally"><b>{count(leadingArtist.plays)}</b>{ru ? 'прослушиваний' : 'plays'}</div>
+              {data.leadingArtistGenre && <div className="yr-artist-genre">
+                <AudioLines size={17} />
+                <span>{ru ? 'Главный жанр с этим артистом' : 'Your main genre with this artist'} <strong>{data.leadingArtistGenre.genre}</strong></span>
+              </div>}
               {data.artists.length > 1 && <ul className="yr-artist-credits" aria-label={ru ? 'Другие любимые исполнители' : 'Other top artists'}>
                 {data.artists.slice(1, 4).map((artist, index) => <li key={index}>
                   <Artwork name={artist.name} path={artist.cover} size={37} />
@@ -247,30 +217,31 @@ export default function YearRecapExperience({
             </> : <div className="yr-status"><h1>{chapterLabel}</h1><p>{ru ? 'Данные об исполнителях недоступны.' : 'Artist details are unavailable.'}</p></div>}
           </div>}
 
-          {chapter === 3 && <MonthTimeline months={data.months} year={year} lang={lang} formatTime={time} />}
+          {current === 'timeline' && <MonthTimeline months={data.months} trackActivity={data.trackActivity} year={year} lang={lang} formatTime={time} />}
+          {current === 'first' && data.firstPlay && <FirstPlay moment={data.firstPlay} tracks={data.tracks} lang={lang} />}
+          {current === 'return' && data.returnPlay && <ReturnPlay moment={data.returnPlay} lang={lang} />}
+          {current === 'covers' && data.coverPlays && <CoverPlays plays={data.coverPlays} track={data.topCoverTrack ?? null} tracks={data.tracks} lang={lang} />}
 
-          {chapter === 4 && <div className="yr-finale">
-            <div className="yr-finale-disc" aria-hidden="true"><Snowflake size={41} strokeWidth={1} /></div>
+          {current === 'finale' && <div className="yr-finale">
+            <div className="yr-finale-ripples" aria-hidden="true" />
             <div className="yr-final-head">
-              <span className="yr-label">{chapterLabel}</span>
               <h1 className="yr-headline" aria-live="polite">{ru ? `Твой ${year}` : `Your ${year}`}</h1>
-              <p>{genre?.genre || replay?.title || (ru ? 'Год на повторе' : 'A year on repeat')}</p>
+              {genre && <p>{genre.genre}{leadingArtist && <> · {leadingArtist.name}</>}</p>}
             </div>
+            <div className="yr-finale-time"><strong>{time(data.seconds)}</strong><span>{ru ? 'с музыкой за год' : 'listening this year'}</span></div>
             <dl className="yr-metrics">
-              <div><dt>{ru ? 'Время с музыкой' : 'Time with music'}</dt><dd>{time(data.seconds)}</dd></div>
               <div><dt>{ru ? 'Прослушивания' : 'Plays'}</dt><dd>{count(data.plays)}</dd></div>
               <div><dt>{ru ? 'Разных треков' : 'Different tracks'}</dt><dd>{count(data.uniqueTracks)}</dd></div>
               <div><dt>{ru ? 'Исполнители' : 'Artists'}</dt><dd>{count(data.uniqueArtists)}</dd></div>
-              {!!data.coverPlays && <div className="yr-cover-count"><dt title={ru ? 'У этих треков есть пометка о кавере в названии' : 'These tracks are marked as covers in their titles'}>{ru ? 'Прослушивания каверов' : 'Cover plays'}</dt><dd>{count(data.coverPlays)}</dd></div>}
             </dl>
-            <CoverCorner tracks={data.tracks} lang={lang} />
+            <CoverCorner tracks={data.tracks} lang={lang} corner="bottom-left" large />
           </div>}
         </div>
         <footer className="yr-footer">
           <button type="button" className="yr-icon" aria-label={ru ? 'Назад' : 'Back'} disabled={chapter === 0} onClick={() => goTo(chapter - 1)}><ArrowLeft size={17} /></button>
           <nav className="yr-chapters" aria-label={ru ? 'Экраны итогов' : 'Recap chapters'}>
-            {chapters.map((names, index) => <button key={index} type="button" aria-current={index === chapter ? 'step' : undefined}
-              aria-label={names[langIndex]} title={names[langIndex]} onClick={() => goTo(index)} />)}
+            {chapters.map((step, index) => <button key={step} type="button" aria-current={index === chapter ? 'step' : undefined}
+              aria-label={chapterNames[step][langIndex]} title={chapterNames[step][langIndex]} onClick={() => goTo(index)} />)}
           </nav>
           {chapter === chapters.length - 1
             ? <button type="button" className="yr-primary" onClick={onDismiss}>{ru ? 'Готово' : 'Done'}</button>

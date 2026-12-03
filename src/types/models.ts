@@ -387,7 +387,17 @@ export interface YearRecapStats {
   topGenres: YearRecapTopGenre[]
   replayTrack: ListeningPeriodTopTrack | null
   coverPlays: number
+  topCoverTrack: Track | null
   leadingArtistGenre: YearRecapTopGenre | null
+  firstPlay: YearRecapMoment | null
+  returnPlay: YearRecapMoment | null
+  topTrackMonths: { trackId: number; plays: number[] }[]
+}
+
+export interface YearRecapMoment {
+  track: Track
+  playedAt: number
+  previousAt: number | null
 }
 
 export interface YearRecapTopGenre {
