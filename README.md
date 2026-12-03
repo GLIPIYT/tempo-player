@@ -2,11 +2,11 @@
 
 Tempo is a Windows music player for the songs you keep on your PC and the music you find on SoundCloud and YouTube Music. Bring them into the same queue, make playlists, and see what you’ve been listening to.
 
-[Русская версия](README.ru.md) · [What’s new in 1.6.0](docs/releases/v1.6.0.md) · [The update in pictures](docs/design/changelog-1.6.0/tempo-1.6.0-changelog.webp)
+[Русская версия](README.ru.md) · [What’s new in 1.6.1](docs/releases/v1.6.1.md#english) · [1.6.0 in pictures](docs/design/changelog-1.6.0/tempo-1.6.0-changelog.webp)
 
 ## Install and play your first song
 
-1. [Download Tempo 1.6.0 for Windows x64](https://github.com/GLIPIYT/tempo-player/releases/download/v1.6.0/Tempo_1.6.0_x64-setup.exe) and run the installer.
+1. [Download Tempo 1.6.1 for Windows x64](https://github.com/GLIPIYT/tempo-player/releases/download/v1.6.1/Tempo_1.6.1_x64-setup.exe) and run the installer.
 2. On **Home**, click **Add folder** and choose where you keep your music. Tempo reads the tags and artwork and leaves the original files where they are. It supports MP3, FLAC, M4A, AAC, OGG, Opus and WAV.
 3. To find music online, open **Search** and choose the **SoundCloud** or **YouTube Music** tab. Right-click a result to queue it or add it to a playlist.
 
@@ -45,6 +45,8 @@ Click your name in the sidebar to open your profile and listening history. Click
 For a local playlist, album or artist, use the chart icon on its page. Playlist reports credit new plays to the playlist you started them from. History recorded before 1.6.0 is estimated from the previous plays of tracks that are currently in the playlist.
 
 ![Listening report with a monthly chart, comparison figures and the most-played track](docs/design/changelog-1.6.0/figures/stats.webp)
+
+From December 1 through January 14, click the snowflake next to your profile name to open **Year in Review**. See your top genre, favorite artist and listening milestones while tracks from your history play along. The welcome screen lets you switch off the soundtrack.
 
 ## Offline listening and connection problems
 
