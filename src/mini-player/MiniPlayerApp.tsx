@@ -27,10 +27,12 @@ import { applyTheme } from '../theme/engine'
 import { en } from '../i18n/en'
 import { ru } from '../i18n/ru'
 import { connectNativeMini, nativeMiniAction, nativeMiniState } from './nativePlayback'
+import { createLatestShapeQueue } from './shapeQueue'
 import {
   EV_ACTION,
   EV_PEEK,
   EV_READY,
+  EV_REANCHOR,
   EV_STATE,
   EV_TICK,
   MINI_COLLAPSED_SIZE,
@@ -114,7 +116,9 @@ export default function MiniPlayerApp() {
   const [nowPlaying, setNowPlaying] = useState(false)
   const [pillPhase, setPillPhase] = useState<'title' | 'artist'>('title')
 
-  const gotStateRef = useRef(boot !== null)
+  // A cached snapshot or an audio event does not confirm the current UI
+  // preferences. Only an answer from the main window does.
+  const gotStateRef = useRef(false)
   /**
    * Set once the user touches the card. Ignore automatic end-of-track peeks
    * until the card folds away, so playback cannot restart its timer or heading
@@ -133,6 +137,8 @@ export default function MiniPlayerApp() {
   const barRef = useRef<HTMLDivElement | null>(null)
   const volumeRef = useRef<HTMLDivElement | null>(null)
   const scrubbingRef = useRef(false)
+  const shapeRef = useRef<Shape>('pill')
+  const transitionRef = useRef(0)
 
   const track = state?.track ?? null
   const duration = track?.durationSec ?? 0
@@ -153,22 +159,30 @@ export default function MiniPlayerApp() {
 
   useEffect(() => connectNativeMini(snapshot => {
     nativeSnapshotRef.current = snapshot
-    gotStateRef.current = true
     setState(current => nativeMiniState(current, snapshot))
     if (Date.now() >= seekLockRef.current) setPosition(snapshot.position)
   }), [])
 
   // --- window shape -------------------------------------------------------
 
-  const applyShape = useCallback(async (shape: Shape) => {
+  const queueShape = useMemo(() => createLatestShapeQueue(async (shape: Shape) => {
     const size =
       shape === 'card' ? MINI_EXPANDED_SIZE : shape === 'pill' ? MINI_COLLAPSED_SIZE : MINI_HIDDEN_SIZE
     try {
       await positionMiniWindow(getCurrentWindow(), size.width, size.height)
-    } catch {
-      /* window may be gone while the app shuts down */
+    } catch (error) {
+      console.warn('[tempo mini position]', shape, error)
     }
-  }, [])
+  }), [])
+  const applyShape = useCallback((shape: Shape) => {
+    shapeRef.current = shape
+    return queueShape(shape)
+  }, [queueShape])
+
+  useEffect(() => {
+    const stop = listenFor(EV_REANCHOR, () => void queueShape(shapeRef.current))
+    return () => { void stop.then(unlisten => unlisten()) }
+  }, [queueShape])
 
   const clearTimers = useCallback(() => {
     window.clearTimeout(collapseTimerRef.current)
@@ -179,6 +193,7 @@ export default function MiniPlayerApp() {
 
   const expand = useCallback(
     async (withUnfold: boolean) => {
+      const transition = ++transitionRef.current
       clearTimers()
       setNowPlaying(false)
       setPillHold(false)
@@ -189,11 +204,14 @@ export default function MiniPlayerApp() {
       // grow the window first: mounting the card into a 124px-wide window and
       // resizing afterwards is what made the automatic open feel like a jump
       await applyShape('card')
+      if (transitionRef.current !== transition) return
       setRenderExpanded(true)
       // mount, then flip the class a frame later, otherwise the transition is
       // skipped because both changes land in the same commit
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => setExpanded(true))
+        window.requestAnimationFrame(() => {
+          if (transitionRef.current === transition) setExpanded(true)
+        })
       })
     },
     [applyShape, clearTimers],
@@ -201,6 +219,8 @@ export default function MiniPlayerApp() {
 
   const collapse = useCallback(
     (holdPillMs = 0) => {
+      if (shapeRef.current !== 'card') return
+      ++transitionRef.current
       clearTimers()
       setExpanded(false)
       setNowPlaying(false)
@@ -223,12 +243,14 @@ export default function MiniPlayerApp() {
   // The window follows the pill. It grows immediately but only shrinks after
   // the slide-up has finished, so the pill is never clipped mid-animation.
   useEffect(() => {
-    if (renderExpanded) return
+    if (renderExpanded || shapeRef.current === 'card') return
     if (pillVisible) {
       void applyShape('pill')
       return
     }
-    const timer = window.setTimeout(() => void applyShape('hidden'), PILL_SLIDE_MS)
+    const timer = window.setTimeout(() => {
+      if (shapeRef.current !== 'card') void applyShape('hidden')
+    }, PILL_SLIDE_MS)
     return () => window.clearTimeout(timer)
   }, [pillVisible, renderExpanded, applyShape])
 

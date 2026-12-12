@@ -9,18 +9,18 @@ import { resolveLang } from '../../i18n'
 import type { RepeatMode, UnifiedTrack } from '../../types/models'
 import type { ActiveTheme } from '../../types/theme'
 import { shouldAutoPeekForTrackChange } from '../../mini-player/autoShow'
+import { restoreMiniWindow } from '../../mini-player/restoreWindow'
 import {
   EV_ACTION,
   EV_PEEK,
   EV_READY,
   EV_STATE,
   EV_TICK,
-  MINI_COLLAPSED_SIZE,
+  EV_REANCHOR,
   emitToMini,
   ensureMiniWindow,
   closeMiniWindow,
   listenFor,
-  positionMiniWindow,
   saveMiniSnapshot,
   type MiniPlayerAction,
   type MiniPlayerState,
@@ -223,28 +223,54 @@ export default function MiniPlayerBridge(): null {
     syncState(true)
   }
 
-  // create / destroy the window when the feature is toggled
+  // Recheck on return from the tray / desktop and on track changes. The
+  // mini webview alone owns its geometry, including the hidden hover strip.
   useEffect(() => {
     let cancelled = false
-    // let the main window paint first; creating the webview too early competes
-    // with startup and can leave the mini player briefly blank
-    const timer = window.setTimeout(() => {
+    let timer = 0
+    const active = () => !cancelled && settingsRef.current.miniPlayer.enabled
+    const reconcile = (reanchor: boolean, retry = true) => {
       windowOperationRef.current = windowOperationRef.current.then(async () => {
         if (cancelled) return
         if (!enabled) {
           await closeMiniWindow()
           return
         }
-        const win = await ensureMiniWindow(false)
-        if (cancelled) return
-        await positionMiniWindow(win, MINI_COLLAPSED_SIZE.width, MINI_COLLAPSED_SIZE.height)
-        if (!cancelled) await win.show()
-      }).catch((err) => console.error('[tempo mini player]', err))
-    }, enabled ? WINDOW_CREATE_DELAY_MS : 0)
+        const win = await ensureMiniWindow()
+        if (!active()) return
+        const restored = await restoreMiniWindow(win, active)
+        if (active() && (restored || reanchor)) {
+          syncState(true)
+          await emitToMini(EV_REANCHOR, {})
+        }
+      }).catch((err) => {
+        console.error('[tempo mini player]', err)
+        if (retry && active()) {
+          window.clearTimeout(timer)
+          timer = window.setTimeout(() => reconcile(true, false), 1200)
+        }
+      })
+    }
+    const onReturn = () => {
+      if (document.hidden) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => reconcile(true), 120)
+    }
+    timer = window.setTimeout(() => reconcile(true), enabled ? WINDOW_CREATE_DELAY_MS : 0)
+    if (enabled) {
+      window.addEventListener('focus', onReturn)
+      document.addEventListener('visibilitychange', onReturn)
+    }
+    const unsubscribe = enabled ? playerController.subscribeTrackChange(() => reconcile(false)) : null
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+      unsubscribe?.()
     }
+    // syncState reads live settings and player state through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled])
 
   // listeners: commands from the window, and its "I'm up" ping
@@ -311,7 +337,8 @@ export default function MiniPlayerBridge(): null {
     if (!enabled) return
     syncState(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, settings.theme, settings.lang, autoShowOnTrackChange, autoShowDurationMs])
+  }, [enabled, settings.theme, settings.lang, autoShowOnTrackChange, autoShowDurationMs,
+    settings.miniPlayer.alwaysShowButton, settings.miniPlayer.showNowPlaying])
 
   return null
 }

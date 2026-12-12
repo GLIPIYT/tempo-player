@@ -61,6 +61,7 @@ export const EV_TICK = 'mini-player:tick'
 export const EV_ACTION = 'mini-player:action'
 export const EV_READY = 'mini-player:ready'
 export const EV_PEEK = 'mini-player:peek'
+export const EV_REANCHOR = 'mini-player:reanchor'
 
 /** Main window asks the mini player to expand after natural track completion. */
 export interface MiniPeek {
@@ -167,12 +168,9 @@ export async function positionMiniWindow(
  * The window is created from JS rather than declared in `tauri.conf.json` so it
  * costs nothing when the feature is switched off.
  */
-export async function ensureMiniWindow(visible: boolean): Promise<WebviewWindow> {
+export async function ensureMiniWindow(): Promise<WebviewWindow> {
   const existing = await getMiniWindow()
-  if (existing) {
-    if (visible) await existing.show()
-    return existing
-  }
+  if (existing) return existing
 
   const anchor = await computeAnchor(MINI_COLLAPSED_SIZE.width)
   const win = new WebviewWindow(MINI_PLAYER_LABEL, {
@@ -190,7 +188,7 @@ export async function ensureMiniWindow(visible: boolean): Promise<WebviewWindow>
     // never steal focus: the mini player pops up on every track change and
     // would otherwise interrupt typing in the main window
     focus: false,
-    visible,
+    visible: false,
   })
 
   await new Promise<void>((resolve, reject) => {
