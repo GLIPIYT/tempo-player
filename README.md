@@ -2,11 +2,11 @@
 
 Tempo is a Windows music player for the songs you keep on your PC and the music you find on SoundCloud and YouTube Music. Bring them into the same queue, make playlists, and see what you’ve been listening to.
 
-[Русская версия](README.ru.md) · [What’s new in 1.6.1](docs/releases/v1.6.1.md#english) · [1.6.0 in pictures](docs/design/changelog-1.6.0/tempo-1.6.0-changelog.webp)
+[Русская версия](README.ru.md) · [What’s new in 1.6.2](docs/releases/v1.6.2.md#english) · [1.6.0 in pictures](docs/design/changelog-1.6.0/tempo-1.6.0-changelog.webp)
 
 ## Install and play your first song
 
-1. [Download Tempo 1.6.1 for Windows x64](https://github.com/GLIPIYT/tempo-player/releases/download/v1.6.1/Tempo_1.6.1_x64-setup.exe) and run the installer.
+1. [Download Tempo 1.6.2 for Windows x64](https://github.com/GLIPIYT/tempo-player/releases/download/v1.6.2/Tempo_1.6.2_x64-setup.exe) and run the installer.
 2. On **Home**, click **Add folder** and choose where you keep your music. Tempo reads the tags and artwork and leaves the original files where they are. It supports MP3, FLAC, M4A, AAC, OGG, Opus and WAV.
 3. To find music online, open **Search** and choose the **SoundCloud** or **YouTube Music** tab. Right-click a result to queue it or add it to a playlist.
 
@@ -18,7 +18,9 @@ Open **Home** when you don’t know what to put on. Play the featured mix or ope
 
 ![Tempo Home in a light theme, with the featured mix and music recommendations](docs/design/changelog-1.6.0/figures/home.webp)
 
-When you know what you want, your library lets you browse by track, artist, album or playlist. The **Artists** page puts the artists you listen to most at the top. You can start a playlist with local and online tracks, import an existing M3U or M3U8 list from **Playlists**, or export a playlist to M3U8 from its menu.
+On **Library**, drag the covers at the top and click one to play the song. Click a source below the storage bar to see only music from that source. Try **Never played** to find songs you saved for later.
+
+**Artists** highlights up to nine of your most-played artists. You can start a playlist with local and online tracks, import an existing M3U or M3U8 list from **Playlists**, or export a playlist to M3U8 from its menu.
 
 ![A Tempo playlist with its cover and playback, shuffle and statistics controls](docs/design/changelog-1.6.0/figures/playlist.webp)
 
