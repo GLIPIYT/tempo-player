@@ -77,10 +77,14 @@ export const catalog: Artist[] = Array.from(grouped, ([name, songs]) => {
   }
 }).sort((a, b) => b.plays - a.plays)
 export const top = catalog.slice(0, 9)
-const opening = [8219, 1042, 85, 222, 471].map(id => tracks.find(song => song.id === id)!)
-// Keep the original opening frame. Other tracks with the same sleeve need
-// no extra slot in the wheel.
-export const covers = [...new Map([...opening, ...tracks].map(song => [song.image, song])).values()]
+export function randomCovers(random = Math.random) {
+  const shuffled = [...tracks]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+  }
+  return [...new Map(shuffled.map(song => [song.image, song])).values()].slice(0, 48)
+}
 
 const rules = new Intl.PluralRules('ru')
 export function count(value: number, unit: 'tracks' | 'plays' | 'artists' = 'tracks') {

@@ -1,6 +1,7 @@
 .media-catalog .library-hero:not(.detail) {
   grid-template-columns: minmax(0, 45%) minmax(0, 1fr);
-  padding-block: clamp(24px, 2.4vw, 40px);
+  --hero-pad-y: clamp(24px, 2.4vw, 40px);
+  padding-block: var(--hero-pad-y);
 }
 .media-catalog .library-hero:not(.detail) > div:first-child { position: relative; z-index: 1; }
 .media-catalog .library-hero:not(.detail) > div > p { margin: 8px 0 21px; }
@@ -43,8 +44,7 @@
 .media-catalog .storage-keys button[aria-pressed=true] i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--source) 24%, transparent); }
 .media-catalog .cache-limit { border-top: 1px solid var(--line); padding: 18px 4px 0; margin-top: 12px; justify-content: space-between; font-size: 12px; }
 
-/* Orbit the centre below the visible fan. Only transforms and opacity
-   interpolate. No change of scale or depth at the centre. */
+/* The glow can spill behind the heading. Only the moving sleeves are clipped. */
 .media-catalog .fan { position: relative; align-self: stretch; isolation: isolate; }
 .media-catalog .sleeve-light {
   position: absolute;
@@ -65,51 +65,55 @@
 }
 .media-catalog .sleeve-light span:last-child { animation: light-in 2s ease-out; }
 .media-catalog .sleeve-light span:first-child { animation: light-out 2s ease-out forwards; }
-.media-catalog .fan[data-running=false] .sleeve-light span { animation-play-state: paused; }
 @keyframes light-in { from { opacity: 0; } }
 @keyframes light-out { to { opacity: 0; } }
-.media-catalog .fan .orbit {
-  width: min(26%, 14vw, 232px);
-  aspect-ratio: 1;
+.media-catalog .wheel-track {
   position: absolute;
-  top: 46%;
+  inset: calc(-1 * var(--hero-pad-y)) 0;
+  overflow: clip;
+  contain: layout paint;
+  user-select: none;
+}
+.media-catalog .wheel-slot { display: contents; }
+.media-catalog .fan :is(.wheel-hit, .orbit) {
+  position: absolute;
   left: 50%;
+  top: 0;
   translate: -50% -50%;
+  width: var(--sleeve-size);
+  height: var(--sleeve-size);
+  border-radius: 7%;
+  transition: none;
+}
+.media-catalog .fan .wheel-hit {
+  z-index: calc(20 + var(--layer));
+  background: transparent;
+  border: none;
+  padding: 0;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+}
+.media-catalog .fan .wheel-track[data-held] .wheel-hit { cursor: grabbing; }
+.media-catalog .fan .orbit {
   z-index: var(--layer);
-  animation: sleeve-orbit linear infinite, sleeve-visibility steps(1) infinite;
-  animation-duration: calc(var(--slots) * var(--step));
-  animation-delay: calc(var(--phase) * var(--step));
-  animation-play-state: paused;
+  pointer-events: none;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .media-catalog .fan[data-running=true]:not(:has(:focus-visible)) .orbit { animation-play-state: running; }
-}
-
-.media-catalog .fan .orbit:is(:hover, :has(:focus-visible)) { z-index: 8 !important; opacity: 1 !important; }
-.media-catalog .orbit button {
+.media-catalog .sleeve-face {
   position: relative;
-  display: block;
   width: 100%;
   height: 100%;
-  border-radius: 7%;
+  overflow: hidden;
+  border-radius: inherit;
   box-shadow: 0 10px 30px #12092766, 0 2px 6px #140b2544;
   background: var(--surface);
-  transition: transform .32s cubic-bezier(.2,.8,.2,1);
+  transition: transform .28s cubic-bezier(.2,.8,.2,1);
 }
-.media-catalog .orbit button:is(:hover, :focus-visible) { transform: translateY(-5%) scale(1.06); }
+.media-catalog .wheel-track:not([data-dragging]) .wheel-hit:is(:hover, :focus-visible) + .orbit { z-index: 15; }
+.media-catalog .wheel-track:not([data-dragging]) .wheel-hit:is(:hover, :focus-visible) + .orbit .sleeve-face { transform: translateY(-5%) scale(1.06); }
+.media-catalog .wheel-hit:focus-visible + .orbit .sleeve-face { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
 .media-catalog .orbit :is(img, .cover), .media-catalog .sleeve-light :is(img, .cover) { width: 100% !important; height: 100% !important; object-fit: cover; border-radius: inherit !important; }
 .media-catalog .orbit svg { position: absolute; inset: 0; margin: auto; color: white; filter: drop-shadow(0 1px 5px #000); }
-@keyframes sleeve-orbit {
-  from { transform: translateY(340%) rotate(calc(4deg * var(--slots))) translateY(-340%); opacity: 0; }
-  3%, 97% { opacity: 0; }
-  16%, 84% { opacity: 1; }
-  to { transform: translateY(340%) rotate(calc(-4deg * var(--slots))) translateY(-340%); opacity: 0; }
-}
-@keyframes sleeve-visibility {
-  0%, 3% { visibility: hidden; }
-  3.01%, 96.99% { visibility: visible; }
-  97%, 100% { visibility: hidden; }
-}
 .media-catalog .sleeve-light span:only-child { animation: none; }
 @container catalog (max-width: 1130px) {
   .media-catalog .library-hero:not(.detail) { grid-template-columns: minmax(375px, 48%) 1fr; }
@@ -124,10 +128,11 @@
   .media-catalog .library-hero:not(.detail) { grid-template-columns: 1fr; padding-block: 18px; }
   .media-catalog .storage-meter { width: 100%; margin-bottom: 12px; }
   .media-catalog .library-hero:not(.detail) > div > p { margin-bottom: 14px; }
-  .media-catalog .fan .orbit { width: min(26%, 116px); }
+  .media-catalog .fan { --hero-pad-y: 0px; }
   .media-catalog .sleeve-light span { transform: scale(5); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .media-catalog .sleeve-face { transition: none; }
   .media-catalog .sleeve-light span:last-child { animation: none; }
   .media-catalog .sleeve-light span:first-child { display: none; }
 }

@@ -1119,12 +1119,12 @@ pub struct LibraryOverview {
 }
 
 #[tauri::command]
-pub async fn library_overview(state: State<'_, AppState>) -> Result<LibraryOverview, String> {
+pub async fn library_overview(state: State<'_, AppState>, seed: Option<u32>) -> Result<LibraryOverview, String> {
     let db = state.db.clone();
     let sc_dir = state.sc_cache_dir.clone();
     let yt_dir = state.yt_cache_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (mut totals, covers) = db.library_overview()?;
+        let (mut totals, covers) = db.library_overview(seed)?;
         // Prefetched audio can exist before a track has a library row.
         // The two totals overlap, so never add the whole cache twice.
         totals.youtube_bytes = totals.youtube_bytes.max(directory_audio_bytes(&yt_dir));

@@ -79,7 +79,8 @@ export default function LibraryPage() {
   const lang = resolveLang(useSettings().settings.lang)
   const version = useLibraryVersion()
   const [refresh, setRefresh] = useState(0)
-  const overview = useAsync(api.libraryOverview, [version, refresh])
+  const [coverSeed] = useState(() => crypto.getRandomValues(new Uint32Array(1))[0])
+  const overview = useAsync(() => api.libraryOverview(coverSeed), [version, refresh, coverSeed])
   const info = overview.data
   const list = useLibraryTracks(version, refresh)
   const [grid, setGrid] = useState(() => localStorage.getItem('tempo.library.layout') === 'grid')

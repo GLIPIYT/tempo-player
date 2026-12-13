@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Clock3, Folder, FolderPlus, Headphones, Heart, LayoutGrid, List, Music2, Pause, Play, Shuffle, X } from 'lucide-react'
 import BrandIcon from '../../components/common/BrandIcon'
 import { fmtTime } from '../../utils/format'
-import { byPlays, catalog, count, covers, findText, isRecent, lengthOf, tracks, type Artist, type Song } from './catalog'
+import { byPlays, catalog, count, randomCovers, findText, isRecent, lengthOf, tracks, type Artist, type Song } from './catalog'
 import { Empty, Icon, Like, SearchBox, SortBy, type Deck } from './controls'
 import CoverWheel from '../../components/library/CoverWheel'
 import { StorageMeter, formatSize } from '../../components/library/StorageMeter'
@@ -84,6 +84,7 @@ function Songs({ songs, grid, deck }: { songs: Song[]; grid: boolean; deck: Deck
 }
 
 export default function Library({ deck, artist }: { deck: Deck; artist?: Artist }) {
+  const [covers] = useState(randomCovers)
   const [query, search] = useState('')
   const [order, sort] = useState<Sort>(artist ? 'plays' : 'added')
   const [grid, setGrid] = useState(false)

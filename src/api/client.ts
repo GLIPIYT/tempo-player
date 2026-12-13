@@ -94,7 +94,7 @@ export const api = {
   listTracks: (query: string, limit: number, offset: number, sort = 'added') =>
     invoke<Track[]>('list_tracks', { query, limit, offset, sort }),
   libraryArtistPlays: () => invoke<Array<[number, number]>>('library_artist_plays'),
-  libraryOverview: () => invoke<LibraryOverview>('library_overview'),
+  libraryOverview: (seed: number) => invoke<LibraryOverview>('library_overview', { seed }),
   libraryTracks: (query: string, limit: number, offset: number, sort: string, source: string, view: string) =>
     invoke<Track[]>('library_tracks', { query, limit, offset, sort, source, view }),
   countTracks: () => invoke<number>('count_tracks'),

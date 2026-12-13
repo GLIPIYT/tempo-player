@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1316,7 +1317,7 @@ impl Db {
         })
     }
 
-    pub fn library_overview(&self) -> Result<(LibraryTotals, Vec<Track>), String> {
+    pub fn library_overview(&self, seed: Option<u32>) -> Result<(LibraryTotals, Vec<Track>), String> {
         self.with_conn(|conn| {
             // Read all counters from the same snapshot in one scan, regardless
             // of the current list filter or how many pages have been loaded.
@@ -1339,18 +1340,7 @@ impl Db {
                 local_bytes: row.get(6)?,
                 youtube_bytes: row.get(7)?,
             })).map_err(db_err)?;
-            let mut covers = fetch_tracks(
-                conn,
-                TRACK_FROM,
-                &format!("({PLAYLIST_VISIBLE_PRED}) AND t.cover_path IS NOT NULL AND t.cover_path <> ''"),
-                None,
-                "t.added_at DESC, t.id DESC",
-                240,
-                0,
-            )?;
-            let mut paths = HashSet::new();
-            covers.retain(|t| t.cover_path.as_ref().is_some_and(|p| paths.insert(p.clone())));
-            covers.truncate(48);
+            let covers = library_cover_sample(conn, seed.unwrap_or(0))?;
             Ok((totals, covers))
         })
     }
@@ -2885,21 +2875,7 @@ impl Db {
     }
 
     pub fn get_tracks_by_ids(&self, ids: &[i64]) -> Result<Vec<Track>, String> {
-        self.with_conn(|conn| {
-            let sql = format!("SELECT {} FROM {} WHERE t.id = ?1", TRACK_COLUMNS, TRACK_FROM);
-            let mut stmt = conn.prepare(&sql).map_err(db_err)?;
-            let mut tracks = Vec::with_capacity(ids.len());
-            for id in ids {
-                if let Some(track) = stmt
-                    .query_row(params![id], |row| map_track_at(row, 0))
-                    .optional()
-                    .map_err(db_err)?
-                {
-                    tracks.push(track);
-                }
-            }
-            Ok(tracks)
-        })
+        self.with_conn(|conn| tracks_by_ids(conn, ids))
     }
 
     pub fn mark_sc_cached(&self, external_id: &str, size: i64) -> Result<(), String> {
@@ -4697,6 +4673,61 @@ fn map_playlist(row: &rusqlite::Row) -> rusqlite::Result<Playlist> {
     })
 }
 
+fn tracks_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<Track>, String> {
+    let sql = format!("SELECT {} FROM {} WHERE t.id = ?1", TRACK_COLUMNS, TRACK_FROM);
+    let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+    let mut tracks = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(track) = stmt
+            .query_row(params![id], |row| map_track_at(row, 0))
+            .optional()
+            .map_err(db_err)?
+        {
+            tracks.push(track);
+        }
+    }
+    Ok(tracks)
+}
+
+fn seeded_track_rank(seed: u32, track_id: i64) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    seed.hash(&mut hasher);
+    track_id.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn library_cover_sample(conn: &Connection, seed: u32) -> Result<Vec<Track>, String> {
+    const LIMIT: usize = 48;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, t.cover_path FROM tracks t WHERE ({PLAYLIST_VISIBLE_PRED}) \
+         AND t.cover_path IS NOT NULL AND t.cover_path <> ''"
+    )).map_err(db_err)?;
+    let mut rows = stmt.query([]).map_err(db_err)?;
+    // Keep only the lowest ranks, one song per sleeve. Once full, most rows
+    // are skipped before copying the path, even in a very large library.
+    let mut sample: Vec<((u64, i64), String)> = Vec::with_capacity(LIMIT);
+    while let Some(row) = rows.next().map_err(db_err)? {
+        let id = row.get(0).map_err(db_err)?;
+        let key = (seeded_track_rank(seed, id), id);
+        if sample.len() == LIMIT && key >= sample[LIMIT - 1].0 {
+            continue;
+        }
+        let path: String = row.get(1).map_err(db_err)?;
+        if let Some(index) = sample.iter().position(|(_, cover)| *cover == path) {
+            if sample[index].0 <= key {
+                continue;
+            }
+            sample.remove(index);
+        } else if sample.len() == LIMIT {
+            sample.pop();
+        }
+        let index = sample.partition_point(|(rank, _)| *rank < key);
+        sample.insert(index, (key, path));
+    }
+    let ids: Vec<_> = sample.into_iter().map(|((_, id), _)| id).collect();
+    tracks_by_ids(conn, &ids)
+}
+
 pub(crate) fn fetch_tracks(
     conn: &Connection,
     from_clause: &str,
@@ -5900,12 +5931,37 @@ mod tests {
         db.upsert_scanned_tracks(&inputs, &[]).unwrap();
         db.upsert_yt_track("saved", "Saved", "Band", "", 60000, Some("other.jpg"), Some(150)).unwrap();
         db.upsert_yt_track("stream", "Stream", "Other", "", 60000, None, None).unwrap();
-        let (totals, covers) = db.library_overview().unwrap();
+        let (totals, covers) = db.library_overview(Some(7)).unwrap();
         assert_eq!((totals.track_count, totals.artist_count, totals.duration_sec), (4, 2, 600));
         assert_eq!((totals.local_count, totals.youtube_count, totals.soundcloud_count), (3, 1, 0));
         assert_eq!((totals.local_bytes, totals.youtube_bytes), (local_bytes, 150));
         assert_eq!(covers.len(), 2);
         assert!(covers.iter().all(|track| track.cover_path.is_some()));
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn library_overview_samples_unique_covers_across_full_visible_library_by_seed() {
+        let (db, dir) = test_db("library_overview_sampling");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let inputs = (0..320).map(|i| {
+            let path = fixture_file(&dir, &format!("cover-{i}.mp3"));
+            let mut input = track_input(&path, folder.id, &format!("Song {i}"), Some("Artist"), None);
+            input.cover_path = Some(if i < 80 { format!("shared-{}.jpg", i % 4) } else { format!("cover-{i}.jpg") });
+            input
+        }).collect::<Vec<_>>();
+        db.upsert_scanned_tracks(&inputs, &[]).unwrap();
+
+        let (_, first) = db.library_overview(Some(1234)).unwrap();
+        let (_, repeated) = db.library_overview(Some(1234)).unwrap();
+        let (_, other_seed) = db.library_overview(Some(5678)).unwrap();
+        assert_eq!(first.len(), 48);
+        let paths = first.iter().map(|track| track.cover_path.as_ref().unwrap()).collect::<HashSet<_>>();
+        assert_eq!(paths.len(), first.len());
+        assert!(paths.iter().any(|path| path.starts_with("shared-")));
+        assert_eq!(first.iter().map(|track| track.id).collect::<Vec<_>>(), repeated.iter().map(|track| track.id).collect::<Vec<_>>());
+        assert_ne!(first.iter().map(|track| track.id).collect::<HashSet<_>>(), other_seed.iter().map(|track| track.id).collect::<HashSet<_>>());
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
