@@ -18,6 +18,7 @@ import type {
   HiddenTrack,
   HistoryEntry,
   LibraryFolder,
+  LibraryOverview,
   LrclibPublishRequest,
   ListeningPeriodStats,
   YearRecapStats,
@@ -92,6 +93,10 @@ export const api = {
 
   listTracks: (query: string, limit: number, offset: number, sort = 'added') =>
     invoke<Track[]>('list_tracks', { query, limit, offset, sort }),
+  libraryArtistPlays: () => invoke<Array<[number, number]>>('library_artist_plays'),
+  libraryOverview: () => invoke<LibraryOverview>('library_overview'),
+  libraryTracks: (query: string, limit: number, offset: number, sort: string, source: string, view: string) =>
+    invoke<Track[]>('library_tracks', { query, limit, offset, sort, source, view }),
   countTracks: () => invoke<number>('count_tracks'),
   getHomePageData: () => invoke<HomePageData>('get_home_page_data'),
   searchAll: (query: string) => invoke<SearchResults>('search_all', { query }),

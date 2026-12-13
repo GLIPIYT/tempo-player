@@ -77,7 +77,10 @@ export const catalog: Artist[] = Array.from(grouped, ([name, songs]) => {
   }
 }).sort((a, b) => b.plays - a.plays)
 export const top = catalog.slice(0, 9)
-export const covers = [8219, 1042, 85, 222, 471].map(id => tracks.find(song => song.id === id)!)
+const opening = [8219, 1042, 85, 222, 471].map(id => tracks.find(song => song.id === id)!)
+// Keep the original opening frame. Other tracks with the same sleeve need
+// no extra slot in the wheel.
+export const covers = [...new Map([...opening, ...tracks].map(song => [song.image, song])).values()]
 
 const rules = new Intl.PluralRules('ru')
 export function count(value: number, unit: 'tracks' | 'plays' | 'artists' = 'tracks') {

@@ -1,9 +1,18 @@
-import { useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Clock3, Folder, FolderPlus, Headphones, Heart, LayoutGrid, List, Music2, Pause, Play, Shuffle, X } from 'lucide-react'
 import BrandIcon from '../../components/common/BrandIcon'
 import { fmtTime } from '../../utils/format'
 import { byPlays, catalog, count, covers, findText, isRecent, lengthOf, tracks, type Artist, type Song } from './catalog'
 import { Empty, Icon, Like, SearchBox, SortBy, type Deck } from './controls'
+import CoverWheel from '../../components/library/CoverWheel'
+import { StorageMeter, formatSize } from '../../components/library/StorageMeter'
+import { ru } from '../../i18n/ru'
+
+const t = (key: string) => ru[key] ?? key
+const MB = 1024 ** 2
+// The storage snapshot covers the whole player cache, independent of the
+// sample rows and any filters selected in this preview.
+const cache = { soundcloud: 4860 * MB, youtube: 150 * MB, local: 200 * MB, limit: 8000 * MB }
 
 const orders = { added: 'По дате добавления', name: 'По названию', artist: 'По исполнителю', length: 'По длительности', plays: 'По прослушиваниям' }
 const filters = { all: 'Все треки', recent: 'Недавние', popular: 'Часто слушаете', new: 'Ещё не слушали', likes: 'Лайки' }
@@ -21,16 +30,6 @@ function SongArt({ song, deck, queue }: { song: Song; deck: Deck; queue: Song[] 
   </button>
 }
 
-function CoverFan({ deck }: { deck: Deck }) {
-  return <div className="fan">
-    {covers.map((song, i) => <button key={song.id} title={song.artist + ' — ' + song.title}
-      aria-label={(deck.active(song) ? 'Пауза • ' : 'Слушать • ') + song.title} onClick={() => deck.play(covers, song)}
-      style={{ '--i': i - 2, '--distance': Math.abs(i - 2) } as CSSProperties}>
-      <img alt="" src={song.image}/>{deck.active(song) && <Pause size={24} fill="currentColor"/>}
-    </button>)}
-  </div>
-}
-
 function Sources({ value, select }: { value: string; select: (value: string) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   return <>
@@ -44,7 +43,8 @@ function Sources({ value, select }: { value: string; select: (value: string) => 
             <Source source={key}/>{title}<small>{tracks.filter(song => key === 'all' || song.source === key).length}</small>
             {key === value && <Check size={16}/>}
           </button>)}
-        <p>В превью доступны только демотреки. Папки на компьютере не изменятся.</p>
+        <div className="cache-limit">Лимит кэша SoundCloud<strong>{cache.limit ? formatSize(cache.limit) : 'Без лимита'}</strong></div>
+        <p>Локальные треки и YouTube Music не расходуют этот лимит. В превью показаны демоданные.</p>
       </section>
     </dialog>
   </>
@@ -116,6 +116,7 @@ export default function Library({ deck, artist }: { deck: Deck; artist?: Artist 
         {artist && <a className="back" href="#artists"><ArrowLeft size={15}/>Исполнители</a>}
         <h1>{artist?.name ?? 'Библиотека'}</h1>
         <p>{count(library.length)}<i/>{lengthOf(library)}<i/>{artist ? count(artist.plays, 'plays') : count(catalog.length, 'artists')}</p>
+        {!artist && <StorageMeter t={t} cache={cache} lang="ru" source={source} select={setSource}/>}
         <div className="actions">
           <button className="listen" disabled={!result.length} onClick={() => deck.play(result)}>
             {result[0] && deck.active(result[0]) ? <><Pause size={15} fill="currentColor"/>Пауза</> :
@@ -125,7 +126,9 @@ export default function Library({ deck, artist }: { deck: Deck; artist?: Artist 
           {!artist && <Sources value={source} select={setSource}/>}
         </div>
       </div>
-      {artist ? <img className="portrait" src={artist.image} alt=""/> : <CoverFan deck={deck}/>}
+      {artist ? <img className="portrait" src={artist.image} alt=""/> : <CoverWheel items={covers} active={deck.active} t={t}
+        play={song => deck.play(covers, song)} artist={song => song.artist}
+        artwork={song => <img alt="" src={song.image} decoding="async" draggable={false}/>}/>}
     </section>
     <div className="bar">
       {artist ? <h2>Треки</h2> : <div className="filters">{(Object.keys(filters) as Filter[]).map(key =>

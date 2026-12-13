@@ -1,233 +1,149 @@
-import { useEffect, useState } from 'react'
-import { FolderPlus, RefreshCw, RotateCw, Search, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Check, FolderPlus, Heart, LayoutGrid, List, Music2, Play, RefreshCw, RotateCw, Shuffle, X } from 'lucide-react'
 import { api } from '../api/client'
-import type { Track } from '../types/models'
+import type { LibraryOverview, SourceId } from '../types/models'
 import { useAsync } from '../hooks/useAsync'
 import { useFolders } from '../hooks/useFolders'
 import { useLibraryVersion } from '../hooks/useLibraryVersion'
 import { useScanProgress } from '../hooks/useScanProgress'
-import { useT } from '../i18n'
-import TrackList from '../components/common/TrackList'
+import { resolveLang, useT } from '../i18n'
+import { useFormatCount } from '../i18n/count'
+import { useSettings } from '../state/settings'
+import { usePlayerField } from '../player'
 import ScanLine from '../components/common/ScanLine'
+import TrackSourceIcon from '../components/common/TrackSourceIcon'
+import CoverWheel from '../components/library/CoverWheel'
+import { Icon, SearchBox, SortBy } from '../components/library/CatalogControls'
+import { StorageMeter, formatSize } from '../components/library/StorageMeter'
+import LibrarySongs, { Artwork, isCurrent } from '../components/library/LibrarySongs'
+import { useLibraryTracks } from '../components/library/useLibraryTracks'
+import '../components/common/collectionDesign.css'
+import '../components/library/catalog.css'
+import '../components/library/libraryHero.css'
 
-const PAGE = 500
-const SORT_KEY = 'tempo.library.sort'
+const filters = { all: 'All tracks', recent: 'Recent', popular: 'Most played', unplayed: 'Never played', likes: 'Likes' }
 
-const SORTS = [
-  { value: 'added', label: 'Sort by date added' },
-  { value: 'title', label: 'Sort by title' },
-  { value: 'artist', label: 'Sort by artist' },
-  { value: 'duration', label: 'Sort by duration' },
-  { value: 'plays', label: 'Sort by play count' },
-] as const
-
-type Sort = (typeof SORTS)[number]['value']
-type LibraryView = 'all' | 'recent' | 'popular' | 'unplayed'
-
-function readSort(): Sort {
-  const raw = localStorage.getItem(SORT_KEY)
-  return SORTS.some((s) => s.value === raw) ? (raw as Sort) : 'added'
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+function Sources({ source, select, info, reload }: {
+  source: SourceId | 'all'
+  select: (next: SourceId | 'all') => void
+  info: LibraryOverview | null
+  reload: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const t = useT()
+  const lang = resolveLang(useSettings().settings.lang)
+  const folders = useFolders()
+  const scan = useScanProgress()
+  const [error, setError] = useState('')
+  const sources = { all: t('All sources'), local: t('Local files'), youtube: 'YouTube Music', soundcloud: 'SoundCloud' }
+  const limit = info?.limitBytes
+  const counts = { all: info?.trackCount, local: info?.localCount, soundcloud: info?.soundcloudCount, youtube: info?.youtubeCount }
+  const close = () => ref.current?.close()
+  const rescan = async () => {
+    close()
+    setError('')
+    try {
+      await api.rescanLibrary()
+      reload()
+    } catch (e) { setError(String(e)) }
+  }
+  return <>
+    <button className="secondary" onClick={() => ref.current?.showModal()}>
+      <FolderPlus size={16}/>{source === 'all' ? t('Sources') : sources[source]}
+    </button>
+    <dialog ref={ref} aria-label={t('Sources')} onClick={e => { if (e.target === e.currentTarget) close() }}>
+      <section>
+        <header><h2>{t('Sources')}</h2><Icon label={t('Close')} onClick={close}><X size={17}/></Icon></header>
+        {(Object.keys(sources) as (keyof typeof sources)[]).map(key =>
+          <button key={key} aria-pressed={key === source} onClick={() => { select(key); close() }}>
+            {key === 'all' ? <Music2 size={16}/> : <TrackSourceIcon source={key}/>}
+            {sources[key]}<small>{counts[key]}</small>{source === key && <Check size={16}/>}
+          </button>)}
+        <hr/>
+        <button onClick={() => { close(); void folders.addFolder() }} disabled={folders.busy}><FolderPlus size={16}/>{t('Add folder')}</button>
+        <button onClick={() => void rescan()} disabled={scan.active}><RefreshCw size={16}/>{t('Rescan library')}</button>
+        <button onClick={() => { close(); reload() }}><RotateCw size={16}/>{t('Reload library list')}</button>
+        {limit !== undefined && <>
+          <div className="cache-limit">{t('SoundCloud cache limit')}<strong>{limit > 0 ? formatSize(limit, lang) : t('Unlimited')}</strong></div>
+          <p>{t('Local files and YouTube Music do not count towards this limit.')}</p>
+        </>}
+      </section>
+    </dialog>
+    {(error || folders.error) && <div className="error-line">{error || folders.error}</div>}
+  </>
 }
 
 export default function LibraryPage() {
   const t = useT()
-  const foldersApi = useFolders()
-  const scan = useScanProgress()
+  const count = useFormatCount()
+  const lang = resolveLang(useSettings().settings.lang)
   const version = useLibraryVersion()
-  const total = useAsync(() => api.countTracks(), [version])
-  const [sort, setSort] = useState<Sort>(readSort)
-  const [query, setQuery] = useState('')
-  const [viewFilter, setViewFilter] = useState<LibraryView>('all')
-  const [tracks, setTracks] = useState<Track[]>([])
-  const [hasMore, setHasMore] = useState(true)
-  const [loading, setLoading] = useState(true)
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [tick, setTick] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      api
-        .listTracks(query.trim(), PAGE, 0, sort)
-        .then((rows) => {
-          if (cancelled) return
-          setTracks(rows)
-          setHasMore(rows.length >= PAGE)
-          setError(null)
-        })
-        .catch((e: unknown) => {
-          if (cancelled) return
-          setTracks([])
-          setHasMore(false)
-          setError(errText(e))
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false)
-        })
-    }, query.trim() ? 140 : 0)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [tick, version, sort, query])
-
-  const changeSort = (next: Sort) => {
-    if (sort === next) return
-    localStorage.setItem(SORT_KEY, next)
-    setLoading(true)
-    setSort(next)
+  const [refresh, setRefresh] = useState(0)
+  const overview = useAsync(api.libraryOverview, [version, refresh])
+  const info = overview.data
+  const list = useLibraryTracks(version, refresh)
+  const [grid, setGrid] = useState(() => localStorage.getItem('tempo.library.layout') === 'grid')
+  const layout = (value: boolean) => {
+    setGrid(value)
+    localStorage.setItem('tempo.library.layout', value ? 'grid' : 'list')
   }
-
-  const chooseView = (next: LibraryView) => {
-    setViewFilter(next)
-    changeSort(next === 'popular' ? 'plays' : 'added')
-  }
-
-  const reload = () => {
-    setLoading(true)
-    setTick((t) => t + 1)
-    total.reload()
-  }
-
-  const loadMore = async () => {
-    setLoadingMore(true)
-    try {
-      const next = await api.listTracks(query.trim(), PAGE, tracks.length, sort)
-      setTracks((prev) => [...prev, ...next])
-      setHasMore(next.length >= PAGE)
-      setError(null)
-    } catch (e: unknown) {
-      setError(errText(e))
-    } finally {
-      setLoadingMore(false)
-    }
-  }
-
-  const recentCutoff = Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60
-  const visibleTracks = viewFilter === 'unplayed'
-    ? tracks.filter((track) => track.playCount === 0)
-    : viewFilter === 'recent'
-      ? tracks.filter((track) => track.addedAt >= recentCutoff)
-      : tracks
-
-  return (
-    <div className="page">
-      <div className="page-head">
+  const current = usePlayerField('currentTrack')
+  const playing = usePlayerField('isPlaying')
+  const disabled = list.loading || list.queuing || !list.tracks.length
+  const orders = { added: t('By date added'), title: t('By title'), artist: t('By artist'), duration: t('By duration'), plays: t('By plays') }
+  return <div className="page media-catalog">
+    <div className="library-page">
+      <section className="library-hero">
         <div>
-          <h1 className="page-title">{t('Library')}</h1>
-          <div className="page-sub">
-            {total.data != null ? `${total.data} ${t('tracks')}` : t('Counting…')} · {t('showing')} {visibleTracks.length}
-          </div>
-        </div>
-        <div className="page-actions">
-          <button className="icon-btn" onClick={reload} aria-label={t('Reload library list')}>
-            <RotateCw size={15} />
-          </button>
-          <button className="btn" onClick={() => void foldersApi.addFolder()} disabled={foldersApi.busy}>
-            <FolderPlus size={15} />
-            {t('Add folder')}
-          </button>
-          <button
-            className="btn"
-            onClick={() => void api.rescanLibrary()}
-            disabled={scan.active}
-          >
-            <RefreshCw size={15} className={scan.active ? 'spin' : undefined} />
-            {t('Rescan library')}
-          </button>
-        </div>
-      </div>
-
-      <ScanLine />
-      {error ? <div className="error-line">{error}</div> : null}
-      {foldersApi.error ? <div className="error-line">{foldersApi.error}</div> : null}
-
-      <div className="library-remaster-toolbar">
-        <label className="library-remaster-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            value={query}
-            placeholder={t('Search in library')}
-            aria-label={t('Search in library')}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setLoading(true)
-            }}
-          />
-          {query ? (
-            <button type="button" aria-label={t('Clear search')} onClick={() => setQuery('')}>
-              <X size={14} />
+          <h1>{t('Library')}</h1>
+          {info ? <>
+            <p>{count(info.trackCount, 'track')}<i/>
+              {Math.floor(info.durationSec / 3600)} {t('h')} {Math.floor(info.durationSec / 60) % 60} {t('min')}<i/>
+              {count(info.artistCount, 'artist')}</p>
+            <StorageMeter t={t} lang={lang} source={list.source} select={list.setSource}
+              cache={{ local: info.localBytes, soundcloud: info.soundcloudBytes, youtube: info.youtubeBytes, limit: info.limitBytes }}/>
+          </> : <p>{overview.error ?? t('Counting…')}</p>}
+          <div className="actions">
+            <button className="listen" disabled={disabled} onClick={() => void list.playAll(false)}>
+              <Play size={15} fill="currentColor"/>{list.queuing ? t('Loading…') : t('Play all')}
             </button>
-          ) : null}
-        </label>
-        <select
-          className="select"
-          value={sort}
-          aria-label={t('Sort by')}
-          onChange={(event) => {
-            setViewFilter('all')
-            changeSort(event.target.value as Sort)
-          }}
-        >
-          {SORTS.map((option) => (
-            <option key={option.value} value={option.value}>{t(option.label)}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="library-remaster-filters" role="group" aria-label={t('Library views')}>
-        {([
-          ['all', 'All tracks'],
-          ['recent', 'Recently added'],
-          ['popular', 'Most played'],
-          ['unplayed', 'Never played'],
-        ] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            className={viewFilter === value ? 'library-remaster-filter is-active' : 'library-remaster-filter'}
-            aria-pressed={viewFilter === value}
-            onClick={() => chooseView(value)}
-          >
-            {t(label)}
-          </button>
-        ))}
-      </div>
-
-      {loading ? (
-        <div className="muted">{t('Loading…')}</div>
-      ) : tracks.length === 0 ? (
-        <div className="muted">{query.trim() ? t('No tracks found') : t('No tracks yet. Add a folder in Settings to start scanning.')}</div>
-      ) : visibleTracks.length === 0 ? (
-        <>
-          <div className="muted library-remaster-empty">
-            {viewFilter === 'unplayed' ? t('No unplayed tracks in this part of the library') : t('No tracks match this filter')}
+            <button className="tool" aria-label={t('Shuffle')} title={t('Shuffle')} disabled={disabled}
+              onClick={() => void list.playAll(true)}><Shuffle size={18}/></button>
+            <Sources source={list.source} select={list.setSource} info={info} reload={() => setRefresh(n => n + 1)}/>
           </div>
-          {hasMore ? (
-            <div className="load-more">
-              <button className="btn" onClick={() => void loadMore()} disabled={loadingMore}>
-                {loadingMore ? t('Loading…') : t('Load more')}
-              </button>
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <TrackList tracks={visibleTracks} showAlbum showIndex showHeader />
-          {hasMore ? (
-            <div className="load-more">
-              <button className="btn" onClick={() => void loadMore()} disabled={loadingMore}>
-                {loadingMore ? t('Loading…') : t('Load more')}
-              </button>
-            </div>
-          ) : null}
-        </>
-      )}
+        </div>
+        {info && info.covers.length > 0 && <CoverWheel items={info.covers} key={info.covers.length} t={t}
+          artwork={song => <Artwork song={song} size={230} eager/>} artist={song => song.artistName ?? ''}
+          active={song => playing && isCurrent(song, current)}
+          play={song => list.play(info.covers, info.covers.indexOf(song), isCurrent(song, current))}/>}
+      </section>
+      <ScanLine/>
+      {(list.error || (info && overview.error)) && <div className="error-line">{list.error || overview.error}</div>}
+      <div className="bar">
+        <div className="filters" role="group" aria-label={t('Library views')}>
+          {(Object.keys(filters) as (keyof typeof filters)[]).map(key =>
+            <button key={key} aria-pressed={key === list.view} onClick={() => list.chooseView(key)}>
+              {key === 'likes' && <Heart size={14}/>}{t(filters[key])}
+            </button>)}
+        </div>
+        <SearchBox label={t('Search in library')} clearLabel={t('Clear search')} value={list.query} onChange={list.search}/>
+        <SortBy label={t('Sort by')} value={list.sort} options={orders} onChange={list.changeSort}/>
+        <div className="view-switch">
+          <Icon label={t('List')} onClick={() => layout(false)} pressed={!grid}><List size={16}/></Icon>
+          <Icon label={t('Grid')} onClick={() => layout(true)} pressed={grid}><LayoutGrid size={15}/></Icon>
+        </div>
+      </div>
+      {list.loading ? <div className="muted">{t('Loading…')}</div> : list.tracks.length ? <>
+        <LibrarySongs songs={list.tracks} grid={grid} current={current} playing={playing} play={list.play}/>
+        {list.more && <div className="load-more"><button className="btn" onClick={() => void list.loadMore()} disabled={list.loadingMore}>
+          {list.loadingMore ? t('Loading…') : t('Load more')}
+        </button></div>}
+      </> : !list.error && <div className="empty">
+        {info?.trackCount === 0 ? t('No tracks yet. Add a folder in Settings to start scanning.') : <>
+          {t('No tracks found')}
+          <button onClick={() => { list.search(''); list.setSource('all'); list.chooseView('all') }}>{t('Reset filters')}</button>
+        </>}
+      </div>}
     </div>
-  )
+  </div>
 }

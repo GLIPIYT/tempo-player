@@ -156,6 +156,20 @@ export interface Album {
   trackCount?: number
 }
 
+export interface LibraryOverview {
+  localCount: number
+  youtubeCount: number
+  soundcloudCount: number
+  trackCount: number
+  artistCount: number
+  durationSec: number
+  localBytes: number
+  youtubeBytes: number
+  soundcloudBytes: number
+  limitBytes: number
+  covers: Track[]
+}
+
 export interface Track {
   id: number
   path: string

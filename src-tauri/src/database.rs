@@ -8,6 +8,19 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use unicode_normalization::UnicodeNormalization;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryTotals {
+    pub track_count: i64,
+    pub artist_count: i64,
+    pub duration_sec: i64,
+    pub local_count: i64,
+    pub youtube_count: i64,
+    pub soundcloud_count: i64,
+    pub local_bytes: i64,
+    pub youtube_bytes: i64,
+}
+
 /// What the library already knows about a YouTube track.
 #[derive(Debug, Clone)]
 pub struct KnownYtTrack {
@@ -1303,6 +1316,121 @@ impl Db {
         })
     }
 
+    pub fn library_overview(&self) -> Result<(LibraryTotals, Vec<Track>), String> {
+        self.with_conn(|conn| {
+            // Read all counters from the same snapshot in one scan, regardless
+            // of the current list filter or how many pages have been loaded.
+            let sql = format!(
+                "SELECT COUNT(*), COUNT(DISTINCT artist_id), CAST(TOTAL(duration_sec) AS INTEGER),
+                        COUNT(*) FILTER (WHERE source = 'local'),
+                        COUNT(*) FILTER (WHERE source = 'youtube'),
+                        COUNT(*) FILTER (WHERE source = 'soundcloud'),
+                        COALESCE(SUM(file_size) FILTER (WHERE source = 'local' AND missing_at IS NULL), 0),
+                        COALESCE(SUM(file_size) FILTER (WHERE source = 'youtube' AND missing_at IS NULL), 0)
+                   FROM tracks t WHERE {PLAYLIST_VISIBLE_PRED}"
+            );
+            let totals = conn.query_row(&sql, [], |row| Ok(LibraryTotals {
+                track_count: row.get(0)?,
+                artist_count: row.get(1)?,
+                duration_sec: row.get(2)?,
+                local_count: row.get(3)?,
+                youtube_count: row.get(4)?,
+                soundcloud_count: row.get(5)?,
+                local_bytes: row.get(6)?,
+                youtube_bytes: row.get(7)?,
+            })).map_err(db_err)?;
+            let mut covers = fetch_tracks(
+                conn,
+                TRACK_FROM,
+                &format!("({PLAYLIST_VISIBLE_PRED}) AND t.cover_path IS NOT NULL AND t.cover_path <> ''"),
+                None,
+                "t.added_at DESC, t.id DESC",
+                240,
+                0,
+            )?;
+            let mut paths = HashSet::new();
+            covers.retain(|t| t.cover_path.as_ref().is_some_and(|p| paths.insert(p.clone())));
+            covers.truncate(48);
+            Ok((totals, covers))
+        })
+    }
+
+    pub fn library_tracks(
+        &self,
+        query: &str,
+        limit: i64,
+        offset: i64,
+        sort: &str,
+        source: &str,
+        view: &str,
+    ) -> Result<Vec<Track>, String> {
+        self.with_conn(|conn| {
+            let source_pred = match source {
+                "local" => "t.source = 'local'",
+                "youtube" => "t.source = 'youtube'",
+                "soundcloud" => "t.source = 'soundcloud'",
+                _ => "1=1",
+            };
+            let view_pred = match view {
+                "recent" => "t.added_at >= strftime('%s','now') - 2592000",
+                "popular" => "t.play_count > 0",
+                "unplayed" => "t.play_count = 0",
+                "likes" => "EXISTS (SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.id=pt.playlist_id WHERE pt.track_id=t.id AND p.is_likes=1)",
+                _ => "1=1",
+            };
+            let pred = format!("({}) AND ({}) AND ({})", PLAYLIST_VISIBLE_PRED, source_pred, view_pred);
+            let order = library_order(sort);
+            let normalized = normalize_query(query);
+            if normalized.is_empty() {
+                return fetch_tracks(conn, TRACK_FROM, &pred, None, order, limit, offset);
+            }
+
+            // Apply all keyboard/transliteration variants in the same query so
+            // a track matching two spellings cannot appear on different pages.
+            let variants = search_query_variants(&normalized);
+            let conditions = vec![r"replace(t.search_text, 'ё', 'е') LIKE ? ESCAPE '\'"; variants.len()].join(" OR ");
+            let sql = format!(
+                "SELECT {TRACK_COLUMNS} FROM {TRACK_FROM} WHERE {pred} AND ({conditions}) \
+                 ORDER BY {order} LIMIT ? OFFSET ?"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+            let mut page = |size: i64, skip: i64| -> Result<Vec<Track>, String> {
+                let args = variants.iter().map(|v| Value::Text(like_pattern(v)))
+                    .chain([Value::Integer(size), Value::Integer(skip)]);
+                let rows = stmt.query_map(params_from_iter(args), |row| map_track_at(row, 0)).map_err(db_err)?;
+                rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+            };
+            let mut exact = page(limit, offset)?;
+            if exact.len() == limit as usize || exact.len() >= TRACK_EXACT_TARGET {
+                return Ok(exact);
+            }
+            if offset > 0 {
+                // A short final page of a large result must not trigger fuzzy
+                // matches, which would repeat tracks from earlier pages.
+                let first = page(TRACK_EXACT_TARGET as i64, 0)?;
+                if first.len() >= TRACK_EXACT_TARGET {
+                    return Ok(exact);
+                }
+                exact = first;
+            }
+            let cap = offset.saturating_add(limit) as usize;
+            let results = with_fuzzy_tracks(conn, &pred, &variants, exact, cap)?;
+            Ok(results.into_iter().skip(offset as usize).take(limit as usize).collect())
+        })
+    }
+
+    pub fn library_artist_plays(&self) -> Result<Vec<(i64, i64)>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT t.artist_id, COUNT(*) AS plays FROM listening_history h \
+                 JOIN tracks t ON t.id=h.track_id WHERE t.artist_id IS NOT NULL \
+                 GROUP BY t.artist_id ORDER BY plays DESC, t.artist_id ASC",
+            ).map_err(db_err)?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(db_err)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(db_err)
+        })
+    }
+
     #[cfg(test)]
     pub fn list_tracks(&self, query: &str, limit: i64, offset: i64) -> Result<Vec<Track>, String> {
         self.list_tracks_sorted(query, "added", limit, offset)
@@ -1317,16 +1445,7 @@ impl Db {
     ) -> Result<Vec<Track>, String> {
         self.with_conn(|conn| {
             if query.is_empty() {
-                let order = match sort {
-                    "title" => "t.title COLLATE NOCASE ASC, t.id ASC",
-                    "artist" => {
-                        "COALESCE(a.name, t.artist_name) COLLATE NOCASE ASC, \
-                         t.title COLLATE NOCASE ASC, t.id ASC"
-                    }
-                    "duration" => "t.duration_sec DESC, t.id DESC",
-                    "plays" => "t.play_count DESC, COALESCE(t.last_played_at, 0) DESC, t.id DESC",
-                    _ => "t.added_at DESC, t.id DESC",
-                };
+                let order = library_order(sort);
                 fetch_tracks(conn, TRACK_FROM, PLAYLIST_VISIBLE_PRED, None, order, limit, offset)
             } else {
                 search_tracks(conn, query, limit, offset)
@@ -4277,6 +4396,19 @@ fn sort_scored<T>(scored: &mut [(f64, String, T)]) {
     });
 }
 
+fn library_order(sort: &str) -> &'static str {
+    match sort {
+        "title" => "t.title COLLATE NOCASE ASC, t.id ASC",
+        "artist" => {
+            "COALESCE(a.name, t.artist_name) COLLATE NOCASE ASC, \
+             t.title COLLATE NOCASE ASC, t.id ASC"
+        }
+        "duration" => "t.duration_sec DESC, t.id DESC",
+        "plays" => "t.play_count DESC, COALESCE(t.last_played_at, 0) DESC, t.id DESC",
+        _ => "t.added_at DESC, t.id DESC",
+    }
+}
+
 fn search_tracks(
     conn: &Connection,
     query: &str,
@@ -4321,25 +4453,47 @@ fn search_tracks(
     if cap <= results.len() || results.len() >= TRACK_EXACT_TARGET {
         return Ok(results);
     }
+    with_fuzzy_tracks(conn, "t.folder_id IS NOT NULL", &variants, results, cap)
+}
+
+fn with_fuzzy_tracks(
+    conn: &Connection,
+    pred: &str,
+    variants: &[String],
+    mut results: Vec<Track>,
+    cap: usize,
+) -> Result<Vec<Track>, String> {
+    let seen: HashSet<_> = results.iter().map(|track| track.id).collect();
     let contexts: Vec<(String, Vec<String>)> = variants
         .iter()
         .take(3)
         .map(|v| (v.clone(), split_words(v)))
         .collect();
     let mut scored: Vec<(f64, String, Track)> = Vec::new();
-    for (track, text) in fetch_track_candidates(conn)? {
-        if seen.contains(&track.id) {
+    // Score candidates one at a time instead of retaining a full library of
+    // tracks and artwork paths on every keystroke.
+    let sql = format!(
+        "SELECT {TRACK_COLUMNS}, t.search_text FROM {TRACK_FROM} WHERE {pred} ORDER BY t.id LIMIT ?1"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+    let mut rows = stmt.query(params![TRACK_CANDIDATE_LIMIT]).map_err(db_err)?;
+    while let Some(row) = rows.next().map_err(db_err)? {
+        let id: i64 = row.get(0).map_err(db_err)?;
+        let text: String = row.get(TRACK_COLUMN_COUNT).map_err(db_err)?;
+        let text = normalize_search_text(&text);
+        if seen.contains(&id) {
             continue;
         }
         let mut best: Option<f64> = None;
         for (qv, qw) in &contexts {
-            if let Some(score) = fuzzy_score(qv, qw, &normalize_search_text(&text)) {
+            if let Some(score) = fuzzy_score(qv, qw, &text) {
                 if best.map_or(true, |b| score > b) {
                     best = Some(score);
                 }
             }
         }
         if let Some(score) = best {
+            let track = map_track_at(row, 0).map_err(db_err)?;
             scored.push((score, track.title.to_lowercase(), track));
         }
     }
@@ -4349,24 +4503,6 @@ fn search_tracks(
         results.push(track);
     }
     Ok(results)
-}
-
-fn fetch_track_candidates(conn: &Connection) -> Result<Vec<(Track, String)>, String> {
-    let sql = format!(
-        "SELECT {}, t.search_text FROM {} WHERE t.folder_id IS NOT NULL ORDER BY t.id LIMIT ?1",
-        TRACK_COLUMNS, TRACK_FROM
-    );
-    let mut stmt = conn.prepare(&sql).map_err(db_err)?;
-    let mapped = stmt
-        .query_map(params![TRACK_CANDIDATE_LIMIT], |row| {
-            Ok((map_track_at(row, 0)?, row.get::<_, String>(TRACK_COLUMN_COUNT)?))
-        })
-        .map_err(db_err)?;
-    let mut out = Vec::new();
-    for row in mapped {
-        out.push(row.map_err(db_err)?);
-    }
-    Ok(out)
 }
 
 fn search_albums(conn: &Connection, query: &str, limit: i64) -> Result<Vec<Album>, String> {
@@ -5746,6 +5882,81 @@ mod tests {
         let dir = test_dir(tag);
         let db = Db::open_at(&dir.join("tempo.db")).unwrap();
         (db, dir)
+    }
+
+    #[test]
+    fn library_overview_counts_sources_and_keeps_distinct_covers() {
+        let (db, dir) = test_db("library_overview");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let inputs = (0..3).map(|i| {
+            let path = fixture_file(&dir, &format!("song-{i}.mp3"));
+            let mut input = track_input(&path, folder.id, "Song", Some("Artist"), None);
+            if i != 0 {
+                input.cover_path = Some("shared.jpg".into());
+            }
+            input
+        }).collect::<Vec<_>>();
+        let local_bytes: i64 = inputs.iter().map(|track| track.file_size).sum();
+        db.upsert_scanned_tracks(&inputs, &[]).unwrap();
+        db.upsert_yt_track("saved", "Saved", "Band", "", 60000, Some("other.jpg"), Some(150)).unwrap();
+        db.upsert_yt_track("stream", "Stream", "Other", "", 60000, None, None).unwrap();
+        let (totals, covers) = db.library_overview().unwrap();
+        assert_eq!((totals.track_count, totals.artist_count, totals.duration_sec), (4, 2, 600));
+        assert_eq!((totals.local_count, totals.youtube_count, totals.soundcloud_count), (3, 1, 0));
+        assert_eq!((totals.local_bytes, totals.youtube_bytes), (local_bytes, 150));
+        assert_eq!(covers.len(), 2);
+        assert!(covers.iter().all(|track| track.cover_path.is_some()));
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn library_tracks_applies_filters_search_and_all_sorts() {
+        let (db, dir) = test_db("libraryfilters");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let path = fixture_file(&dir, "Ete.mp3");
+        let mut input = track_input(&path, folder.id, "Été Song", Some("Artist"), None);
+        input.duration_sec = Some(123.0);
+        db.upsert_scanned_tracks(&[input], &[]).unwrap();
+        let id: i64 = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT id FROM tracks", [], |row| row.get(0))
+                    .map_err(db_err)
+            })
+            .unwrap();
+        db.like_track(id).unwrap();
+        for sort in ["added", "title", "artist", "duration", "plays"] {
+            let rows = db
+                .library_tracks("song", 20, 0, sort, "local", "likes")
+                .unwrap();
+            assert_eq!(rows.len(), 1, "sort={sort}");
+            assert_eq!(rows[0].id, id);
+        }
+        assert!(db
+            .library_tracks("missing", 20, 0, "title", "all", "all")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            db.library_tracks("", 20, 0, "added", "local", "recent")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.library_tracks("", 20, 0, "added", "local", "popular")
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            db.library_tracks("", 20, 0, "added", "local", "unplayed")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db.library_artist_plays().unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn fixture_file(dir: &Path, name: &str) -> String {
@@ -7617,6 +7828,14 @@ mod tests {
             assert_eq!(hits.len(), 1, "query {} -> {:?}", q, hits.len());
             assert_eq!(hits[0].title, "Шаман");
         }
+        // The paged library must retain the same spelling support under filters.
+        let swapped = db.library_tracks("ifvfy", 10, 0, "title", "local", "recent").unwrap();
+        assert_eq!(swapped[0].title, "Шаман");
+        let page1 = db.library_tracks("zppp", 1, 0, "title", "local", "all").unwrap();
+        let page2 = db.library_tracks("zppp", 1, 1, "title", "local", "all").unwrap();
+        assert_ne!(page1[0].id, page2[0].id);
+        assert!(db.library_tracks("zppp", 1, 2, "title", "local", "all").unwrap().is_empty());
+        assert!(db.library_tracks("Шаман", 20, 0, "title", "youtube", "all").unwrap().is_empty());
         let phonetic = db.list_tracks("zppp", 10, 0).unwrap();
         assert!(phonetic.iter().any(|t| t.title == "Зппп"));
         assert!(phonetic.iter().any(|t| t.title == "Zppp"));

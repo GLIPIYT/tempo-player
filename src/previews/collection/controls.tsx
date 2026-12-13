@@ -1,15 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpDown, Heart, Image, Library, MicVocal, Moon, Pause, Play, Search, SkipBack, SkipForward, Sun, Volume2, VolumeX, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Heart, Image, Library, MicVocal, Moon, Pause, Play, Search, SkipBack, SkipForward, Sun, Volume2, VolumeX } from 'lucide-react'
 import { fmtTime } from '../../utils/format'
 import { applyTheme } from '../../theme/engine'
 import { tracks, type Song } from './catalog'
 
-export function Icon({ label, children, pressed, onClick, className = '' }: {
-  label: string; children: ReactNode; pressed?: boolean; onClick: () => void; className?: string
-}) {
-  return <button className={'tool ' + className} type="button" aria-label={label} title={label}
-    aria-pressed={pressed} onClick={onClick}>{children}</button>
-}
+import { Icon } from '../../components/library/CatalogControls'
+export { Icon, SearchBox, SortBy } from '../../components/library/CatalogControls'
 
 export function Header({ artists }: { artists: boolean }) {
   const [light, setLight] = useState(false)
@@ -27,25 +23,6 @@ export function Header({ artists }: { artists: boolean }) {
       <Icon label={light ? 'Тёмная тема' : 'Светлая тема'} onClick={() => setLight(!light)}>{light ? <Moon size={17}/> : <Sun size={17}/>}</Icon>
     </div>
   </header>
-}
-
-export function SearchBox({ value, label, onChange }: { value: string; label: string; onChange: (q: string) => void }) {
-  const input = useRef<HTMLInputElement>(null)
-  return <label className="collection-catalog-search">
-    <Search size={16}/><input ref={input} type="search" aria-label={label} placeholder={label} value={value}
-      onChange={event => onChange(event.target.value)} />
-    {value && <button aria-label="Очистить поиск" onClick={() => { onChange(''); input.current?.focus() }}><X size={15}/></button>}
-  </label>
-}
-
-export function SortBy<T extends string>({ value, options, onChange }: {
-  value: T; options: Record<T, string>; onChange: (key: T) => void
-}) {
-  return <label className="collection-catalog-sort"><ArrowUpDown size={15}/>
-    <select value={value} aria-label="Сортировка" onChange={event => onChange(event.target.value as T)}>
-      {Object.keys(options).map(key => <option key={key} value={key}>{options[key as T]}</option>)}
-    </select>
-  </label>
 }
 
 export function Empty({ reset }: { reset: () => void }) {

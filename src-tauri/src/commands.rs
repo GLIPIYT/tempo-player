@@ -1108,6 +1108,83 @@ pub fn list_tracks(
         .list_tracks_sorted(&query, sort.as_deref().unwrap_or("added"), limit, offset)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryOverview {
+    #[serde(flatten)]
+    totals: crate::database::LibraryTotals,
+    soundcloud_bytes: i64,
+    limit_bytes: i64,
+    covers: Vec<Track>,
+}
+
+#[tauri::command]
+pub async fn library_overview(state: State<'_, AppState>) -> Result<LibraryOverview, String> {
+    let db = state.db.clone();
+    let sc_dir = state.sc_cache_dir.clone();
+    let yt_dir = state.yt_cache_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (mut totals, covers) = db.library_overview()?;
+        // Prefetched audio can exist before a track has a library row.
+        // The two totals overlap, so never add the whole cache twice.
+        totals.youtube_bytes = totals.youtube_bytes.max(directory_audio_bytes(&yt_dir));
+        let cache = crate::soundcloud_store::cache_info(&db, &sc_dir);
+        Ok(LibraryOverview {
+            totals,
+            soundcloud_bytes: cache.total_bytes,
+            limit_bytes: cache.limit_bytes,
+            covers,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn directory_audio_bytes(path: &Path) -> i64 {
+    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+    entries.flatten()
+        .filter(|entry| crate::soundcloud_store::is_cached_audio_file(&entry.path()))
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len() as i64)
+        .sum()
+}
+
+#[tauri::command]
+pub async fn library_tracks(
+    state: State<'_, AppState>,
+    query: String,
+    limit: i64,
+    offset: i64,
+    sort: String,
+    source: String,
+    view: String,
+) -> Result<Vec<Track>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db.library_tracks(
+            &query,
+            limit.clamp(1, 500),
+            offset.max(0),
+            &sort,
+            &source,
+            &view,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn library_artist_plays(
+    state: State<'_, AppState>,
+) -> Result<Vec<(i64, i64)>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.library_artist_plays())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn count_tracks(state: State<'_, AppState>) -> Result<i64, String> {
     state.db.count_tracks()

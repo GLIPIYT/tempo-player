@@ -6,6 +6,8 @@ import { catalog } from './catalog'
 import { Header, Transport, useDeck, useSelection } from './controls'
 import Library from './Library'
 import Artists from './Artists'
+import '../../components/library/catalog.css'
+import '../../components/library/libraryHero.css'
 import './preview.css'
 
 function Preview() {
@@ -19,7 +21,7 @@ function Preview() {
   }, [])
   const isArtists = hash.startsWith('#artists')
   const artist = catalog.find(item => hash === '#artists/' + encodeURIComponent(item.name))
-  return <div className="collection-preview">
+  return <div className="collection-preview media-catalog">
     <Header artists={isArtists}/>
     <main key={hash}>
       {isArtists && !artist ? <Artists deck={deck} favorites={favorites}/> : <Library deck={deck} artist={artist}/>}
