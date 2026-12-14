@@ -56,8 +56,7 @@ export function useSession() {
   const [wall, setWall] = useState(true)
   const [collapsed, collapse] = useState(false)
   const [width, setWidth] = useState(314)
-  const [drawer, setDrawer] = useState(false)
-  const [fold, setFold] = useState(false)
+  const [showQueue, setDrawer] = useState(false)
   const [wave, setWave] = useState(true)
   const [volume, setVolume] = useState(58)
   const [notice, notify] = useState('')
@@ -148,14 +147,12 @@ export function useSession() {
     setDrawer(false)
     setMode(next)
   }
-  const showQueue = mode === 'vertical' ? !fold : drawer
   function go(next: Page) {
     setPage(next)
     if (next !== 'music') setDrawer(false)
   }
   function toggleQueue() {
-    if (mode === 'vertical') return setFold(!fold)
-    setDrawer(!drawer)
+    setDrawer((open) => !open)
   }
   function updateTrack(id: number, patch: Preferences) {
     setPrefs((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
@@ -184,8 +181,6 @@ export function useSession() {
     collapse,
     width,
     setWidth,
-    fold,
-    setFold,
     showQueue,
     toggleQueue,
     wave,

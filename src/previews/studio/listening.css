@@ -25,14 +25,22 @@
 .disc-scene canvas:not(.pet) {position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
 .record {width:78%;aspect-ratio:1;position:relative;overflow:hidden;border-radius:13px;box-shadow:0 16px 35px #0e051944;}
 .record img {width:100%;height:100%;position:absolute;inset:0;}
-.vinyl .record {width:71%;background:#0d0e16;border:2px solid #ffffff33;border-radius:50%;box-shadow:0 14px 36px #07061148,0 0 0 3px #10101a66;}
+.vinyl {--disc-radius:35.5%}
+.vinyl .record {width:calc(2 * var(--disc-radius));background:#0d0e16;border:2px solid #ffffff33;border-radius:50%;box-shadow:0 14px 36px #07061148,0 0 0 3px #10101a66;}
 .vinyl .record::after {content:'';position:absolute;inset:0;background:repeating-radial-gradient(circle,#ffffff14 1px,transparent 1.8px,transparent 3px),conic-gradient(transparent 8%,#fff2 14%,transparent 23% 60%,#fff2 64%,transparent 72%);box-shadow:inset 0 0 0 7px #05061170,inset 0 0 23px #070611b0;border-radius:50%;}
 .vinyl .record img {animation:spin-album 33s linear infinite;animation-play-state:paused;}
 .vinyl .record[data-playing=true] img {animation-play-state:running;}
 @keyframes spin-album {to{transform:rotate(1turn)}}
-.record i {position:absolute;z-index:1;left:50%;top:50%;translate:-50% -50%;width:7%;aspect-ratio:1;border:2px solid #f6f7ff8f;background:#161625;border-radius:50%;box-shadow:0 0 0 6px #05081966,0 0 0 8px #fff3;}
-.disc-scene .pet {position:absolute;height:auto;pointer-events:none;width:18%;left:10%;bottom:88%;image-rendering:pixelated;z-index:2;pointer-events:none;}
-.vinyl .pet {left:15%;bottom:76%;}
+.disc-scene .pet {position:absolute;height:auto;pointer-events:none;width:18%;left:10%;bottom:88%;image-rendering:pixelated;z-index:2;}
+.vinyl .pet {
+  /* Anchor the feet to the rim, independently of the rotating artwork. */
+  --angle:-34deg;
+  width:16%;
+  left:calc(50% + var(--disc-radius) * sin(var(--angle)));
+  bottom:calc(50% + var(--disc-radius) * cos(var(--angle)));
+  transform-origin:bottom center;
+  transform:translateX(-50%) rotate(var(--angle));
+}
 .record-wrap .identity {text-align:center;max-width:90%;}
 .record-wrap .identity b {font-weight:680;letter-spacing:-.03em;font-size:clamp(17px,2.4cqw,26px)}
 .record-wrap .identity small {color:var(--text);opacity:.78;font-size:12px}
@@ -62,7 +70,7 @@
 .mini-card .basic-controls {gap:0}
 .mini-card .p-play {width:34px;height:34px;}
 .lyric-strip {position:absolute;display:grid;max-width:90%;width:max-content;transition:top .38s cubic-bezier(.2,.8,.2,1), left .38s,translate .38s,opacity .2s;color:white;line-height:1.15;font-weight:660;letter-spacing:-.025em;text-shadow:0 2px 10px #0204159e;}
-.lyric-strip span {grid-area:1/1;max-width:100%;padding:9px 15px;border-radius:12px;background:#070a174a;backdrop-filter:blur(9px);overflow-wrap:anywhere;justify-self:inherit;text-wrap:balance}
+.lyric-strip span {grid-area:1/1;max-width:100%;overflow-wrap:anywhere;text-wrap:balance}
 .incoming {animation:lyric-in .45s cubic-bezier(.16,.76,.32,1) both;}
 .outgoing {opacity:0;animation:lyric-out .36s ease-in both;}
 @keyframes lyric-in {from {transform:translateY(68%);opacity:0;filter:blur(3px)}}

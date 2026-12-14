@@ -74,7 +74,7 @@ function StudioApp() {
       if (e.defaultPrevented || s.editor) return
       if (e.key === 'Escape') {
         if (s.menu) s.setMenu(null)
-        else if (s.showQueue && s.mode !== 'vertical') s.toggleQueue()
+        else if (s.showQueue) s.toggleQueue()
         else s.go('music')
       }
       if (
@@ -114,7 +114,7 @@ function StudioApp() {
             <Desktop s={s} />
           )}
         </main>
-        {s.showQueue && s.mode !== 'vertical' && <QueuePanel s={s} />}
+        {s.showQueue && <QueuePanel s={s} />}
         {s.notice && (
           <div role="status" key={s.notice} className="toast">
             {s.notice}

@@ -1,5 +1,18 @@
 import { useRef, useState, type CSSProperties } from 'react'
-import { AudioLines, Check, ListMusic, Music2, Pause, Play, Plus, Trash2, VolumeX, X } from 'lucide-react'
+import {
+  AudioLines,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ListMusic,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Trash2,
+  VolumeX,
+  X,
+} from 'lucide-react'
 import { fmtTime } from '../../utils/format'
 import { icons, labels, move, toggleEntry, visible, type Group, type Key } from './layout'
 import { Tool, Slider } from './controls'
@@ -220,7 +233,7 @@ export function Player({ s }: Props) {
         <Buttons s={s} group="transport" />
         <Buttons s={s} group="right" />
       </div>
-      {vertical ? <QueuePanel s={s} /> : <Seek s={s} />}
+      {vertical ? <QueuePanel s={s} embedded /> : <Seek s={s} />}
     </section>
   )
 }
@@ -254,15 +267,33 @@ function Resize({ s }: Props) {
   )
 }
 
-export function QueuePanel({ s }: Props) {
+export function QueuePanel({ s, embedded = false }: Props & { embedded?: boolean }) {
+  const [fold, setFold] = useState(false)
+  return (
+    <aside className={'queue-panel' + (fold ? ' folded' : '')} aria-label={embedded ? 'Очередь в плеере' : 'Очередь'}>
+      <QueueHeader
+        key={s.queues.active + '-' + s.queues.lists.length}
+        s={s}
+        embedded={embedded}
+        fold={fold}
+        setFold={setFold}
+      />
+      {!fold && <QueueRows s={s} />}
+    </aside>
+  )
+}
+
+function QueueHeader({
+  s,
+  embedded,
+  fold,
+  setFold,
+}: Props & { embedded: boolean; fold: boolean; setFold: (value: boolean) => void }) {
   const { lists, active } = s.queues
   const [rename, setRename] = useState<number | null>(null)
   const [confirm, ask] = useState<'drop' | 'clear' | null>(null)
-  const fold = s.fold
-  const setFold = s.setFold
-  const vertical = s.mode === 'vertical'
   return (
-    <aside className={'queue-panel' + (fold && vertical ? ' folded' : '')}>
+    <>
       <div className="qbar">
         {lists.map((q, i) => (
           <div
@@ -337,10 +368,10 @@ export function QueuePanel({ s }: Props) {
         <span className="spacer" />
         <Tool icon={Trash2} label="Очистить" size={15} disabled={!s.q.items.length} onClick={() => ask('clear')} />
         <Tool
-          icon={vertical ? ListMusic : X}
-          label={vertical ? (fold ? 'Раскрыть очередь' : 'Свернуть очередь') : 'Закрыть'}
+          icon={embedded ? (fold ? ChevronUp : ChevronDown) : X}
+          label={embedded ? (fold ? 'Раскрыть очередь' : 'Свернуть очередь') : 'Закрыть очередь'}
           size={16}
-          onClick={() => (vertical ? setFold(!fold) : s.toggleQueue())}
+          onClick={() => (embedded ? setFold(!fold) : s.toggleQueue())}
         />
       </div>
       {confirm && (
@@ -357,52 +388,41 @@ export function QueuePanel({ s }: Props) {
           <button onClick={() => ask(null)}>Отмена</button>
         </div>
       )}
-      {(!vertical || !fold) &&
-        (s.q.items.length ? (
-          <div key={active} className="qrows">
-            {s.q.items.map((t, i) => (
-              <div
-                key={i}
-                className="qrow"
-                data-current={s.q.index === i}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  s.setMenu({ x: e.clientX, y: e.clientY, target: t })
-                }}
-              >
-                <button onClick={() => s.send(i === s.q.index ? { type: 'toggle' } : { type: 'select', index: i })}>
-                  {s.q.index === i ? (
-                    s.q.playing ? (
-                      <AudioLines size={14} />
-                    ) : (
-                      <Play size={13} />
-                    )
-                  ) : (
-                    <small>{i + 1}</small>
-                  )}
-                  <img src={t.image} alt="" loading="lazy" />
-                  <div className="identity">
-                    <b>{s.title(t)}</b>
-                    <small>{t.artist}</small>
-                  </div>
-                  <time>{fmtTime(i === s.q.index ? s.q.time : t.duration)}</time>
-                </button>
-                <Tool
-                  label="Убрать из очереди"
-                  icon={X}
-                  size={14}
-                  onClick={() => s.send({ type: 'remove', index: i })}
-                />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="qempty">
-            <ListMusic size={30} />
-            <b>Ни один трек ещё не запущен</b>
-            <button onClick={() => s.navigate('playlists')}>Выбрать плейлист</button>
-          </div>
-        ))}
-    </aside>
+    </>
+  )
+}
+
+function QueueRows({ s }: Props) {
+  return s.q.items.length ? (
+    <div key={s.queues.active} className="qrows">
+      {s.q.items.map((t, i) => (
+        <div
+          key={i}
+          className="qrow"
+          data-current={s.q.index === i}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            s.setMenu({ x: e.clientX, y: e.clientY, target: t })
+          }}
+        >
+          <button onClick={() => s.send(i === s.q.index ? { type: 'toggle' } : { type: 'select', index: i })}>
+            {s.q.index === i ? s.q.playing ? <AudioLines size={14} /> : <Play size={13} /> : <small>{i + 1}</small>}
+            <img src={t.image} alt="" loading="lazy" />
+            <div className="identity">
+              <b>{s.title(t)}</b>
+              <small>{t.artist}</small>
+            </div>
+            <time>{fmtTime(i === s.q.index ? s.q.time : t.duration)}</time>
+          </button>
+          <Tool label="Убрать из очереди" icon={X} size={14} onClick={() => s.send({ type: 'remove', index: i })} />
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div className="qempty">
+      <ListMusic size={30} />
+      <b>Ни один трек ещё не запущен</b>
+      <button onClick={() => s.navigate('playlists')}>Выбрать плейлист</button>
+    </div>
   )
 }

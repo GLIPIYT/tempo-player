@@ -88,7 +88,7 @@ export function Spectrum({ s }: Props) {
         if (kind === 2) {
           ctx!.moveTo(620, 360)
           ctx!.arc(360, 360, 260, 0, Math.PI * 2)
-          ctx!.globalAlpha = 0.48
+          ctx!.globalAlpha = 0.18
           ctx!.fillStyle = gradient
           ctx!.fill('evenodd')
           ctx!.globalAlpha = 1

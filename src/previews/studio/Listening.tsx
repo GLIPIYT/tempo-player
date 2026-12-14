@@ -63,7 +63,6 @@ function Disc({ s }: Props) {
       {v.enabled && v.ring && <Spectrum s={s} />}
       <div className="record" data-playing={s.q.playing}>
         <img alt={s.title(s.song)} src={s.song.image} />
-        {v.enabled && <i />}
       </div>
       {v.companion && <StillCompanion />}
     </div>
