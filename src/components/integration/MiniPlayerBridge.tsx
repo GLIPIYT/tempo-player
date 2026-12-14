@@ -177,7 +177,9 @@ export default function MiniPlayerBridge(): null {
 
   const syncLyrics = useCallback((position: number): void => {
     const prefs = settingsRef.current.miniPlayer
-    const frame = lyricsFeed.next(prefs, playerController.getSnapshot(), lyricsService.getCurrent(), position)
+    const frame = lyricsFeed.next(
+      prefs, playerController.getSnapshot(), lyricsService.getCurrent(), position, Date.now(), settingsRef.current.theme,
+    )
     if (frame === undefined) return
     void syncMiniLyrics({
       enabled: prefs.enabled && prefs.miniLyricsEnabled,
@@ -356,6 +358,11 @@ export default function MiniPlayerBridge(): null {
       window.removeEventListener(LYRICS_RATE_CHANGED, rateChanged)
     }
   }, [enabled, miniLyricsEnabled, settings.miniPlayer, lyricsFeed, syncLyrics])
+
+  // An already visible line should follow the theme even on pause.
+  useEffect(() => {
+    if (enabled && miniLyricsEnabled) syncLyrics(playerController.getSnapshot().position)
+  }, [enabled, miniLyricsEnabled, settings.theme, syncLyrics])
 
   useEffect(() => {
     let disposed = false

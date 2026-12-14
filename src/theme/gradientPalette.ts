@@ -1,3 +1,6 @@
+import type { ActiveTheme } from '../types/theme'
+import { CUSTOM_DEFAULT_BASE, getPreset } from './presets'
+
 export interface GradientAnchors {
   first: string
   second: string
@@ -17,4 +20,14 @@ export function normalizeGradientAnchors(anchors: GradientAnchors): GradientAnch
     first: normalizeHex(anchors.first, '#6c8cff'),
     second: normalizeHex(anchors.second, '#4fd6be'),
   }
+}
+
+// Separate WebViews cannot inherit the theme variables of the player window.
+export function themeAccentStops(theme: ActiveTheme): { first: string; second?: string } {
+  const custom = theme.kind === 'custom' ? theme.custom : undefined
+  const preset = theme.kind === 'preset' ? getPreset(theme.presetId) ?? getPreset('tempo') : undefined
+  const anchors = custom?.gradientAnchors ?? preset?.gradientAnchors
+  if (anchors) return normalizeGradientAnchors(anchors)
+  const base = normalizeHex(custom?.base?.accent ?? preset?.tokens.accent, CUSTOM_DEFAULT_BASE.accent)
+  return { first: normalizeHex(custom?.overrides?.accent, base) }
 }

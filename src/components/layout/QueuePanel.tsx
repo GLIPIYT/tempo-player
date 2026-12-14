@@ -226,31 +226,38 @@ export default memo(function QueuePanel({
               key={index}
               className={'qpanel-tab' + (index === active ? ' is-active' : '')}
               onContextMenu={(event) => {
+                if (renameIndex === index) return
                 event.preventDefault()
-                rename(index)
+                if (!busy) rename(index)
               }}
             >
               {renameIndex === index ? (
-                <form onSubmit={saveRename}>
+                <form
+                  className="qpanel-rename"
+                  onSubmit={saveRename}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation()
+                      setRenameIndex(null)
+                    }
+                  }}
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setRenameIndex(null)
+                  }}
+                >
                   <input
                     autoFocus
                     aria-label={t('Queue name')}
+                    placeholder={t('Queue name')}
+                    autoComplete="off"
+                    spellCheck={false}
                     maxLength={28}
                     value={renameValue}
                     onChange={(event) => setRenameValue(event.target.value)}
                     onFocus={(event) => event.currentTarget.select()}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.stopPropagation()
-                        setRenameIndex(null)
-                      }
-                    }}
-                    onBlur={(event) => {
-                      if (!event.currentTarget.form?.contains(event.relatedTarget)) setRenameIndex(null)
-                    }}
                   />
-                  <button type="submit" aria-label={t('Save')}>
-                    <Check size={13} />
+                  <button type="submit" disabled={!renameValue.trim()} title={t('Save')} aria-label={t('Save')}>
+                    <Check size={14} strokeWidth={2.25} />
                   </button>
                 </form>
               ) : (
@@ -278,7 +285,7 @@ export default memo(function QueuePanel({
               )}
             </div>
           ))}
-          {lists.length === 1 && (
+          {lists.length === 1 && renameIndex === null && (
             <button
               className="icon-btn"
               disabled={busy}

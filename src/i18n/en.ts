@@ -34,6 +34,7 @@ export const en: Record<string, string> = {
   'Bottom left': 'Bottom left',
   'Bottom center': 'Bottom center',
   'Bottom right': 'Bottom right',
+  'Text opacity': 'Text opacity',
   'Fill animation': 'Fill animation',
   'On-screen lyrics': 'On-screen lyrics',
   'Only for tracks with synced lyrics.': 'Only for tracks with synced lyrics.',

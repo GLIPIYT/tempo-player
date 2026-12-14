@@ -3,6 +3,8 @@ import { lyricTimeAtMediaPosition, lyricsRateStorageKey, readLyricsRate } from '
 import { lyricTimingAt, type LyricSegment } from '../features/lyrics/timingResolver'
 import type { PlayerSnapshot } from '../player/controller'
 import type { AppSettings } from '../state/settings'
+import { themeAccentStops } from '../theme/gradientPalette'
+import type { ActiveTheme } from '../types/theme'
 import { needsClockSync } from './lyricFill'
 import type { MiniLyricsPayload } from './miniLyrics'
 
@@ -12,6 +14,7 @@ type Playback = Pick<PlayerSnapshot, 'currentTrack' | 'playbackRate' | 'isPlayin
 // undefined means keep the last frame, null starts an animated exit.
 export function createMiniLyricsFeed() {
   let lastPrefs: Prefs | undefined
+  let lastTheme: ActiveTheme | undefined
   let lastSegment: LyricSegment | undefined
   let lastFrame: MiniLyricsPayload | null | undefined
   let generation = -1
@@ -19,7 +22,7 @@ export function createMiniLyricsFeed() {
 
   return {
     invalidateRate() { generation = -1 },
-    next(prefs: Prefs, playback: Playback, lyrics: CurrentLyrics | null, mediaTime: number, now = Date.now()) {
+    next(prefs: Prefs, playback: Playback, lyrics: CurrentLyrics | null, mediaTime: number, now = Date.now(), theme?: ActiveTheme) {
       const track = playback.currentTrack
       const active = prefs.enabled && prefs.miniLyricsEnabled && track && lyrics?.trackId === track.sourceId
         && lyrics.result?.kind === 'synced' ? lyrics : null
@@ -34,11 +37,14 @@ export function createMiniLyricsFeed() {
       const line = segment?.kind === 'line' && segment.text.trim() ? segment : undefined
       const rate = playback.isPlaying && !playback.preparing && playback.bufferPct === null
         ? playback.playbackRate * lyricsRate : 0
-      if (lastPrefs === prefs && lastSegment === line && lastFrame !== undefined
+      const fillTheme = prefs.miniLyricsFillEnabled && prefs.miniLyricsFillColorMode === 'theme' ? theme : undefined
+      if (lastPrefs === prefs && lastTheme === fillTheme && lastSegment === line && lastFrame !== undefined
         && (!lastFrame?.fill || !needsClockSync(lastFrame.fill, position, rate, now))) return undefined
 
       lastSegment = line
       lastPrefs = prefs
+      lastTheme = fillTheme
+      const stops = fillTheme ? themeAccentStops(fillTheme) : undefined
       lastFrame = line && track ? {
         lineId: `${track.source}:${track.sourceId}|${generation}|${index}`,
         text: line.text.trim(),
@@ -52,7 +58,8 @@ export function createMiniLyricsFeed() {
           endTimeSec: line.endTimeSec,
           wordTimings: prefs.miniLyricsFillMode === 'words' ? line.wordTimings : undefined,
           mode: prefs.miniLyricsFillMode,
-          color: prefs.miniLyricsFillColor,
+          color: stops?.first ?? prefs.miniLyricsFillColor,
+          colorEnd: stops?.second,
           opacity: prefs.miniLyricsFillOpacity,
         } : undefined,
       } : null

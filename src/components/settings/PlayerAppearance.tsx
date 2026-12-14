@@ -65,7 +65,7 @@ export function DesktopLyricsSettings() {
             onChange={(miniLyricsSize) => update({ miniPlayer: { miniLyricsSize } })}
           />
           <SliderRow
-            label={t('Opacity')}
+            label={t('Text opacity')}
             value={m.miniLyricsOpacity}
             min={15}
             max={100}
@@ -103,10 +103,20 @@ export function DesktopLyricsSettings() {
               </div>
               <div className="set-row">
                 <span className="set-row-label">{t('Progress color')}</span>
-                <LyricsProgressColorPicker
-                  value={m.miniLyricsFillColor}
-                  onCommit={(miniLyricsFillColor) => update({ miniPlayer: { miniLyricsFillColor } })}
-                />
+                <div className="lyrics-color-controls">
+                  <Segmented
+                    label={t('Progress color')}
+                    value={m.miniLyricsFillColorMode}
+                    options={[{ value: 'theme', label: t('Theme color') }, { value: 'custom', label: t('Custom color') }]}
+                    onChange={(miniLyricsFillColorMode) => update({ miniPlayer: { miniLyricsFillColorMode } })}
+                  />
+                  {m.miniLyricsFillColorMode === 'custom' && (
+                    <LyricsProgressColorPicker
+                      value={m.miniLyricsFillColor}
+                      onCommit={(miniLyricsFillColor) => update({ miniPlayer: { miniLyricsFillColor } })}
+                    />
+                  )}
+                </div>
               </div>
               <SliderRow
                 label={t('Progress opacity')}

@@ -79,6 +79,38 @@ describe('on-screen lyrics', () => {
     expect(fallback[1].start).toBe(3)
   })
 
+  it.each(['words', 'continuous'] as const)('updates theme fill without restarting a paused line in %s mode', mode => {
+    const feed = createMiniLyricsFeed()
+    const paused = { ...playback, isPlaying: false }
+    const themed = { ...prefs, miniLyricsFillMode: mode, miniLyricsFillColorMode: 'theme' as const,
+      miniLyricsOpacity: 20, miniLyricsFillOpacity: 90 }
+    const solid = { kind: 'preset' as const, presetId: 'tempo-light' }
+    const gradient = { kind: 'preset' as const, presetId: 'nebula-gradient' }
+    const first = feed.next(themed, paused, lyrics, 3, 0, solid)!
+    expect(first).toMatchObject({ opacity: 20, fill: { color: '#405caa', opacity: 90 } })
+    expect(first.fill?.colorEnd).toBeUndefined()
+    const next = feed.next(themed, paused, lyrics, 3, 100, gradient)!
+    expect(next.lineId).toBe(first.lineId)
+    expect(next.fill).toMatchObject({ color: '#8b5cf6', colorEnd: '#22d3ee', opacity: 90 })
+    expect(feed.next(themed, paused, lyrics, 3, 200, gradient)).toBeUndefined()
+    const manual = feed.next(prefs, paused, lyrics, 3, 300, gradient)!
+    expect(manual.fill?.color).toBe(prefs.miniLyricsFillColor)
+    expect(manual.fill?.colorEnd).toBeUndefined()
+    expect(feed.next(prefs, paused, lyrics, 3, 400, solid)).toBeUndefined()
+  })
+
+  it('uses custom accent overrides for solid themes and both chosen stops for gradient themes', () => {
+    const feed = createMiniLyricsFeed()
+    const themed = { ...prefs, miniLyricsFillColorMode: 'theme' as const }
+    const custom = { base: { accent: '#def', background: '#000', surface: '#111' }, overrides: { accent: '#abc' } }
+    const solid = feed.next(themed, playback, lyrics, 3, 0, { kind: 'custom', custom })!
+    expect(solid.fill?.color).toBe('#aabbcc')
+    const gradient = feed.next(themed, playback, lyrics, 3, 0, {
+      kind: 'custom', custom: { ...custom, gradientAnchors: { first: '#f80', second: '#0AF' } },
+    })!
+    expect(gradient.fill).toMatchObject({ color: '#ff8800', colorEnd: '#00aaff' })
+  })
+
   it('does not send timing updates when fill is disabled', () => {
     const feed = createMiniLyricsFeed()
     const plain = { ...prefs, miniLyricsFillEnabled: false }

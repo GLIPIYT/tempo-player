@@ -15,7 +15,6 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  color: white;
   font-family: inherit;
   font-weight: 650;
   line-height: 1.4;
@@ -34,6 +33,7 @@ body,
   --motion-curve: cubic-bezier(0.45, 0, 0.2, 1);
 }
 .mini-lyric-text {
+  color: rgb(255 255 255 / var(--text-opacity));
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -47,6 +47,12 @@ body,
   vertical-align: top;
   position: relative;
 }
+/* The base and highlight occupy complementary parts of the glyphs.
+   Neither layer changes the opacity of the other. */
+.mini-lyric-text [data-word] > span {
+  display: block;
+  clip-path: inset(-0.2em 0 -0.2em calc(var(--progress, 0) * 100%));
+}
 .mini-lyric-text [data-word]::after {
   content: attr(data-word);
   position: absolute;
@@ -55,10 +61,24 @@ body,
   opacity: var(--fill-opacity);
   clip-path: inset(-0.2em calc(100% - var(--progress, 0) * 100%) -0.2em 0);
 }
+.mini-lyric-line[data-gradient] [data-word]::after {
+  color: transparent;
+  background-image: linear-gradient(90deg, var(--fill-color), var(--fill-end));
+  background-size: var(--gradient-width) 100%;
+  background-position: var(--gradient-x) 0;
+  background-repeat: no-repeat;
+  background-clip: text;
+}
+.mini-lyric-line[data-fill='words'] [data-word] > span,
 .mini-lyric-line[data-fill='words'] [data-word]::after {
   clip-path: none;
-  opacity: calc(var(--progress, 0) * var(--fill-opacity));
   transition: opacity 110ms ease-out;
+}
+.mini-lyric-line[data-fill='words'] [data-word] > span {
+  opacity: calc(1 - var(--progress, 0));
+}
+.mini-lyric-line[data-fill='words'] [data-word]::after {
+  opacity: calc(var(--progress, 0) * var(--fill-opacity));
 }
 .mini-lyric[data-row='0'] .mini-lyric-line {
   top: 6px;

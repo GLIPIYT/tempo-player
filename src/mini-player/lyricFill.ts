@@ -6,6 +6,7 @@ export type LyricClock = { position: number; rate: number; atMs: number }
 export type LyricFill = LyricClock & Pick<LyricSegment, 'timeSec' | 'endTimeSec' | 'wordTimings'> & {
   mode: LyricTextFillMode
   color: string
+  colorEnd?: string
   opacity: number
 }
 

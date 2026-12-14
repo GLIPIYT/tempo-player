@@ -18,7 +18,17 @@ function LyricLine({ line, leaving, onExit }: {
   useLayoutEffect(() => {
     if (!fill || !ref.current || leaving) return
     const words = Array.from(ref.current.querySelectorAll<HTMLElement>('[data-word]'))
-    const intervals = wordIntervals(fill, words.map(word => word.offsetWidth))
+    const widths = words.map(word => word.getBoundingClientRect().width)
+    const intervals = wordIntervals(fill, widths)
+    if (fill.colorEnd) {
+      // Project one gradient onto the phrase in reading order, including wrapped words.
+      let advance = 0
+      words.forEach((word, i) => {
+        word.style.setProperty('--gradient-x', `${-advance}px`)
+        advance += widths[i]
+      })
+      ref.current.style.setProperty('--gradient-width', `${advance}px`)
+    }
     const byWord = fill.mode === 'words'
     const last: number[] = []
     let frame = 0
@@ -50,14 +60,20 @@ function LyricLine({ line, leaving, onExit }: {
       className={leaving ? 'mini-lyric-line is-leaving' : 'mini-lyric-line is-entering'}
       data-fill={fill?.mode}
       data-motion={line.motion}
-      style={fill ? { '--fill-color': fill.color, '--fill-opacity': fill.opacity / 100 } as CSSProperties : undefined}
+      data-gradient={fill?.colorEnd ? true : undefined}
+      style={{
+        '--text-opacity': line.opacity / 100,
+        '--fill-color': fill?.color,
+        '--fill-end': fill?.colorEnd,
+        '--fill-opacity': fill && fill.opacity / 100,
+      } as CSSProperties}
       onAnimationEnd={event => {
         if (leaving && event.target === event.currentTarget && event.animationName === 'mini-lyric-out') onExit?.()
       }}
     >
       <span className="mini-lyric-text" ref={ref}>
         {fill ? lyricDisplayTokens(text).map((token, index) => /\S/u.test(token)
-          ? <span key={index} data-word={token}>{token}</span> : token) : lyricDisplayText(text)}
+          ? <span key={index} data-word={token}><span>{token}</span></span> : token) : lyricDisplayText(text)}
       </span>
     </span>
   )
@@ -98,7 +114,7 @@ export default function MiniLyricsApp() {
       className="mini-lyric"
       data-row={Math.floor(anchor.position / 3)}
       data-col={anchor.position % 3}
-      style={{ fontSize: anchor.size, opacity: anchor.opacity / 100 }}
+      style={{ fontSize: anchor.size }}
     >
       {previous && <LyricLine key={previous.lineId} line={previous} leaving onExit={finish} />}
       {current && <LyricLine key={current.lineId} line={current} />}

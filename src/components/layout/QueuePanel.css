@@ -19,8 +19,7 @@
   background: var(--surface);
   color: var(--text);
 }
-.qpanel-tab > button,
-.qpanel-tab form button {
+.qpanel-tab > button {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -45,24 +44,63 @@
   color: var(--text-muted);
   font-size: 10px;
 }
-.qpanel-tab form {
-  display: flex;
-  min-width: 0;
-  align-items: center;
+.qpanel-tabs:has(.qpanel-rename),
+.qpanel-tab:has(.qpanel-rename) {
+  flex: 1;
+  max-width: none;
 }
-.qpanel-tab form input {
-  width: 100px;
-  min-width: 0;
-  padding: 5px 6px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+.app-shell .qpanel-tab:has(.qpanel-rename) {
   color: var(--text);
-  background: var(--bg);
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+}
+.qpanel-rename {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+}
+.qpanel-rename input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  caret-color: var(--accent-strong);
   font: inherit;
   font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
 }
-.qpanel-tab form button {
-  padding: 5px;
+.qpanel-rename input::selection {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.qpanel-rename input::placeholder {
+  color: var(--text-muted);
+}
+.qpanel-rename button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 23px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  transition: background-color 140ms ease;
+}
+.qpanel-rename button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.qpanel-rename button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .qpanel-tab-remove {
   display: grid;

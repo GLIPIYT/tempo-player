@@ -144,6 +144,7 @@ export interface AppSettings {
     miniLyricsMotion: LyricMotionStyle
     miniLyricsFillEnabled: boolean
     miniLyricsFillMode: LyricTextFillMode
+    miniLyricsFillColorMode: LyricProgressColorMode
     miniLyricsFillColor: string
     miniLyricsFillOpacity: number
     /** Head the card with "Now playing" for the first half of an automatic peek. */
@@ -234,6 +235,7 @@ export const defaultSettings: AppSettings = {
     miniLyricsMotion: 'smooth',
     miniLyricsFillEnabled: false,
     miniLyricsFillMode: 'continuous',
+    miniLyricsFillColorMode: 'custom',
     miniLyricsFillColor: '#50e6cf',
     miniLyricsFillOpacity: 100,
     showNowPlaying: true,
@@ -406,6 +408,7 @@ function normalizeMini(value: AppSettings['miniPlayer']): AppSettings['miniPlaye
     miniLyricsMotion: value.miniLyricsMotion === 'accelerated' ? 'accelerated' : 'smooth',
     miniLyricsFillEnabled: value.miniLyricsFillEnabled === true,
     miniLyricsFillMode: value.miniLyricsFillMode === 'words' ? 'words' : 'continuous',
+    miniLyricsFillColorMode: value.miniLyricsFillColorMode === 'theme' ? 'theme' : 'custom',
     miniLyricsFillColor: normalizeLyricColor(value.miniLyricsFillColor, base.miniLyricsFillColor),
     miniLyricsFillOpacity: clampInt(value.miniLyricsFillOpacity, [5, 100], base.miniLyricsFillOpacity),
     autoShowDurationMs: clampMiniShowMs(value.autoShowDurationMs),

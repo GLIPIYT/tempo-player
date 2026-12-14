@@ -27,6 +27,10 @@ describe('player layout and lyrics settings', () => {
       return loadSettings()
     }
     expect(load({}).miniPlayer.miniLyricsFillEnabled).toBe(false)
+    expect(load({ miniLyricsFillColor: '#123456' }).miniPlayer.miniLyricsFillColorMode).toBe('custom')
+    expect(load({ miniLyricsFillColorMode: 'invalid' }).miniPlayer.miniLyricsFillColorMode).toBe('custom')
+    expect(load({ miniLyricsFillColorMode: 'theme', miniLyricsFillColor: '#123456' }).miniPlayer)
+      .toMatchObject({ miniLyricsFillColorMode: 'theme', miniLyricsFillColor: '#123456' })
     const saved = load({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true, miniLyricsFillMode: 'words',
       miniLyricsFillColor: '#CcF', miniLyricsFillOpacity: 64 })
     expect(saved.miniPlayer).toMatchObject({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true,
