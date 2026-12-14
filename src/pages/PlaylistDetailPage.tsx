@@ -255,7 +255,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
     items.push({ id: 'export', label: t('Export playlist (m3u8)'), icon: <FileDown size={14} />, disabled: exportBusy || !tracks.length, onSelect: () => void exportM3u8() })
     if (isLikes) items.push({ id: 'cache', label: t('Download to cache'), icon: <Download size={14} />, disabled: downloadBusy || !tracks.some(track => track.source === 'soundcloud'), onSelect: () => void downloadToCache() })
     else items.push({ id: 'delete', label: t('Delete'), icon: <Trash2 size={14} />, danger: true, disabled: busy, onSelect: () => { if (playlist) setDeleteTarget(playlist) } })
-    openContextMenu({ x: event.clientX, y: event.clientY, title: displayName, items, trigger: event.currentTarget as HTMLElement })
+    openContextMenu({ target:'playlist', x: event.clientX, y: event.clientY, title: displayName, items, trigger: event.currentTarget as HTMLElement })
   }
   return (
     <>

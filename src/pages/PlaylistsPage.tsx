@@ -97,7 +97,7 @@ export default function PlaylistsPage() {
         onSelect: () => setDeleteTarget(playlist),
       })
     }
-    openContextMenu({ x: event.clientX, y: event.clientY, title: displayName, items })
+    openContextMenu({ target:'playlist', x: event.clientX, y: event.clientY, title: displayName, items })
   }
 
   const importM3u8 = async () => {

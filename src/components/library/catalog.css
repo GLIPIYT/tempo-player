@@ -311,7 +311,12 @@
 }
 .media-catalog .song-grid article:is(:hover, :focus-within) .song-more { opacity: 1; }
 .media-catalog .song-grid .song-art { aspect-ratio: 1; }
-.media-catalog .song-list .song-art { width: 42px; }
+.media-catalog .song-list .song-row { font-size: 10px; padding-block: 7px; min-height: 50px; }
+.media-catalog .song-list .song-row.labels { font-size: 9px; min-height: 36px; }
+.media-catalog .song-list .song-art { width: 36px; height: 36px; border-radius: 5px; }
+.media-catalog .song-list .song-title { font-size: 12px; font-weight: 500; }
+.media-catalog .song-list .identity small, .media-catalog .song-list .identity small button { font-size: 10px; }
+.media-catalog .song-list .song-name { gap: 10px; }
 .media-catalog .song-grid > .tm { display: contents; }
 .media-catalog .actions { flex-wrap: wrap; }
 .media-catalog .library-hero dialog hr { border: 0; border-top: 1px solid var(--line); margin-block: 10px; }

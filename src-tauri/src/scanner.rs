@@ -112,7 +112,7 @@ pub fn scan_incremental(
     outcome
 }
 
-fn has_audio_extension(path: &Path) -> bool {
+pub fn has_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| {

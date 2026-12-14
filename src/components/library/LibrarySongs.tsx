@@ -66,7 +66,7 @@ export default function LibrarySongs({ songs, grid, current, playing, play }: {
         <div className="song-name">
           <button className="song-art" aria-label={t(active ? 'Pause' : 'Play') + ' • ' + song.title}
             aria-pressed={active} onClick={toggle}>
-            <Artwork song={song} size={grid ? 200 : 42}/>
+            <Artwork song={song} size={grid ? 200 : 36}/>
             <span>{active ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</span>
           </button>
           <span className="identity"><button className="song-title" title={song.title} onClick={toggle}>{song.title}</button>

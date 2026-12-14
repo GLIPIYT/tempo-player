@@ -64,6 +64,7 @@ type NativeSettingsValues = {
 type AppAudioPreferences = Pick<AppSettings, 'audio' | 'soundcloud' | 'ytdlp'>
 
 type NativeCommand =
+  | { op: 'queueTab'; action: 'create' | 'switch' | 'remove' | 'discard' }
   | { op: 'replace'; tracks: UnifiedTrack[]; index: number; play: boolean }
   | { op: 'migrate'; settings: NativeSettingsValues; tracks: UnifiedTrack[]; index: number }
   | { op: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'clear' }
@@ -218,6 +219,13 @@ function snapshotUiSignature(snapshot: PlayerSnapshot): string {
  */
 export class NativePlayerController {
   private listeners = new Set<() => void>()
+  // Desktop captions still need the audio clock while the main WebView
+  // is parked. Do not wake the React player tree on each background tick.
+  private clockListeners = new Set<(position: number) => void>()
+  subscribeClock(listener: (position: number) => void) {
+    this.clockListeners.add(listener)
+    return () => { this.clockListeners.delete(listener) }
+  }
   private trackChangeListeners = new Set<(event: TrackChangeEvent) => void>()
   private commandQueue: QueuedCommand[] = []
   private attached = false
@@ -420,6 +428,15 @@ export class NativePlayerController {
   moveInQueue(from: number, to: number): void {
     this.cancelContinuation()
     this.send({ op: 'move', from, to })
+  }
+
+  async changeQueueTab(action: 'create' | 'switch' | 'remove' | 'discard'): Promise<void> {
+    if (action !== 'discard') {
+      this.cancelContinuation()
+      this.pendingShuffle = null
+      this.pendingSeek = null
+    }
+    await this.enqueue({ op: 'queueTab', action })
   }
 
   clearQueue(): void {
@@ -661,6 +678,7 @@ export class NativePlayerController {
       version: payload.version,
     }
 
+    for (const listener of this.clockListeners) listener(effectivePosition)
     if (transportChanged || durationChanged || (!isPlaying && positionChanged)) this.emit()
     this.updatePositionTimer()
   }

@@ -12,6 +12,28 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('player layout and lyrics settings', () => {
+  it('keeps the existing horizontal style when upgrading older preferences', () => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ player: { barStyle: 'modern', waveform: true } }) })
+    const saved = loadSettings()
+    expect(saved.player).toMatchObject({ mode: 'horizontal', barStyle: 'modern', waveform: true })
+    expect(saved.disc.enabled).toBe(false)
+    expect(saved.miniPlayer.miniLyricsEnabled).toBe(false)
+  })
+
+  it('restores a vertical player and vinyl without accepting invalid dimensions or colors', () => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
+      player: { mode: 'vertical', width: 999 },
+      disc: { enabled: true, style: 'wave', theme: false, first: 'none', second: '#ffeecc', height: 0 },
+      miniPlayer: { enabled: true, miniLyricsEnabled: true, miniLyricsSize: 50, miniLyricsPosition: 8 },
+    }) })
+    const saved = loadSettings()
+    expect(saved.player).toMatchObject({ mode: 'vertical', width: 460 })
+    expect(saved.disc).toMatchObject({ enabled: true, ring: true, style: 'wave', first: defaultSettings.disc.first, second: '#ffeecc', height: 5 })
+    expect(saved.miniPlayer).toMatchObject({ miniLyricsEnabled: true, miniLyricsSize: 36, miniLyricsPosition: 8 })
+  })
+})
+
 describe('persisted lyrics analysis preferences', () => {
   function loadLyrics(value: unknown) {
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(value) })

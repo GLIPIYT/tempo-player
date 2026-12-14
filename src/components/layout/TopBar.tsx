@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Search, X } from 'lucide-react'
+import { useSettings } from '../../state/settings'
+import { visible } from '../../features/arrangement/model'
+import { Search, Settings, X } from 'lucide-react'
 import { useNav } from '../../state/nav'
 import { useT } from '../../i18n'
 import { searchStore } from '../../utils/searchStore'
@@ -7,6 +9,9 @@ import { searchStore } from '../../utils/searchStore'
 export default function TopBar() {
   const { view, navigate } = useNav()
   const t = useT()
+  const { settings: { arrangement } } = useSettings()
+  const settingsVisible = visible(arrangement, 'blocks').some(group =>
+    (group === 'personal' || group === 'navigation') && visible(arrangement, group).includes('settings'))
   const [value, setValue] = useState(searchStore.get())
   const timerRef = useRef<number | null>(null)
 
@@ -67,6 +72,8 @@ export default function TopBar() {
           </button>
         ) : null}
       </div>
+      {!settingsVisible && <button className="icon-btn" title={t('Settings')} aria-label={t('Settings')}
+        onClick={() => navigate({name:'settings'})}><Settings size={17}/></button>}
     </header>
   )
 }

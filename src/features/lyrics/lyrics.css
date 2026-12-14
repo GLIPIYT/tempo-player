@@ -1567,3 +1567,31 @@
 .lyr-visualizer > canvas { width: 100%; height: 100%; }
 @media (max-width: 760px) { .lyr-body.is-player-hidden .lyr-side { display: none; } .lyr-body.is-player-hidden { display: flex; } .lyr-body.is-player-hidden .lyr-stage-col { flex: 1; } }
 @media (prefers-reduced-motion: reduce) { .lyr-body, .lyr-side, .lyr-divider-wrap, .lyr-restore-player { transition: none; } }
+
+.lyr-cover-shell.is-vinyl {
+  flex: none;
+  width: min(100%, 48vh, 480px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+.lyr-vinyl-spectrum { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.lyr-cover-shell.is-vinyl {--disc-radius:35.5%}
+.lyr-cover-shell.is-vinyl .lyr-cover {position:relative;width:calc(2 * var(--disc-radius));background:#0d0e16;border:2px solid #ffffff33;border-radius:50%;box-shadow:0 14px 36px #07061148,0 0 0 3px #10101a66;}
+.lyr-cover-shell.is-vinyl .lyr-cover::after {content:'';position:absolute;inset:0;background:repeating-radial-gradient(circle,#ffffff14 1px,transparent 1.8px,transparent 3px),conic-gradient(transparent 8%,#fff2 14%,transparent 23% 60%,#fff2 64%,transparent 72%);box-shadow:inset 0 0 0 7px #05061170,inset 0 0 23px #070611b0;border-radius:50%;}
+.lyr-cover-shell.is-vinyl .lyr-cover .cover {animation:lyr-spin-album 33s linear infinite;animation-play-state:paused;}
+.lyr-cover-shell.is-vinyl .lyr-cover[data-playing=true] .cover {animation-play-state:running;}
+@keyframes lyr-spin-album {to{transform:rotate(1turn)}}
+.lyr-cover-shell.is-vinyl .lyr-companion {
+  height: auto;
+  /* Anchor the feet to the rim, independently of the rotating artwork. */
+  --angle:-34deg;
+  width:16%;
+  left:calc(50% + var(--disc-radius) * sin(var(--angle)));
+  bottom:calc(50% + var(--disc-radius) * cos(var(--angle)));
+  transform-origin:bottom center;
+  transform:translateX(-50%) rotate(var(--angle));
+}
+@media(max-height:740px) { .lyr-cover-shell.is-vinyl {max-width:36vh} }
+@media(max-width:900px) { .lyr-cover-shell.is-vinyl {width:min(230px,42vw)} }

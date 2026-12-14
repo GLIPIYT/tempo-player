@@ -297,7 +297,7 @@ export default function ArtistsPage() {
       { id: 'fav', label: t(favorite ? 'Remove from favorites' : 'Add to favorites'),
         icon: favorite ? <StarOff size={13}/> : <Star size={13}/>, onSelect: () => toggleFavorite(artist.id) },
     ]
-    openContextMenu({ x: event.clientX, y: event.clientY, title: artist.name, items })
+    openContextMenu({ target:'artist', x: event.clientX, y: event.clientY, title: artist.name, items })
   }
   const actions: ArtistActions = {
     lang, t, favorites, playing, onFavorite: toggleFavorite, onContextMenu: artistMenu,

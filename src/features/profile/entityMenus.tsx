@@ -46,9 +46,9 @@ export function createProfileEntityMenus({ t, navigate, onDeletePlaylist }: Prof
     return { id: ++latestRequest, x: event.clientX, y: event.clientY, trigger: event.currentTarget }
   }
   const isCurrent = (request: MenuRequest): boolean => request.id === latestRequest && request.trigger.isConnected
-  const show = (request: MenuRequest, title: string, items: ContextMenuItem[]): void => {
+  const show = (request: MenuRequest, target: 'album' | 'artist' | 'playlist', title: string, items: ContextMenuItem[]): void => {
     if (!isCurrent(request)) return
-    openContextMenu({ x: request.x, y: request.y, title, items, trigger: request.trigger })
+    openContextMenu({ target, x: request.x, y: request.y, title, items, trigger: request.trigger })
   }
   const reportError = (error: unknown): void => toast.show(errorText(error), 'error')
 
@@ -84,7 +84,7 @@ export function createProfileEntityMenus({ t, navigate, onDeletePlaylist }: Prof
     artist(event, artist) {
       const request = beginRequest(event)
       void api.isFavoriteArtist(artist.id).then(isFavorite => {
-        show(request, artist.name, [
+        show(request, 'artist', artist.name, [
           { id: 'open', label: t('Open'), icon: <ArrowUpRight size={13} />, onSelect: () => navigate({ name: 'artist', id: artist.id }) },
           { id: 'play', label: t('Play all'), icon: <Play size={13} />, disabled: artist.trackCount === 0, onSelect: () => { void playArtist(artist) } },
           { id: 'favorite', label: isFavorite ? t('Remove from favorites') : t('Add to favorites'),
@@ -97,7 +97,7 @@ export function createProfileEntityMenus({ t, navigate, onDeletePlaylist }: Prof
     album(event, album) {
       const request = beginRequest(event)
       void api.isFavoriteAlbum(album.id).then(isFavorite => {
-        show(request, album.title, [
+        show(request, 'album', album.title, [
           { id: 'open', label: t('Open'), icon: <ArrowUpRight size={13} />, onSelect: () => navigate({ name: 'album', id: album.id }) },
           { id: 'play', label: t('Play all'), icon: <Play size={13} />, onSelect: () => { void playAlbum(album) } },
           { id: 'favorite', label: isFavorite ? t('Remove from favorites') : t('Add to favorites'),
@@ -124,7 +124,7 @@ export function createProfileEntityMenus({ t, navigate, onDeletePlaylist }: Prof
         items.push({ id: 'delete', label: t('Delete playlist'), icon: <Trash2 size={13} />, danger: true,
           onSelect: () => onDeletePlaylist(playlist) })
       }
-      show(request, name, items)
+      show(request, 'playlist', name, items)
     },
   }
 }

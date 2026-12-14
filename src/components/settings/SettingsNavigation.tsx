@@ -1,6 +1,6 @@
 import {
   AudioLines, Captions, ChevronDown, Cloud, EyeOff, FolderOpen, Globe, HardDrive,
-  Image, Info, LibraryBig, Music2, Palette, Plug, Power, RefreshCw,
+  Image, Info, LayoutDashboard, LibraryBig, Music2, Palette, Plug, Power, RefreshCw,
   SlidersHorizontal, Volume2,
 } from 'lucide-react'
 import { useT } from '../../i18n'
@@ -20,6 +20,7 @@ export const SETTINGS_NAV = [
       { id: 'themes', label: 'Themes and fonts', Icon: Palette },
       { id: 'wallpaper', label: 'Background image', Icon: Image },
       { id: 'player', label: 'Player', Icon: Music2 },
+      { id: 'arrangement', label: 'Arrangement', Icon: LayoutDashboard },
       { id: 'lyrics', label: 'Lyrics', Icon: Captions },
       { id: 'visualizers', label: 'Visualizers', Icon: AudioLines },
     ],

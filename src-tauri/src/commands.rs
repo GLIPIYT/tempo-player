@@ -795,6 +795,68 @@ pub fn get_track_metadata_editor_state(
 }
 
 #[tauri::command]
+pub async fn replace_local_track_audio(
+    state: State<'_, AppState>,
+    track_id: i64,
+    source_path: String,
+) -> Result<Track, String> {
+    let db = state.db.clone();
+    let covers = state.covers_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        import_replacement(&db, &covers, track_id, Path::new(&source_path))
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn import_replacement(db: &Db, covers: &Path, track_id: i64, source: &Path) -> Result<Track, String> {
+    let target = db.metadata_edit_target(track_id, None, None)?;
+    let (old, _) = checked_local_track_path(&target)?;
+    let original = Path::new(&target.track.path);
+    let parent = original.parent().ok_or("Track folder is unavailable")?;
+    let selected = source.canonicalize().map_err(|e| format!("Could not open selected audio: {e}"))?;
+    if selected == old {
+        return Err("Choose a different audio file".into());
+    }
+    if !selected.is_file() || !scanner::has_audio_extension(&selected) {
+        return Err("Choose a supported audio file".into());
+    }
+    let ext = selected.extension().and_then(|v| v.to_str()).ok_or("Invalid audio extension")?;
+    let mut input = std::fs::File::open(&selected).map_err(|e| format!("Could not open selected audio: {e}"))?;
+    // Use a short name independent of the previous copy, even on repeated replacements.
+    let mut suffix = 0u32;
+    let (destination, mut output) = loop {
+        let candidate = parent.join(format!("tempo-replacement-{track_id}-{suffix}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
+            Err(error) => return Err(format!("Could not create replacement audio: {error}")),
+        }
+    };
+    let imported = (|| {
+        std::io::copy(&mut input, &mut output).map_err(|e| format!("Could not copy replacement audio: {e}"))?;
+        output.sync_all().map_err(|e| format!("Could not save replacement audio: {e}"))?;
+        drop(output);
+        let parsed = metadata::read_metadata(&destination, covers)
+            .map_err(|e| format!("Could not read replacement audio: {e}"))?;
+        let duration = parsed.duration_sec.filter(|d| d.is_finite() && *d > 0.0)
+            .ok_or("The selected file has no readable duration")?;
+        let stamp = metadata::precise_file_stamp(&destination)?;
+        db.replace_local_track_audio(
+            track_id, &target.track.path, &destination.to_string_lossy(),
+            i64::try_from(stamp.0).map_err(|_| "Replacement file is too large")?,
+            i64::try_from(stamp.1).map_err(|_| "Replacement timestamp is out of range")?,
+            Some(duration),
+        )
+    })();
+    if let Err(error) = imported {
+        let _ = std::fs::remove_file(&destination);
+        return Err(error);
+    }
+    crate::library_identity::notify_after_relink();
+    db.get_tracks_by_ids(&[track_id])?.into_iter().next()
+        .ok_or_else(|| "Replaced track could not be reloaded".into())
+}
+
+#[tauri::command]
 pub fn get_library_cover(
     state: State<'_, AppState>,
     kind: LibraryElementKind,

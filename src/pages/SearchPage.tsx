@@ -276,77 +276,94 @@ const ScRowMenu = forwardRef<ScRowMenuHandle, ScRowMenuProps>(function ScRowMenu
       >
         <Ellipsis size={15} />
       </button>
-      {position ? createPortal(
-        <div ref={popRef} className="menu-pop menu-pop-at-point has-track-playback-settings" onContextMenu={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-        }}>
-          <TrackPlaybackMenu key={`${position.x}:${position.y}:${position.align ?? ''}`} track={unified} showEntry={!sub}>
-          {sub ? (
-            <>
-              <div className="menu-title">{t('Add to playlist')}</div>
-              {playlists === null ? (
-                <div className="menu-item is-static">{t('Loading…')}</div>
-              ) : playlists.length === 0 ? (
-                <div className="menu-item is-static">{t('No playlists yet')}</div>
-              ) : (
-                playlists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    className="menu-item"
-                    role="menuitem"
-                    onClick={() => void addTo(pl)}
-                  >
-                    {pl.name}
-                  </button>
-                ))
-              )}
-              <div className="menu-sep" />
-              <button className="menu-item" role="menuitem" onClick={() => setCreating(true)}>
-                <Plus size={13} />
-                {t('New playlist…')}
-              </button>
-            </>
-          ) : (
-            <>
-              <button className="menu-item" role="menuitem" disabled={!unified.playable} onClick={() => {
-                close()
-                onPlay()
-              }}>
-                <Play size={13} />
-                {t('Play now')}
-              </button>
-              <button
-                className="menu-item"
-                role="menuitem"
-                onClick={() => {
-                  setPlaylists(null)
-                  setSub(true)
+      {position
+        ? createPortal(
+            <div
+              ref={popRef}
+              className="menu-pop menu-pop-at-point has-track-playback-settings"
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+              }}
+            >
+              <TrackPlaybackMenu
+                key={`${position.x}:${position.y}:${position.align ?? ''}`}
+                track={unified}
+                showEntry={!sub}
+                items={{
+                  play: (
+                    <button
+                      className="menu-item"
+                      role="menuitem"
+                      disabled={!unified.playable}
+                      onClick={() => {
+                        close()
+                        onPlay()
+                      }}
+                    >
+                      <Play size={13} />
+                      {t('Play now')}
+                    </button>
+                  ),
+                  save: (
+                    <button
+                      className="menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setPlaylists(null)
+                        setSub(true)
+                      }}
+                    >
+                      {t('Add to playlist')}
+                    </button>
+                  ),
+                  external: (
+                    <button
+                      className={'menu-item' + (track.permalinkUrl ? '' : ' is-static')}
+                      role="menuitem"
+                      disabled={!track.permalinkUrl}
+                      onClick={openOnSoundCloud}
+                    >
+                      <ExternalLink size={13} />
+                      {t('Open on SoundCloud')}
+                    </button>
+                  ),
                 }}
               >
-                {t('Add to playlist')}
-              </button>
-              <button
-                className={'menu-item' + (track.permalinkUrl ? '' : ' is-static')}
-                role="menuitem"
-                disabled={!track.permalinkUrl}
-                onClick={openOnSoundCloud}
-              >
-                <ExternalLink size={13} />
-                {t('Open on SoundCloud')}
-              </button>
-            </>
-          )}
-          </TrackPlaybackMenu>
-        </div>,
-        document.body,
+                {sub && (
+                  <>
+                    <div className="menu-title">{t('Add to playlist')}</div>
+                    {playlists === null ? (
+                      <div className="menu-item is-static">{t('Loading…')}</div>
+                    ) : playlists.length === 0 ? (
+                      <div className="menu-item is-static">{t('No playlists yet')}</div>
+                    ) : (
+                      playlists.map((pl) => (
+                        <button key={pl.id} className="menu-item" role="menuitem" onClick={() => void addTo(pl)}>
+                          {pl.name}
+                        </button>
+                      ))
+                    )}
+                    <div className="menu-sep" />
+                    <button className="menu-item" role="menuitem" onClick={() => setCreating(true)}>
+                      <Plus size={13} />
+                      {t('New playlist…')}
+                    </button>
+                  </>
+                )}
+              </TrackPlaybackMenu>
+            </div>,
+            document.body
+          )
+        : null}
+      {creating ? (
+        <CreatePlaylistDialog
+          initialCoverPath={track.artworkUrl}
+          forTrack
+          onClose={() => setCreating(false)}
+          onCreate={createAndAdd}
+        />
       ) : null}
-      {creating ? <CreatePlaylistDialog
-        initialCoverPath={track.artworkUrl}
-        forTrack
-        onClose={() => setCreating(false)}
-        onCreate={createAndAdd}
-      /> : null}
     </div>
   )
 })

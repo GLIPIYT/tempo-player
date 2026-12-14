@@ -67,13 +67,13 @@ export default function YtCard({
         onSelect: () => void navigator.clipboard.writeText(name ?? ''),
       },
       {
-        id: 'open',
+        id: 'external',
         label: t('Open on YouTube Music'),
         icon: <ExternalLink size={13} />,
         onSelect: () => void openExternalUrl(browseUrl).catch(() => toast.show(t('Could not open external link'), 'error')),
       },
     ]
-    openContextMenu({ x: e.clientX, y: e.clientY, title: name ?? '', items })
+    openContextMenu({ target:kind, x: e.clientX, y: e.clientY, title: name ?? '', items })
   }
 
   return (

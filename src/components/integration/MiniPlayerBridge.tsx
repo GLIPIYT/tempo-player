@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWindow, primaryMonitor } from '@tauri-apps/api/window'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { playerController } from '../../player/controller'
 import { likesStore } from '../../utils/likesStore'
@@ -10,6 +10,9 @@ import type { RepeatMode, UnifiedTrack } from '../../types/models'
 import type { ActiveTheme } from '../../types/theme'
 import { shouldAutoPeekForTrackChange } from '../../mini-player/autoShow'
 import { restoreMiniWindow } from '../../mini-player/restoreWindow'
+import { MINI_LYRICS_READY, MINI_SHAPE_EVENT, setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics } from '../../mini-player/miniLyrics'
+import { lyricTimingAt } from '../../features/lyrics/timingResolver'
+import { lyricsService } from '../../features/lyrics/lyricsService'
 import {
   EV_ACTION,
   EV_PEEK,
@@ -21,6 +24,7 @@ import {
   ensureMiniWindow,
   closeMiniWindow,
   listenFor,
+  getMiniWindow,
   saveMiniSnapshot,
   type MiniPlayerAction,
   type MiniPlayerState,
@@ -41,6 +45,7 @@ const TICK_MS_PLAYING = 180
 const TICK_MS_PAUSED = 900
 const DISK_SNAPSHOT_MS = 1500
 const WINDOW_CREATE_DELAY_MS = 400
+const HIDDEN_APP_RESTORE_MS = 2500
 
 function artworkUrl(path: string | null): string | null {
   if (!path) return null
@@ -92,6 +97,7 @@ export default function MiniPlayerBridge(): null {
   const enabled = settings.miniPlayer.enabled
   const autoShowOnTrackChange = settings.miniPlayer.autoShowOnTrackChange
   const autoShowDurationMs = settings.miniPlayer.autoShowDurationMs
+  const miniLyricsEnabled = settings.miniPlayer.miniLyricsEnabled
 
   const windowOperationRef = useRef(Promise.resolve())
 
@@ -108,6 +114,7 @@ export default function MiniPlayerBridge(): null {
   const lastTrackKeyRef = useRef<string | null>(null)
   const volumeBeforeMuteRef = useRef(0.8)
   const positionRef = useRef(0)
+  const lyricsSyncKeyRef = useRef('')
 
   const buildState = (): MiniPlayerState => {
     const snap = playerController.getSnapshot()
@@ -162,6 +169,37 @@ export default function MiniPlayerBridge(): null {
     lastTickValueRef.current = position
     positionRef.current = position
     void emitToMini(EV_TICK, position).catch(() => {})
+    if (!('subscribeClock' in playerController)) syncLyrics(position)
+  }
+
+  const syncLyrics = (position: number): void => {
+    const prefs = settingsRef.current.miniPlayer
+    const lyrics = lyricsService.getCurrent()
+    const activeTrackId = playerController.getSnapshot().currentTrack?.sourceId
+    const timing =
+      prefs.enabled &&
+      prefs.miniLyricsEnabled &&
+      lyrics &&
+      lyrics.trackId === activeTrackId &&
+      lyrics.result?.kind === 'synced'
+        ? lyrics.timing
+        : undefined
+    const index = timing ? lyricTimingAt(timing, position).segmentIndex : -1
+    const line = timing?.segments[index]
+    const text = line?.kind === 'line' ? line.text.trim() : ''
+    const lineId = activeTrackId + '|' + index
+    const { miniLyricsPosition: anchor, miniLyricsSize: size, miniLyricsOpacity: opacity } = prefs
+    const key = text
+      ? [lineId, text, anchor, size, opacity].join('|')
+      : prefs.enabled && prefs.miniLyricsEnabled
+        ? 'hidden'
+        : 'off'
+    if (key === lyricsSyncKeyRef.current) return
+    lyricsSyncKeyRef.current = key
+    void syncMiniLyrics(
+      { enabled: prefs.enabled && prefs.miniLyricsEnabled, position: anchor, size },
+      text ? { text, lineId, size, opacity, position: anchor } : null
+    )
   }
 
   const peek = (reason: string): void => {
@@ -240,6 +278,7 @@ export default function MiniPlayerBridge(): null {
         if (!active()) return
         const restored = await restoreMiniWindow(win, active)
         if (active() && (restored || reanchor)) {
+          if (reanchor && !restored) await win.setAlwaysOnTop(true)
           syncState(true)
           await emitToMini(EV_REANCHOR, {})
         }
@@ -257,6 +296,25 @@ export default function MiniPlayerBridge(): null {
       timer = window.setTimeout(() => reconcile(true), 120)
     }
     timer = window.setTimeout(() => reconcile(true), enabled ? WINDOW_CREATE_DELAY_MS : 0)
+    // A fullscreen game can change the work area or occlude the floating
+    // window without returning focus to Tempo. Repair a lost window or
+    // anchor without continuously toggling topmost over other applications.
+    let checking = false
+    const zOrderTimer = enabled ? window.setInterval(() => {
+      if (!active() || checking) return
+      checking = true
+      void (async () => {
+        const mini = await getMiniWindow()
+        if (!active()) return
+        if (!mini) { reconcile(true); return }
+        const restored = await restoreMiniWindow(mini, active)
+        const [monitor, point, size] = await Promise.all([primaryMonitor(), mini.outerPosition(), mini.outerSize()])
+        const area = monitor?.workArea
+        const shifted = area && (Math.abs(point.x + size.width / 2 - area.position.x - area.size.width / 2) > 2
+          || Math.abs(point.y - area.position.y) > 2)
+        if (active() && (restored || shifted)) await emitToMini(EV_REANCHOR, {})
+      })().catch(() => { if (active()) reconcile(true) }).finally(() => { checking = false })
+    }, HIDDEN_APP_RESTORE_MS) : 0
     if (enabled) {
       window.addEventListener('focus', onReturn)
       document.addEventListener('visibilitychange', onReturn)
@@ -265,6 +323,7 @@ export default function MiniPlayerBridge(): null {
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      if (zOrderTimer) window.clearInterval(zOrderTimer)
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
       unsubscribe?.()
@@ -297,6 +356,32 @@ export default function MiniPlayerBridge(): null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled])
 
+  useEffect(() => {
+    if (!enabled || !miniLyricsEnabled) { syncLyrics(playerController.getSnapshot().position); return }
+    const track = playerController.getSnapshot().currentTrack
+    if (track) lyricsService.ensure(track, settingsRef.current.lyrics.cacheOnline)
+    const update = () => syncLyrics(playerController.getSnapshot().position)
+    update()
+    const stopLyrics = lyricsService.subscribe(update)
+    const stopClock = 'subscribeClock' in playerController ? playerController.subscribeClock(syncLyrics) : undefined
+    return () => { stopLyrics(); stopClock?.() }
+  }, [enabled, miniLyricsEnabled, settings.miniPlayer.miniLyricsPosition, settings.miniPlayer.miniLyricsSize, settings.miniPlayer.miniLyricsOpacity])
+
+  useEffect(() => {
+    let disposed = false
+    let stops: UnlistenFn[] = []
+    void Promise.all([
+      listenFor<unknown>('mini-player:hover-enter', () => {
+        if (settingsRef.current.miniPlayer.enabled) {
+          void getMiniWindow().then(win => win?.setAlwaysOnTop(true)).catch(() => {})
+        }
+      }),
+      listenFor<unknown>(MINI_LYRICS_READY, () => { void setMiniLyricsReady(); syncLyrics(playerController.getSnapshot().position) }),
+      listenFor<{ height: number }>(MINI_SHAPE_EVENT, event => { void setMiniLyricsExpanded(event.height); syncLyrics(playerController.getSnapshot().position) }),
+    ]).then(unlisteners => { if (disposed) unlisteners.forEach(stop => stop()); else stops = unlisteners })
+    return () => { disposed = true; stops.forEach(stop => stop()) }
+  }, [])
+
   // the audio loop: state on real change, position on its own throttle
   useEffect(() => {
     if (!enabled) return
@@ -310,6 +395,10 @@ export default function MiniPlayerBridge(): null {
         : null
       if (key !== lastTrackKeyRef.current) {
         lastTrackKeyRef.current = key
+        if (settingsRef.current.miniPlayer.miniLyricsEnabled) {
+          if (snap.currentTrack) lyricsService.ensure(snap.currentTrack, settingsRef.current.lyrics.cacheOnline)
+          syncLyrics(snap.position)
+        }
         lastTickValueRef.current = -1
         syncState(true)
       } else {

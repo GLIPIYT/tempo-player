@@ -554,6 +554,17 @@ CREATE INDEX IF NOT EXISTS idx_native_loudness_measured ON native_loudness_cache
 
 // NULL marks history from before playlist attribution. Zero records a direct play.
 const MIGRATION_26: &str = "ALTER TABLE listening_history ADD COLUMN playlist_id INTEGER;";
+// The first development build keyed replacement metadata by path. Keep
+// its references when upgrading to the ID-based marker, including on moves.
+const MIGRATION_27: &str = "CREATE TABLE IF NOT EXISTS track_audio_replacement_overrides (path TEXT PRIMARY KEY, title TEXT NOT NULL);";
+const MIGRATION_28: &str = r#"
+CREATE TABLE IF NOT EXISTS track_audio_replacements (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO track_audio_replacements(track_id)
+    SELECT t.id FROM tracks t JOIN track_audio_replacement_overrides o ON o.path = t.path WHERE t.source = 'local';
+DROP TABLE track_audio_replacement_overrides;
+"#;
 
 const MIGRATIONS: &[&str] = &[
     MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7,
@@ -567,7 +578,7 @@ const MIGRATIONS: &[&str] = &[
     MIGRATION_21,
     MIGRATION_22, MIGRATION_23, MIGRATION_24,
     crate::native_audio::track_preferences::MIGRATION,
-    MIGRATION_25, MIGRATION_26,
+    MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28,
 ];
 
 pub struct Db {
@@ -875,6 +886,29 @@ impl Db {
         }
         tx.commit().map_err(db_err)?;
         Ok((added, updated_count))
+    }
+
+    /// Rebind a local track to an imported audio copy while retaining its library identity and relations.
+    pub fn replace_local_track_audio(&self, track_id: i64, old_path: &str, new_path: &str, size: i64, mtime_ns: i64, duration: Option<f64>) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let occupied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)", params![new_path], |r| r.get(0)).map_err(db_err)?;
+        if occupied { return Err("A track already uses the imported file path".into()); }
+        tx.execute("INSERT OR IGNORE INTO track_audio_replacements(track_id) VALUES(?1)", params![track_id]).map_err(db_err)?;
+        let changed = tx.execute(
+            "UPDATE tracks SET path=?1, file_size=?2, file_mtime_ns=?3, modified_at=?4, duration_sec=?5, missing_at=NULL WHERE id=?6 AND path=?7 AND source='local' AND folder_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM track_metadata_edit_journal WHERE track_id=?6)",
+            params![new_path, size, mtime_ns, mtime_ns / 1_000_000_000, duration, track_id, old_path],
+        ).map_err(db_err)?;
+        if changed != 1 { return Err("The local track changed before its audio could be replaced".into()); }
+        let title: String = tx.query_row("SELECT title FROM tracks WHERE id=?1", params![track_id], |r| r.get(0)).map_err(db_err)?;
+        tx.execute("INSERT OR REPLACE INTO hidden_tracks(path,title,added_at) VALUES(?1,?2,?3)", params![old_path, title, now()]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_content_hashes WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_loudness WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_metadata_original WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM lyric_audio_analysis WHERE audio_key=?1", params![old_path]).map_err(db_err)?;
+        tx.execute("DELETE FROM lyric_vocal_analysis WHERE audio_key=?1", params![old_path]).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(())
     }
 
     pub fn delete_tracks_by_paths(&self, paths: &[String]) -> Result<u32, String> {
@@ -5553,15 +5587,16 @@ fn upsert_track_input(conn: &Connection, input: &TrackInput) -> Result<(), Strin
         return Ok(());
     }
 
-    let prior_stamp: Option<(i64, i64)> = conn
+    let prior_stamp: Option<(i64, i64, bool)> = conn
         .query_row(
-            "SELECT file_size, file_mtime_ns FROM tracks WHERE path = ?1",
+            "SELECT t.file_size, t.file_mtime_ns, r.track_id IS NOT NULL FROM tracks t
+             LEFT JOIN track_audio_replacements r ON r.track_id=t.id WHERE t.path=?1",
             params![input.path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(db_err)?;
-    if let Some((prior_size, prior_mtime_ns)) = prior_stamp {
+    if let Some((prior_size, prior_mtime_ns, replaced)) = prior_stamp {
         if prior_size != input.file_size || prior_mtime_ns != input.modified_at_ns {
             conn.execute(
                 "DELETE FROM track_content_hashes WHERE track_id = (SELECT id FROM tracks WHERE path = ?1)",
@@ -5578,6 +5613,16 @@ fn upsert_track_input(conn: &Connection, input: &TrackInput) -> Result<(), Strin
                 params![input.path],
             )
             .map_err(db_err)?;
+        }
+        // Keep the current library metadata, including any edits made
+        // since replacement. A rescan only refreshes the audio properties.
+        if replaced {
+            conn.execute(
+                "UPDATE tracks SET file_size=?2, file_mtime_ns=?3, modified_at=?4, duration_sec=COALESCE(?5,duration_sec),
+                 folder_id=?6, missing_at=NULL WHERE path=?1",
+                params![input.path, input.file_size, input.modified_at_ns, input.modified_at, input.duration_sec, input.folder_id],
+            ).map_err(db_err)?;
+            return Ok(());
         }
     }
 
@@ -5913,6 +5958,45 @@ mod tests {
         let dir = test_dir(tag);
         let db = Db::open_at(&dir.join("tempo.db")).unwrap();
         (db, dir)
+    }
+
+    #[test]
+    fn replacement_keeps_identity_metadata_and_hides_old_path_on_rescan() {
+        let (db, dir) = test_db("audio-replacement");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let old = fixture_file(&dir, "old.mp3");
+        let mut original = track_input(&old, folder.id, "User title", Some("User artist"), Some("User album"));
+        original.cover_path = Some("old-cover.jpg".into());
+        db.upsert_scanned_tracks(&[original], &[]).unwrap();
+        let id = db.find_track_id_by_path(&old).unwrap().unwrap();
+        let playlist = db.create_playlist("Keep identity").unwrap();
+        db.playlist_add_track(playlist.id, id).unwrap();
+        db.like_track(id).unwrap();
+        let replacement = fixture_file(&dir, "replacement.flac");
+        let stamp = file_stamp_precise(Path::new(&replacement)).unwrap();
+        db.replace_local_track_audio(id, &old, &replacement, stamp.0, stamp.1, Some(99.0)).unwrap();
+        let mut rescanned = track_input(&replacement, folder.id, "Filename metadata", Some("Wrong artist"), Some("Wrong album"));
+        rescanned.duration_sec = Some(99.0);
+        db.upsert_scanned_tracks(std::slice::from_ref(&rescanned), &[]).unwrap();
+        assert_eq!(db.get_playlist_tracks(playlist.id).unwrap()[0].track.id, id);
+        assert_eq!(db.list_liked_track_ids().unwrap(), vec![id]);
+        let updated = db.get_tracks_by_ids(&[id]).unwrap().remove(0);
+        assert_eq!(updated.path, replacement);
+        assert_eq!(updated.title, "User title");
+        assert_eq!(updated.artist_name.as_deref(), Some("User artist"));
+        assert_eq!(updated.album_title.as_deref(), Some("User album"));
+        assert_eq!(updated.cover_path.as_deref(), Some("old-cover.jpg"));
+        assert_eq!(updated.duration_sec, Some(99.0));
+        db.with_conn(|conn| {
+            conn.execute("UPDATE tracks SET title='Edited later' WHERE id=?1", params![id]).map_err(db_err)?;
+            Ok(())
+        }).unwrap();
+        db.upsert_scanned_tracks(&[], &[rescanned]).unwrap();
+        assert_eq!(db.get_tracks_by_ids(&[id]).unwrap()[0].title, "Edited later");
+        assert_eq!(db.find_track_id_by_path(&old).unwrap(), None);
+        assert_eq!(db.list_hidden_tracks().unwrap().iter().filter(|row| row.path == old).count(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

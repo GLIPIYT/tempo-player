@@ -208,6 +208,7 @@ pub fn run(
         recap: super::recap::RecapTransport::default(),
         browser: None,
         persisted,
+        parked: None,
         preference_reader,
         preference_track_key: None,
         track_preferences: TrackPlaybackPreferences::default(),
@@ -315,6 +316,17 @@ struct TrackChangeNotice {
     transition_id: u64,
 }
 
+/// Only the foreground queue owns an output, decoder and listening session.
+/// Keeping the queue itself preserves both the shuffled and original order.
+#[derive(Default)]
+struct ParkedQueue {
+    queue: NativeQueue,
+    position: f64,
+    playing: bool,
+    shuffle: bool,
+    repeat: RepeatMode,
+}
+
 struct Actor {
     app: AppHandle,
     db: Arc<crate::database::Db>,
@@ -323,6 +335,7 @@ struct Actor {
     recap: super::recap::RecapTransport,
     browser: Option<BrowserOutput>,
     persisted: NativePersistedState,
+    parked: Option<ParkedQueue>,
     preference_reader: Option<rusqlite::Connection>,
     preference_track_key: Option<TrackKey>,
     track_preferences: TrackPlaybackPreferences,
@@ -743,9 +756,10 @@ impl Actor {
         }
         if self.recap.locked() && matches!(op,
             "replace" | "toggle" | "play" | "pause" | "next" | "previous" |
-            "seek" | "clear" | "append" | "remove" | "move"
+            "seek" | "clear" | "append" | "remove" | "move" | "queueTab"
         ) {
             if self.recap.blocks_ordinary_playback() {
+                if op == "queueTab" { return Err("recap playback locked".into()); }
                 return Ok(());
             }
             self.recap.unlock(&self.app, &mut self.engine);
@@ -778,6 +792,45 @@ impl Actor {
                         self.stop_current("clear");
                     } else {
                         self.last_position = 0.0;
+                    }
+                    changed = true;
+                    persist = true;
+                    Ok(())
+                }
+                "queueTab" => {
+                    let action = command.get("action").and_then(Value::as_str).unwrap_or("");
+                    if action == "discard" {
+                        self.parked = None;
+                        return Ok(());
+                    }
+                    let incoming = match action {
+                        "create" => ParkedQueue::default(),
+                        "switch" | "remove" => self.parked.take().ok_or("no second queue")?,
+                        _ => return Err("invalid queue action".into()),
+                    };
+                    let position = finite_nonnegative(self.current_position());
+                    let playing = self.playing_intent;
+                    self.invalidate_continuation();
+                    self.stop_current("stop");
+                    let previous = std::mem::replace(&mut self.persisted.queue, incoming.queue);
+                    self.parked = (action != "remove").then_some(ParkedQueue {
+                        queue: previous,
+                        position,
+                        playing,
+                        shuffle: self.persisted.settings.shuffle,
+                        repeat: self.persisted.settings.repeat,
+                    });
+                    self.persisted.settings.shuffle = incoming.shuffle;
+                    self.persisted.settings.repeat = incoming.repeat;
+                    self.persisted.initialized = true;
+                    self.load_attempts = 0;
+                    self.active_reason = "restore".into();
+                    self.pending_track_change_reason = Some("restore".into());
+                    self.last_position = incoming.position;
+                    if incoming.playing {
+                        if let Some(entry) = self.persisted.queue.current().cloned() {
+                            self.request_start(entry, incoming.position, true, "restore", 0.0, false);
+                        }
                     }
                     changed = true;
                     persist = true;
@@ -1031,6 +1084,9 @@ impl Actor {
                     )?
                     .0;
                     self.invalidate_preload();
+                    if let Some(parked) = &mut self.parked {
+                        parked.queue.update_track(track.clone())?;
+                    }
                     self.persisted.queue.update_track(track.clone())?;
                     if let Some(current) = self.active_track.as_ref().filter(|current| same_identity(current, &track))
                     {

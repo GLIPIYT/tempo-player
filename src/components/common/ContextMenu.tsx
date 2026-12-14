@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { OrderedActions } from '../../features/arrangement/OrderedActions'
+import { menuAction, type Target } from '../../features/arrangement/model'
 import TrackPlaybackMenu, { type TrackPlaybackMenuTrack } from './TrackPlaybackMenu'
 import { useMenuPosition } from './useMenuPosition'
 
@@ -24,6 +26,7 @@ export interface ContextMenuRequest {
   title?: string
   items: ContextMenuItem[]
   trigger?: HTMLElement
+  target?: Exclude<Target, 'song'>
   track?: TrackPlaybackMenuTrack
 }
 
@@ -91,24 +94,24 @@ export default function ContextMenuHost() {
 
   if (!req) return null
 
-  const actions = <>
-      {req.title ? <div className="menu-title">{req.title}</div> : null}
-      {req.items.map((item) => (
-        <button
-          key={item.id}
-          className={'menu-item' + (item.danger ? ' menu-item-danger' : '')}
-          role="menuitem"
-          disabled={item.disabled}
-          onClick={() => {
-            closeContextMenu()
-            item.onSelect()
-          }}
-        >
-          {item.icon}
-          {item.label}
-        </button>
-      ))}
-  </>
+  const render = (item: ContextMenuItem) => (
+    <button
+      key={item.id}
+      className={'menu-item' + (item.danger ? ' menu-item-danger' : '')}
+      role="menuitem"
+      disabled={item.disabled}
+      onClick={() => {
+        closeContextMenu()
+        item.onSelect()
+      }}
+    >
+      {item.icon}
+      {item.label}
+    </button>
+  )
+  const target = req.track ? 'song' : req.target
+  const items = target ? Object.fromEntries(req.items.map((item) => [menuAction(target, item.id), render(item)])) : {}
+  const title = req.title ? <div className="menu-title">{req.title}</div> : null
 
   return (
     <div
@@ -117,7 +120,20 @@ export default function ContextMenuHost() {
       role={req.track ? undefined : 'menu'}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {req.track ? <TrackPlaybackMenu key={`${req.track.source}:${req.track.sourceId}:${req.x}:${req.y}`} track={req.track}>{actions}</TrackPlaybackMenu> : actions}
+      {req.track ? (
+        <TrackPlaybackMenu
+          key={`${req.track.source}:${req.track.sourceId}:${req.x}:${req.y}`}
+          track={req.track}
+          items={items}
+        >
+          {title}
+        </TrackPlaybackMenu>
+      ) : (
+        <>
+          {title}
+          {target ? <OrderedActions target={target} items={items} /> : req.items.map(render)}
+        </>
+      )}
     </div>
   )
 }

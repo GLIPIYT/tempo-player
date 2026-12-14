@@ -295,6 +295,7 @@ export class PlayerController {
   private listeningWritesDirty = false
   private exiting = false
   private queueCtl = new QueueController()
+  private parked: { queue: QueueController; position: number; playing: boolean; shuffle: boolean; repeat: RepeatMode } | null = null
   private engine = new AudioEngine()
   private listeners = new Set<() => void>()
   private trackChangeListeners = new Set<(event: TrackChangeEvent) => void>()
@@ -452,15 +453,16 @@ export class PlayerController {
     if (this.loadedSourceId !== cur.sourceId || !this.activeSessionId) {
       this.finishListening('select')
       this.engine.stop()
-      this.pendingTrackChangeReason = 'manual'
-      this.beginTransition(cur)
+      const resumeAt = this.pendingTrackChangeReason === 'restore' ? this.position : 0
+      if (!resumeAt) this.pendingTrackChangeReason = 'manual'
+      this.beginTransition(cur, resumeAt)
       const seq = ++this.startSeq
       this.attemptedRadioUploads.clear()
       this.crossfading = false
       const resolved = cur.provenance?.origin === 'radio' ? await this.resolveRadioPlayback(cur, seq) : await this.resolveTrackUrl(cur)
       if (seq !== this.startSeq) return
       if (!resolved) return
-      this.startTrack(cur, resolved)
+      this.startTrack(cur, resolved, 0, resumeAt)
       return
     }
     this.syncTrackPlaybackPreferences(true)
@@ -657,6 +659,7 @@ export class PlayerController {
     const updated = trackToUnified(track)
     const current = this.queueCtl.current()
     const isCurrentTrack = current?.source === 'local' && current.dbId === track.id
+    this.parked?.queue.replaceLocalTrack(updated)
     if (!this.queueCtl.replaceLocalTrack(updated)) return
     if (isCurrentTrack) {
       lyricsService.invalidate(updated.sourceId)
@@ -694,6 +697,36 @@ export class PlayerController {
     this.queueCtl.move(from, to)
     this.preloadNext()
     this.emit()
+  }
+
+  async changeQueueTab(action: 'create' | 'switch' | 'remove' | 'discard'): Promise<void> {
+    if (action === 'discard') {
+      this.parked = null
+      return
+    }
+    const incoming = action === 'create'
+      ? { queue: new QueueController(), position: 0, playing: false, shuffle: false, repeat: 'off' as const }
+      : this.parked
+    if (!incoming) throw new Error('No second queue')
+    this.parked = action === 'remove' ? null : {
+      queue: this.queueCtl,
+      position: this.isPlaying ? this.engine.getCurrentTime() || this.position : this.position,
+      playing: this.isPlaying || this.preparing, shuffle: this.shuffle, repeat: this.repeat,
+    }
+    this.queueCtl = new QueueController()
+    this.clearQueue()
+    this.queueCtl = incoming.queue
+    this.shuffle = incoming.shuffle
+    this.repeat = incoming.repeat
+    this.position = incoming.position
+    this.duration = this.queueCtl.current()?.durationSec ?? 0
+    this.preparing = false
+    this.nextStartReason = 'restore'
+    this.pendingTrackChangeReason = 'restore'
+    this.playedSourceIds.clear()
+    this.playedTrackKeys.clear()
+    this.emit()
+    if (incoming.playing && this.queueCtl.current()) void this.toggle()
   }
 
   clearQueue(): void {
@@ -901,8 +934,8 @@ export class PlayerController {
     } else this.cancelRadio()
   }
 
-  private beginTransition(track: UnifiedTrack): void {
-    this.position = 0
+  private beginTransition(track: UnifiedTrack, position = 0): void {
+    this.position = position
     this.duration = track.durationSec ?? 0
     this.bufferPct = null
     this.engine.resetBuffer()

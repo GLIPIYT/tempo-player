@@ -60,7 +60,7 @@ pub fn run() {
                 // the mini player sizes and positions itself on every launch
                 // (pill at the top edge); restoring a remembered geometry would
                 // bring it back expanded or off-screen
-                .with_denylist(&["mini-player"])
+                .with_denylist(&["mini-player", "mini-lyrics"])
                 // These temporary WebViews must stay hidden. The plugin's
                 // default state for an unseen label is visible=true, and its
                 // restore path calls show() and set_focus() when VISIBLE is on.
@@ -197,6 +197,7 @@ pub fn run() {
             commands::get_library_folders,
             commands::get_track_metadata_original,
             commands::get_track_metadata_editor_state,
+            commands::replace_local_track_audio,
             commands::get_library_cover,
             artwork_thumbnail::get_artwork_thumbnail,
             commands::update_local_track_metadata,

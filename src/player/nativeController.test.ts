@@ -165,6 +165,26 @@ describe('native player clock and track transitions', () => {
     })
   })
 
+  it('feeds desktop lyrics the current audio clock while the main window is hidden', async () => {
+    const controller = new NativePlayerController()
+    await flush()
+    vi.stubGlobal('document', { visibilityState: 'hidden' })
+    const access = controller as unknown as NativeControllerTestAccess
+    access.applySnapshot(snapshot(track('first'), 2, { isPlaying: true }))
+    const caption = vi.fn()
+    const render = vi.fn()
+    const stop = controller.subscribeClock(caption)
+    const unsubscribe = controller.subscribe(render)
+    const clock = { position: 11.25, duration: 180, isPlaying: true, buffering: false, version: 3 }
+    access.applyClock(clock)
+    access.applyClock({ ...clock, position: 5, version: 1 })
+    stop()
+    access.applyClock({ ...clock, position: 12, version: 4 })
+    unsubscribe()
+    expect(caption).toHaveBeenCalledExactlyOnceWith(11.25)
+    expect(render).not.toHaveBeenCalled()
+  })
+
   it('ignores an older clock after a newer sequential seek clock', async () => {
     const controller = new NativePlayerController()
     await flush()

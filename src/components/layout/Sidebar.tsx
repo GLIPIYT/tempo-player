@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import {
-  Disc3,
+  Disc3, Heart,
   House,
   LibraryBig,
   ListMusic,
@@ -25,6 +25,8 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { useNav, type View } from '../../state/nav'
+import { OrderedActions } from '../../features/arrangement/OrderedActions'
+import { visible, type ActionId } from '../../features/arrangement/model'
 import { useSettings } from '../../state/settings'
 import { useT } from '../../i18n'
 import { toast } from '../common/Toast'
@@ -183,8 +185,9 @@ export default function Sidebar() {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const sidebarRef = useRef<HTMLElement | null>(null)
   const activeMarkerRef = useRef<HTMLSpanElement | null>(null)
-  const activeMarkerKey =
-    view.name === 'profile' || view.name === 'settings' ? view.name : active
+  const layout = settings.arrangement
+  const likesPlaylist = playlists.find((p) => p.isLikes)
+  const activeMarkerKey = view.name === 'profile' || view.name === 'settings' ? view.name : active
 
   useLayoutEffect(() => {
     const sidebar = sidebarRef.current
@@ -237,7 +240,7 @@ export default function Sidebar() {
       resizeObserver.disconnect()
       window.removeEventListener('resize', updatePosition)
     }
-  }, [activeMarkerKey, collapsed, settings.font.uiScalePct, width])
+  }, [activeMarkerKey, collapsed, settings.font.uiScalePct, width, layout, likesPlaylist?.id])
 
   useEffect(() => {
     let cancelled = false
@@ -289,11 +292,8 @@ export default function Sidebar() {
   }, [menu])
 
   const pinned = useMemo(
-    () =>
-      playlists
-        .filter((p) => p.pinned)
-        .sort((a, b) => (a.pinOrder ?? 0) - (b.pinOrder ?? 0) || a.id - b.id),
-    [playlists],
+    () => playlists.filter((p) => p.pinned).sort((a, b) => (a.pinOrder ?? 0) - (b.pinOrder ?? 0) || a.id - b.id),
+    [playlists]
   )
 
   const artists = favArtists.data ?? EMPTY_ARTISTS
@@ -332,10 +332,8 @@ export default function Sidebar() {
 
   const rowsOf = useCallback(
     (kind: FavoriteKind): FavRow[] =>
-      favorites
-        .map((entry, index) => ({ entry, index }))
-        .filter((row) => row.entry.kind === kind),
-    [favorites],
+      favorites.map((entry, index) => ({ entry, index })).filter((row) => row.entry.kind === kind),
+    [favorites]
   )
 
   const playFavorite = useCallback(
@@ -348,7 +346,7 @@ export default function Sidebar() {
         bumpLibraryVersion()
       } catch {}
     },
-    [player],
+    [player]
   )
 
   const playArtist = useCallback(
@@ -358,7 +356,7 @@ export default function Sidebar() {
         if (rows.length > 0) player.playTracks(rows.map(trackToUnified), 0)
       } catch {}
     },
-    [player],
+    [player]
   )
 
   const playAlbum = useCallback(
@@ -368,19 +366,18 @@ export default function Sidebar() {
         if (detail.tracks.length > 0) player.playTracks(tracksToUnified(detail.tracks), 0)
       } catch {}
     },
-    [player],
+    [player]
   )
 
   // track drop target: add the dropped track to the playlist + toast
   useEffect(() => {
     registerPlaylistDropper((playlistId, trackId, sourceTrack) => {
-      const found = favoritesRef.current.find(
-        (f) => f.kind === 'playlist' && f.id === playlistId,
-      )
+      const found = favoritesRef.current.find((f) => f.kind === 'playlist' && f.id === playlistId)
       const pl = found?.kind === 'playlist' ? found.item : undefined
-      const add = sourceTrack?.id === trackId
-        ? addTrackToPlaylistAndCache(playlistId, sourceTrack)
-        : api.playlistAddTrack(playlistId, trackId).then(() => bumpLibraryVersion())
+      const add =
+        sourceTrack?.id === trackId
+          ? addTrackToPlaylistAndCache(playlistId, sourceTrack)
+          : api.playlistAddTrack(playlistId, trackId).then(() => bumpLibraryVersion())
       void add
         .then(() => {
           const name = pl ? playlistDisplayName(pl, pl.name, t) : ''
@@ -496,11 +493,7 @@ export default function Sidebar() {
     )
   }
 
-  const dragProps = (
-    index: number,
-    coverPath: string | null,
-    restrictKind: FavoriteKind | null,
-  ) => ({
+  const dragProps = (index: number, coverPath: string | null, restrictKind: FavoriteKind | null) => ({
     'data-fav-index': index,
     onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return
@@ -610,135 +603,168 @@ export default function Sidebar() {
 
   const renderRows = (rows: FavRow[]) => rows.map((_, pos) => favRow(rows, pos))
 
-  const flatRows = useMemo<FavRow[]>(
-    () => favorites.map((entry, index) => ({ entry, index })),
-    [favorites],
-  )
+  const flatRows = useMemo<FavRow[]>(() => favorites.map((entry, index) => ({ entry, index })), [favorites])
   const playlistRows = rowsOf('playlist')
   const artistRows = rowsOf('artist')
   const albumRows = rowsOf('album')
   const headerCount = interleaved ? favorites.length : playlistRows.length
   const renderNewPlaylistAction = () => (
-    <button className="fav-new" title={t('New playlist')} onClick={() => { createdPlaylistId.current = null; setNewOpen(true) }}>
+    <button
+      className="fav-new"
+      title={t('New playlist')}
+      onClick={() => {
+        createdPlaylistId.current = null
+        setNewOpen(true)
+      }}
+    >
       <Plus size={15} />
       {!collapsed ? <span>{t('New playlist')}</span> : null}
     </button>
   )
 
+  function sideAction(key: ActionId) {
+    if (key === 'account')
+      return (
+        <button
+          key={key}
+          className={'side-item' + (view.name === 'profile' ? ' is-active' : '')}
+          title={t('Profile')}
+          onClick={() => navigate({ name: 'profile' })}
+        >
+          {settings.profile.avatarPath ? (
+            <img className="side-avatar" src={convertFileSrc(settings.profile.avatarPath)} alt="" draggable={false} />
+          ) : (
+            <User size={17} />
+          )}
+          <span>{settings.profile.nickname ?? t('Profile')}</span>
+        </button>
+      )
+    if (key === 'settings')
+      return (
+        <button
+          key={key}
+          className={'side-item' + (view.name === 'settings' ? ' is-active' : '')}
+          title={t('Settings')}
+          onClick={() => navigate({ name: 'settings' })}
+        >
+          <Settings size={17} />
+          <span>{t('Settings')}</span>
+        </button>
+      )
+    if (key === 'collapse')
+      return (
+        <button
+          key={key}
+          className="side-item"
+          title={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
+          onClick={toggleCollapse}
+        >
+          {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          <span>{collapsed ? t('Expand sidebar') : t('Collapse sidebar')}</span>
+        </button>
+      )
+    if (key === 'likes')
+      return likesPlaylist ? (
+        <button
+          key={key}
+          title={t('Likes')}
+          className={'side-item' + (view.name === 'playlist' && view.id === likesPlaylist.id ? ' is-active' : '')}
+          onClick={() => navigate({ name: 'playlist', id: likesPlaylist.id })}
+        >
+          <Heart size={17} />
+          <span>{t('Likes')}</span>
+        </button>
+      ) : null
+    const it = items.find((item) => item.key === key)
+    if (!it) return null
+    const Icon = it.icon
+    return (
+      <button
+        key={key}
+        className={
+          'side-item' +
+          (active === it.key &&
+          !(it.key === 'playlists' && view.name === 'playlist' && view.id === likesPlaylist?.id && showLikes)
+            ? ' is-active'
+            : '')
+        }
+        title={t(it.label)}
+        onClick={() => navigate({ name: it.key })}
+      >
+        <Icon size={17} />
+        <span>{t(it.label)}</span>
+      </button>
+    )
+  }
+  const blocks = visible(layout, 'blocks')
+  const showLikes = blocks.some(
+    (block) => (block === 'personal' || block === 'navigation') && visible(layout, block).includes('likes')
+  )
   return (
     <>
       <aside
         ref={sidebarRef}
-        className={
-          'sidebar' +
-          (collapsed ? ' is-collapsed' : '') +
-          (resizing ? ' is-resizing' : '')
-        }
+        className={'sidebar' + (collapsed ? ' is-collapsed' : '') + (resizing ? ' is-resizing' : '')}
         style={{ width: collapsed ? COLLAPSED_W : width }}
       >
         <span ref={activeMarkerRef} className="sidebar-active-marker" aria-hidden="true" />
-        <nav className="sidebar-nav">
-          {items.map((it) => {
-            const Icon = it.icon
-            return (
-              <button
-                key={it.key}
-                className={'side-item' + (active === it.key ? ' is-active' : '')}
-                title={t(it.label)}
-                onClick={() => navigate({ name: it.key })}
-              >
-                <Icon size={17} />
-                <span>{t(it.label)}</span>
-              </button>
-            )
-          })}
-        </nav>
-        <div className="sidebar-favs">
-          {!collapsed ? (
-            <div className="fav-head">
-              <span>{t('Favorites')}</span>
-              <span className="fav-count">{headerCount}</span>
-            </div>
-          ) : null}
-          <div className="sidebar-favs-list">
-            {!collapsed && headerCount === 0 ? (
-              <div className="fav-empty">{t('Pin playlists to see them here')}</div>
-            ) : null}
-            {interleaved ? (
-              // one continuous list: a playlist, an artist and an album can sit in any
-              // order relative to each other
-              <div className="fav-list">{renderRows(flatRows)}</div>
-            ) : (
-              <>
-                <div className="fav-list">
-                  {renderRows(playlistRows)}
+        {blocks.map((block) =>
+          block === 'pinned' ? (
+            <div className="sidebar-favs" key={block}>
+              {!collapsed ? (
+                <div className="fav-head">
+                  <span>{t('Favorites')}</span>
+                  <span className="fav-count">{headerCount}</span>
                 </div>
-                {artistRows.length > 0 ? (
-                  <>
-                    {!collapsed ? (
-                      <div className="fav-head" style={{ marginTop: 10 }}>
-                        <span>{t('Favorite artists')}</span>
-                        <span className="fav-count">{artistRows.length}</span>
-                      </div>
-                    ) : null}
-                    <div className="fav-list" style={{ marginTop: 2 }}>
-                      {renderRows(artistRows)}
-                    </div>
-                  </>
+              ) : null}
+              <div className="sidebar-favs-list">
+                {!collapsed && headerCount === 0 ? (
+                  <div className="fav-empty">{t('Pin playlists to see them here')}</div>
                 ) : null}
-                {albumRows.length > 0 ? (
+                {interleaved ? (
+                  // one continuous list: a playlist, an artist and an album can sit in any
+                  // order relative to each other
+                  <div className="fav-list">{renderRows(flatRows)}</div>
+                ) : (
                   <>
-                    {!collapsed ? (
-                      <div className="fav-head" style={{ marginTop: 10 }}>
-                        <span>{t('Favorite albums')}</span>
-                        <span className="fav-count">{albumRows.length}</span>
-                      </div>
+                    <div className="fav-list">{renderRows(playlistRows)}</div>
+                    {artistRows.length > 0 ? (
+                      <>
+                        {!collapsed ? (
+                          <div className="fav-head" style={{ marginTop: 10 }}>
+                            <span>{t('Favorite artists')}</span>
+                            <span className="fav-count">{artistRows.length}</span>
+                          </div>
+                        ) : null}
+                        <div className="fav-list" style={{ marginTop: 2 }}>
+                          {renderRows(artistRows)}
+                        </div>
+                      </>
                     ) : null}
-                    <div className="fav-list" style={{ marginTop: 2 }}>
-                      {renderRows(albumRows)}
-                    </div>
+                    {albumRows.length > 0 ? (
+                      <>
+                        {!collapsed ? (
+                          <div className="fav-head" style={{ marginTop: 10 }}>
+                            <span>{t('Favorite albums')}</span>
+                            <span className="fav-count">{albumRows.length}</span>
+                          </div>
+                        ) : null}
+                        <div className="fav-list" style={{ marginTop: 2 }}>
+                          {renderRows(albumRows)}
+                        </div>
+                      </>
+                    ) : null}
                   </>
-                ) : null}
-              </>
-            )}
-            {renderNewPlaylistAction()}
-          </div>
-        </div>
-        <div className="sidebar-bottom">
-          <button
-            className={'side-item' + (view.name === 'profile' ? ' is-active' : '')}
-            title={t('Profile')}
-            onClick={() => navigate({ name: 'profile' })}
-          >
-            {settings.profile.avatarPath ? (
-              <img
-                className="side-avatar"
-                src={convertFileSrc(settings.profile.avatarPath)}
-                alt=""
-                draggable={false}
-              />
-            ) : (
-              <User size={17} />
-            )}
-            <span>{settings.profile.nickname ?? t('Profile')}</span>
-          </button>
-          <button
-            className={'side-item' + (view.name === 'settings' ? ' is-active' : '')}
-            title={t('Settings')}
-            onClick={() => navigate({ name: 'settings' })}
-          >
-            <Settings size={17} />
-            <span>{t('Settings')}</span>
-          </button>
-          <button
-            className="side-item"
-            title={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
-            onClick={toggleCollapse}
-          >
-            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-            <span>{collapsed ? t('Expand sidebar') : t('Collapse sidebar')}</span>
-          </button>
-        </div>
+                )}
+                {renderNewPlaylistAction()}
+              </div>
+            </div>
+          ) : (
+            <nav className={block === 'navigation' ? 'sidebar-nav' : 'sidebar-bottom'} key={block}>
+              {visible(layout, block === 'navigation' ? 'navigation' : 'personal').map(sideAction)}
+            </nav>
+          )
+        )}
         <div
           className="sidebar-resize"
           onPointerDown={onResizeDown}
@@ -749,56 +775,73 @@ export default function Sidebar() {
       </aside>
       {menu ? (
         <div ref={menuRef} className="fav-menu" style={{ left: menu.x, top: menu.y }}>
-          <button
-            className="menu-item"
-            onClick={() => {
-              const m = menu
-              setMenu(null)
-              if (m.kind === 'playlist') void playFavorite(m.id)
-              else if (m.kind === 'artist') void playArtist(m.id)
-              else void playAlbum(m.id)
+          <OrderedActions
+            target={menu.kind}
+            items={{
+              play: (
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    const m = menu
+                    setMenu(null)
+                    if (m.kind === 'playlist') void playFavorite(m.id)
+                    else if (m.kind === 'artist') void playArtist(m.id)
+                    else void playAlbum(m.id)
+                  }}
+                >
+                  <Play size={13} />
+                  {t('Play now')}
+                </button>
+              ),
+              favorite: (
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    const m = menu
+                    setMenu(null)
+                    if (m.kind === 'playlist') {
+                      api
+                        .setPlaylistPinned(m.id, false)
+                        .then(() => bumpLibraryVersion())
+                        .catch(() => undefined)
+                    } else if (m.kind === 'artist') {
+                      void api
+                        .toggleFavoriteArtist(m.id)
+                        .then(() => bumpLibraryVersion())
+                        .catch(() => undefined)
+                    } else {
+                      void api
+                        .toggleFavoriteAlbum(m.id)
+                        .then(() => bumpLibraryVersion())
+                        .catch(() => undefined)
+                    }
+                  }}
+                >
+                  <StarOff size={13} />
+                  {t('Remove from favorites')}
+                </button>
+              ),
+              delete: menu.kind === 'playlist' && !menu.isLikes && (
+                <button
+                  className="menu-item menu-item-danger"
+                  onClick={() => {
+                    const m = menu
+                    setMenu(null)
+                    setDeleteTarget(playlists.find((playlist) => playlist.id === m.id) ?? null)
+                  }}
+                >
+                  <Trash2 size={13} />
+                  {t('Delete playlist')}
+                </button>
+              ),
             }}
-          >
-            <Play size={13} />
-            {t('Play now')}
-          </button>
-          <button
-            className="menu-item"
-            onClick={() => {
-              const m = menu
-              setMenu(null)
-              if (m.kind === 'playlist') {
-                api.setPlaylistPinned(m.id, false).then(() => bumpLibraryVersion()).catch(() => undefined)
-              } else if (m.kind === 'artist') {
-                void api.toggleFavoriteArtist(m.id).then(() => bumpLibraryVersion()).catch(() => undefined)
-              } else {
-                void api.toggleFavoriteAlbum(m.id).then(() => bumpLibraryVersion()).catch(() => undefined)
-              }
-            }}
-          >
-            <StarOff size={13} />
-            {t('Remove from favorites')}
-          </button>
-          {menu.kind === 'playlist' && !menu.isLikes ? (
-            <>
-              <div className="menu-sep" />
-              <button
-                className="menu-item menu-item-danger"
-                onClick={() => {
-                  const m = menu
-                  setMenu(null)
-                  setDeleteTarget(playlists.find(playlist => playlist.id === m.id) ?? null)
-                }}
-              >
-                <Trash2 size={13} />
-                {t('Delete playlist')}
-              </button>
-            </>
-          ) : null}
+          />
         </div>
       ) : null}
       {newOpen ? <CreatePlaylistDialog onClose={closeCreate} onCreate={createNew} /> : null}
-      {deleteTarget ? <DeletePlaylistDialog playlist={deleteTarget} onDelete={deletePlaylist} onClose={() => setDeleteTarget(null)} /> : null}
+      {deleteTarget ? (
+        <DeletePlaylistDialog playlist={deleteTarget} onDelete={deletePlaylist} onClose={() => setDeleteTarget(null)} />
+      ) : null}
     </>
   )
 }

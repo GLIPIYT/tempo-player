@@ -10,6 +10,8 @@ import { getNativePlayerController, isNativePlayback } from '../../player/native
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import Cover from '../../components/common/Cover'
+import StillCompanion from '../../components/player/StillCompanion'
+import VinylSpectrum from '../../components/player/VinylSpectrum'
 import LyricsVisualizer from '../../components/player/LyricsVisualizer'
 import ArtistLinks from '../../components/common/ArtistLinks'
 import { fmtTime } from '../../utils/format'
@@ -483,6 +485,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
   /** the terms the last manual search actually used, for the pinned row's provenance */
   const [searchedAs, setSearchedAs] = useState<{ artist: string; title: string } | null>(null)
   const { settings } = useSettings()
+  const vinyl = settings.disc.enabled && !!track
 
   useEffect(() => {
     if (editingLyrics) return () => clearTemporaryPlaybackRate?.()
@@ -1166,12 +1169,13 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
       </button>
       <div className={`lyr-body${sideCollapsed ? ' is-player-hidden' : ''}${resizingSide ? ' is-resizing' : ''}`} ref={bodyRef} style={{ '--lyr-side-ratio': sideCollapsed ? 0 : sideWidth / 100, '--lyr-divider-width': sideCollapsed ? '0px' : '24px' } as CSSProperties}>
         <aside className="lyr-side" id="lyrics-player-pane">
-          <div className="lyr-cover-shell">
-            <button type="button" className="lyr-cover lyr-cover-button" onClick={onArtwork} disabled={!track} aria-label={t('View artwork')}>
+          <div className={vinyl ? 'lyr-cover-shell is-vinyl' : 'lyr-cover-shell'}>
+            {vinyl && settings.disc.ring && !sideCollapsed && <VinylSpectrum />}
+            <button type="button" className="lyr-cover lyr-cover-button" data-playing={isPlaying} onClick={onArtwork} disabled={!track} aria-label={t('View artwork')}>
               <Cover path={track?.coverPath} youtubeVideoId={track?.source === 'youtube' ? track.sourceId : undefined}
                 preferOriginal={track?.source === 'youtube'} loading="eager" label={track?.title ?? '?'} size={260} />
             </button>
-            {settings.player.companionEnabled ? (
+            {settings.player.companionEnabled ? vinyl ? <StillCompanion /> : (
               <img className="lyr-companion" src={dancingCat} alt="" aria-hidden="true" draggable={false} />
             ) : null}
           </div>

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini-lyrics",
+  "description": "Transparent desktop lyrics window",
+  "windows": ["mini-lyrics"],
+  "permissions": ["core:default", "core:event:default", "core:window:allow-set-ignore-cursor-events"]
+}

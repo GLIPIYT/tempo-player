@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import PageOutlet from './app/PageOutlet'
 import AppBackgroundEffects from './app/AppBackgroundEffects'
 import Sidebar from './components/layout/Sidebar'
@@ -16,7 +16,7 @@ import LoudnessBridge from './components/integration/LoudnessBridge'
 import ContextMenuHost from './components/common/ContextMenu'
 import TrackDragLayer from './dnd/trackDrag'
 import { NavProvider } from './state/nav'
-import { SettingsProvider } from './state/settings'
+import { SettingsProvider, useSettings } from './state/settings'
 import { I18nProvider } from './i18n'
 import { ThemeApply } from './theme/engine'
 import UpdateWatcher from './updater/UpdateWatcher'
@@ -30,14 +30,17 @@ import { ToastHost } from './components/common/Toast'
 import './styles/app.css'
 import './styles/collections.css'
 import './styles/home.css'
+import './components/layout/playerModes.css'
 
 function Shell() {
+  const { settings: { player } } = useSettings()
   const [updatesReady, setUpdatesReady] = useState(false)
   return (
     <>
       <div className="app-root">
         <TitleBar />
-        <div className="app-shell">
+        <div className="app-shell" data-player-mode={player.mode} data-edge-wave={player.mode === 'horizontal' && player.waveform && player.barStyle === 'modern' || undefined}
+          style={{ '--vertical-width': player.width + 'px' } as CSSProperties}>
           <Sidebar />
           <div className="app-main">
             <TopBar />

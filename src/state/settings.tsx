@@ -1,3 +1,4 @@
+import { defaultLayout, normalizeLayout, type Layout } from '../features/arrangement/model'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ActiveTheme } from '../types/theme'
 import { DEFAULT_EQUALIZER_SETTINGS, normalizeEqualizer, type EqualizerSettings } from '../audio/equalizer'
@@ -100,7 +101,21 @@ export interface AppSettings {
     snowfall: boolean
     snowOpacityPct: number
   }
+  arrangement: Layout
+  disc: {
+    enabled: boolean
+    ring: boolean
+    style: Exclude<VisualizerStyle, 'off'>
+    height: number
+    smoothing: number
+    theme: boolean
+    gradient: boolean
+    first: string
+    second: string
+  }
   player: {
+    mode: 'horizontal' | 'floating' | 'vertical'
+    width: number
     waveform: boolean
     cacheWaveforms: boolean
     companionEnabled: boolean
@@ -122,6 +137,10 @@ export interface AppSettings {
     autoShowDurationMs: number
     /** Keep the pill on screen instead of parking it above the top edge. */
     alwaysShowButton: boolean
+    miniLyricsEnabled: boolean
+    miniLyricsPosition: number
+    miniLyricsSize: number
+    miniLyricsOpacity: number
     /** Head the card with "Now playing" for the first half of an automatic peek. */
     showNowPlaying: boolean
   }
@@ -192,7 +211,9 @@ export const defaultSettings: AppSettings = {
   },
   font: { family: null, importedPath: null, sizePx: 13, uiScalePct: 100 },
   background: { path: null, dimPct: 45, blurPx: 0, snowfall: false, snowOpacityPct: 55 },
-  player: { waveform: false, cacheWaveforms: false, companionEnabled: false, barStyle: 'classic' },
+  arrangement: defaultLayout,
+  disc: { enabled: false, ring: true, style: 'bars', height: 65, smoothing: 54, theme: true, gradient: true, first: '#f69078', second: '#a892ff' },
+  player: { mode: 'horizontal', width: 314, waveform: false, cacheWaveforms: false, companionEnabled: false, barStyle: 'classic' },
   sidebar: { grouped: true },
   // off by default: an always-on-top window appearing unprompted after an
   // update is worse than a feature nobody notices
@@ -201,6 +222,10 @@ export const defaultSettings: AppSettings = {
     autoShowOnTrackChange: true,
     autoShowDurationMs: 3000,
     alwaysShowButton: false,
+    miniLyricsEnabled: false,
+    miniLyricsPosition: 1,
+    miniLyricsSize: 23,
+    miniLyricsOpacity: 95,
     showNowPlaying: true,
   },
   system: { autostart: false, closeToTray: false },
@@ -344,6 +369,44 @@ type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? Partial<T[K]> : T
 
 type SettingsPatch = Omit<DeepPartial<AppSettings>, 'theme'> & { theme?: ActiveTheme }
 
+export function normalizeDisc(value: Partial<AppSettings['disc']>): AppSettings['disc'] {
+  const base = defaultSettings.disc
+  const color = (hex: unknown, fallback: string) => typeof hex === 'string' && /^#[\da-f]{6}$/i.test(hex) ? hex : fallback
+  return {
+    enabled: value.enabled === true,
+    ring: value.ring !== false,
+    style: value.style === 'wave' || value.style === 'line' ? value.style : 'bars',
+    height: clampInt(value.height, [5, 100], base.height),
+    smoothing: clampInt(value.smoothing, [0, 100], base.smoothing),
+    theme: value.theme !== false,
+    gradient: value.gradient !== false,
+    first: color(value.first, base.first),
+    second: color(value.second, base.second),
+  }
+}
+
+function normalizeMini(value: AppSettings['miniPlayer']): AppSettings['miniPlayer'] {
+  const base = defaultSettings.miniPlayer
+  return {
+    ...value,
+    miniLyricsEnabled: value.miniLyricsEnabled === true,
+    miniLyricsPosition: clampInt(value.miniLyricsPosition, [0, 8], base.miniLyricsPosition),
+    miniLyricsSize: clampInt(value.miniLyricsSize, [14, 36], base.miniLyricsSize),
+    miniLyricsOpacity: clampInt(value.miniLyricsOpacity, [15, 100], base.miniLyricsOpacity),
+    autoShowDurationMs: clampMiniShowMs(value.autoShowDurationMs),
+  }
+}
+
+function normalizePlayer(value: AppSettings['player']): AppSettings['player'] {
+  return {
+    ...value,
+    mode: value.mode === 'vertical' || value.mode === 'floating' ? value.mode : 'horizontal',
+    width: clampInt(value.width, [254, 460], defaultSettings.player.width),
+    cacheWaveforms: value.cacheWaveforms === true,
+    companionEnabled: value.companionEnabled === true,
+  }
+}
+
 function normalizeBackground(background: AppSettings['background']): AppSettings['background'] {
   const opacity = background.snowOpacityPct
   return {
@@ -389,20 +452,11 @@ export function loadSettings(): AppSettings {
       lyrics: normalizeLyrics(parsed.lyrics ?? {}),
       font: { ...defaultSettings.font, ...parsed.font },
       background: normalizeBackground({ ...defaultSettings.background, ...parsed.background }),
-      player: {
-        ...defaultSettings.player,
-        ...parsed.player,
-        cacheWaveforms: parsed.player?.cacheWaveforms === true,
-        companionEnabled: parsed.player?.companionEnabled === true,
-      },
+      arrangement: normalizeLayout(parsed.arrangement),
+      disc: normalizeDisc(parsed.disc ?? {}),
+      player: normalizePlayer({ ...defaultSettings.player, ...parsed.player }),
       sidebar: { ...defaultSettings.sidebar, ...parsed.sidebar },
-      miniPlayer: {
-        ...defaultSettings.miniPlayer,
-        ...parsed.miniPlayer,
-        autoShowDurationMs: clampMiniShowMs(
-          parsed.miniPlayer?.autoShowDurationMs ?? defaultSettings.miniPlayer.autoShowDurationMs,
-        ),
-      },
+      miniPlayer: normalizeMini({ ...defaultSettings.miniPlayer, ...parsed.miniPlayer }),
       system: { ...defaultSettings.system, ...parsed.system },
       audio: {
         ...defaultSettings.audio,
@@ -466,15 +520,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       lyrics: normalizeLyrics({ ...prev.lyrics, ...patch.lyrics }),
       font: { ...prev.font, ...patch.font },
       background: patch.background ? normalizeBackground({ ...prev.background, ...patch.background }) : prev.background,
-      player: { ...prev.player, ...patch.player },
+      arrangement: patch.arrangement ? normalizeLayout({ ...prev.arrangement, ...patch.arrangement }) : prev.arrangement,
+      disc: patch.disc ? normalizeDisc({ ...prev.disc, ...patch.disc }) : prev.disc,
+      player: patch.player ? normalizePlayer({ ...prev.player, ...patch.player }) : prev.player,
       sidebar: { ...prev.sidebar, ...patch.sidebar },
-      miniPlayer: {
-        ...prev.miniPlayer,
-        ...patch.miniPlayer,
-        autoShowDurationMs: clampMiniShowMs(
-          patch.miniPlayer?.autoShowDurationMs ?? prev.miniPlayer.autoShowDurationMs,
-        ),
-      },
+      miniPlayer: normalizeMini({ ...prev.miniPlayer, ...patch.miniPlayer }),
       system: { ...prev.system, ...patch.system },
       audio: {
         ...prev.audio,

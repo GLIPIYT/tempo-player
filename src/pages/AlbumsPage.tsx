@@ -71,7 +71,7 @@ export default function AlbumsPage() {
             },
           },
         ]
-        openContextMenu({ x, y, title: a.title, items })
+        openContextMenu({ target:'album', x, y, title: a.title, items })
       })
       .catch(() => undefined)
   }

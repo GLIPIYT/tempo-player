@@ -69,6 +69,8 @@ import VisualizerSettingsPanel from '../components/settings/VisualizerSettingsPa
 import BackgroundSearchPanel from '../components/settings/BackgroundSearchPanel'
 import FontSettings from '../components/settings/FontSettings'
 import BackgroundImageLibrary from '../components/settings/BackgroundImageLibrary'
+import Arrangement from '../features/arrangement/Arrangement'
+import { DesktopLyricsSettings, PlayerMode, VinylSettings } from '../components/settings/PlayerAppearance'
 import LyricsAnalysisCard from '../components/settings/LyricsAnalysisCard'
 import LyricsProgressColorPicker from '../components/settings/LyricsProgressColorPicker'
 import { CommitSlider, Segmented, SettingsSwitch, SliderRow } from '../components/settings/SettingsControls'
@@ -1214,6 +1216,7 @@ export default function SettingsPage() {
             </div>
             {settings.miniPlayer.enabled ? (
               <>
+                <DesktopLyricsSettings />
                 <div className="set-row">
                   <span className="set-row-label">{t('Always show the expand button')}</span>
                   <SettingsSwitch checked={settings.miniPlayer.alwaysShowButton} label={t('Always show the expand button')}
@@ -1575,6 +1578,7 @@ export default function SettingsPage() {
       case 'player': return (
         <>
           <Card defaultOpen title={t('Player')} icon={Music2}>
+            <PlayerMode/>
             <div className="set-row">
               <span className="set-row-label">{t('Waveform progress bar')}</span>
               <SettingsSwitch checked={settings.player.waveform} label={t('Waveform progress bar')}
@@ -1588,7 +1592,7 @@ export default function SettingsPage() {
             <div className="set-note">
               {t('Keeps waveform data for local files, SoundCloud and YouTube Music for up to 12 hours.')}
             </div>
-            <div className="set-row">
+            {settings.player.mode === 'horizontal' && <div className="set-row">
               <span className="set-row-label">{t('Player bar layout')}</span>
               <Segmented<'classic' | 'modern'>
                 value={settings.player.barStyle}
@@ -1598,7 +1602,7 @@ export default function SettingsPage() {
                 ]}
                 onChange={(barStyle) => update({ player: { barStyle } })}
               />
-            </div>
+            </div>}
             <CommitSlider
               label={t('Crossfade')}
               min={0}
@@ -1619,9 +1623,11 @@ export default function SettingsPage() {
           </Card>
         </>
       )
+      case 'arrangement': return <Card title={t('Customize controls')}><Arrangement/></Card>
       case 'lyrics': return (
         <>
           <SettingsLyricsPreview lyrics={settings.lyrics} />
+          <VinylSettings/>
           <Card defaultOpen title={t('Lyrics display')} icon={Captions}>
             <div className="set-row">
               <span className="set-row-label">{t('White text in light theme')}</span>

@@ -160,6 +160,8 @@ export const api = {
     invoke<TrackMetadataOriginal | null>('get_track_metadata_original', { trackId }),
   getTrackMetadataEditorState: (trackId: number) =>
     invoke<TrackMetadataEditorState>('get_track_metadata_editor_state', { trackId }),
+  replaceLocalTrackAudio: (trackId: number, sourcePath: string) =>
+    invoke<Track>('replace_local_track_audio', { trackId, sourcePath }),
   /** Returns the selected library element's local path or remote image URL without downloading it. */
   getLibraryCover: (kind: LibraryElementKind, id: number) =>
     invoke<string | null>('get_library_cover', { kind, id }),

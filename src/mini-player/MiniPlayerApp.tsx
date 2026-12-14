@@ -28,6 +28,7 @@ import { en } from '../i18n/en'
 import { ru } from '../i18n/ru'
 import { connectNativeMini, nativeMiniAction, nativeMiniState } from './nativePlayback'
 import { createLatestShapeQueue } from './shapeQueue'
+import { MINI_SHAPE_EVENT } from './miniLyrics'
 import {
   EV_ACTION,
   EV_PEEK,
@@ -170,6 +171,7 @@ export default function MiniPlayerApp() {
       shape === 'card' ? MINI_EXPANDED_SIZE : shape === 'pill' ? MINI_COLLAPSED_SIZE : MINI_HIDDEN_SIZE
     try {
       await positionMiniWindow(getCurrentWindow(), size.width, size.height)
+      void emitToMain(MINI_SHAPE_EVENT, { height: shape === 'hidden' ? 0 : size.height }).catch(() => {})
     } catch (error) {
       console.warn('[tempo mini position]', shape, error)
     }
@@ -269,6 +271,7 @@ export default function MiniPlayerApp() {
     let cancelled = false
     let timer = 0
     const win = getCurrentWindow()
+    let wasInside = false
     const tick = async () => {
       if (cancelled) return
       try {
@@ -284,6 +287,10 @@ export default function MiniPlayerApp() {
           cursor.y >= origin.y &&
           cursor.y <=
             origin.y + Math.max(size.height, TRIGGER_MIN_HEIGHT) + TRIGGER_BOTTOM_MARGIN
+        // A fullscreen application can leave the window behind the desktop
+        // while it still reports "always on top". Lift it on intentional hover.
+        if (inside && !wasInside) void emitToMain('mini-player:hover-enter', {}).catch(() => {})
+        wasInside = inside
         setHovering(inside)
       } catch {
         /* window may be gone while the app shuts down */
