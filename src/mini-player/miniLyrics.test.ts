@@ -38,11 +38,11 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
   },
 }))
 
-import { setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics } from './miniLyrics'
+import { finishMiniLyricsExit, setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics } from './miniLyrics'
 
 it('waits for the transparent view, forwards only the latest line, hides in gaps and releases it on disable', async () => {
   const prefs = { enabled: true, position: 1, size: 23, opacity: 88 }
-  const line = { ...prefs, lineId: 'a|1', text: 'line' }
+  const line = { ...prefs, lineId: 'a|1', text: 'line', motion: 'smooth' as const }
   await syncMiniLyrics(prefs, null)
   await syncMiniLyrics(prefs, { ...line, lineId: 'a|0', text: 'old' })
   await syncMiniLyrics(prefs, line)
@@ -56,7 +56,20 @@ it('waits for the transparent view, forwards only the latest line, hides in gaps
   expect(overlay.setPosition).toHaveBeenLastCalledWith(expect.objectContaining({ y: 116 }))
   expect(overlay.emitTo).toHaveBeenCalledTimes(1)
   await syncMiniLyrics(prefs, null)
+  expect(overlay.emitTo).toHaveBeenLastCalledWith('mini-lyrics', 'mini-player:lyrics', null)
+  expect(overlay.hide).not.toHaveBeenCalled()
+  // A short gap must never let a late animation callback hide the next line.
+  await syncMiniLyrics(prefs, { ...line, lineId: 'a|2' })
+  await finishMiniLyricsExit('a|1')
+  expect(overlay.hide).not.toHaveBeenCalled()
+  expect(overlay.show).toHaveBeenCalledTimes(1)
+  await syncMiniLyrics(prefs, null)
+  await finishMiniLyricsExit('a|1')
+  expect(overlay.hide).not.toHaveBeenCalled()
+  await finishMiniLyricsExit('a|2')
   expect(overlay.hide).toHaveBeenCalledTimes(1)
+  await syncMiniLyrics(prefs, line)
+  expect(overlay.show).toHaveBeenCalledTimes(2)
   await syncMiniLyrics({ ...prefs, enabled: false }, null)
   expect(overlay.close).toHaveBeenCalledTimes(1)
 })

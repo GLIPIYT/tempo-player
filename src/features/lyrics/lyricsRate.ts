@@ -1,5 +1,6 @@
 import type { UnifiedTrack } from '../../types/models'
 
+export const LYRICS_RATE_CHANGED = 'tempo:lyrics-rate-changed'
 export const LYRICS_RATE_MIN = 0.5
 export const LYRICS_RATE_MAX = 2
 export const LYRICS_RATE_STEP = 0.02
@@ -78,6 +79,7 @@ export function writeLyricsRate(key: string, value: number): void {
     const rate = normalizeLyricsRate(value)
     if (rate === 1) window.localStorage.removeItem(key)
     else window.localStorage.setItem(key, String(rate))
+    window.dispatchEvent(new Event(LYRICS_RATE_CHANGED))
   } catch {
     // Keep the slider usable for this session when browser storage is unavailable.
   }

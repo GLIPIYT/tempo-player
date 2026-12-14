@@ -8,7 +8,8 @@ export function lyricBounds(area: Area, scale: number, position: number, fontSiz
   const col = position % 3,
     row = Math.floor(position / 3)
   const width = Math.min(700, aw - 12)
-  const height = Math.ceil(2.4 * fontSize) + 10
+  // Two 1.4em line boxes plus space for descenders and the outer shadow.
+  const height = Math.ceil(2.8 * fontSize) + 24
   const x = area.position.x / scale + (col === 0 ? 6 : col === 1 ? (aw - width) / 2 : aw - width - 6)
   const y =
     area.position.y / scale +

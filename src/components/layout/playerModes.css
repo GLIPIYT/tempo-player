@@ -282,11 +282,29 @@ html .app-shell > .qpanel {
   gap: 7px;
 }
 .pb-vertical .pb-viz {
+  inset: 0 100% 0 auto;
+  width: 160px;
+  height: auto;
+  margin: 0;
+  container-type: size;
+  mask-image:
+    linear-gradient(to bottom, transparent, black 8%, black 92%, transparent),
+    linear-gradient(to left, black 45%, transparent);
+  mask-composite: intersect;
+}
+/* The canvas still measures a horizontal spectrum. Its baseline now
+   runs up the left edge of the player and peaks extend into the page. */
+.pb-vertical .pb-viz-canvas {
+  position: absolute;
+  left: 100%;
   bottom: 0;
-  opacity: 0.35;
+  width: 100cqh;
+  height: 100cqw;
+  transform-origin: bottom left;
+  transform: rotate(-90deg);
 }
 .pb-vertical .pb-companion {
-  bottom: 97%;
+  bottom: 100%;
   width: min(46px, 21%);
   height: auto;
 }

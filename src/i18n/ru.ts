@@ -34,6 +34,7 @@ export const ru: Record<string, string> = {
   'Bottom left': 'Снизу слева',
   'Bottom center': 'Снизу по центру',
   'Bottom right': 'Снизу справа',
+  'Fill animation': 'Анимация заполнения',
   'On-screen lyrics': 'Строка на экране',
   'Only for tracks with synced lyrics.': 'Только для треков с синхронизированным текстом.',
   'Lyric position': 'Положение строки',

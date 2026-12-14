@@ -1,3 +1,5 @@
+import type { LyricMotionStyle } from '../state/settings'
+import type { LyricFill } from './lyricFill'
 import { lyricBounds } from './lyricPosition'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { LogicalPosition, LogicalSize, currentMonitor, primaryMonitor } from '@tauri-apps/api/window'
@@ -5,8 +7,17 @@ import { LogicalPosition, LogicalSize, currentMonitor, primaryMonitor } from '@t
 export const MINI_LYRICS_LABEL = 'mini-lyrics'
 export const MINI_LYRICS_EVENT = 'mini-player:lyrics'
 export const MINI_LYRICS_READY = 'mini-player:lyrics-ready'
+export const MINI_LYRICS_EXITED = 'mini-player:lyrics-exited'
 export const MINI_SHAPE_EVENT = 'mini-player:shape'
-export type MiniLyricsPayload = { text: string; size: number; opacity: number; lineId: string; position: number }
+export type MiniLyricsPayload = {
+  text: string
+  size: number
+  opacity: number
+  lineId: string
+  position: number
+  motion: LyricMotionStyle
+  fill?: LyricFill
+}
 export type MiniLyricsPrefs = { enabled: boolean; position: number; size: number }
 type Geometry = { x: number; y: number; width: number; height: number }
 
@@ -17,7 +28,8 @@ let miniHeight = 0
 let ready = false
 let visible = false
 let lastGeometry: Geometry | null = null
-let lastPayloadKey = ''
+let sent: MiniLyricsPayload | null = null
+let exitingId: string | null = null
 let operation = Promise.resolve()
 
 function enqueue(work: () => Promise<void>): Promise<void> {
@@ -35,7 +47,7 @@ export function setMiniLyricsExpanded(height: number): Promise<void> {
 export function setMiniLyricsReady(): Promise<void> {
   return enqueue(async () => {
     ready = true
-    lastPayloadKey = ''
+    sent = null
     await applyLatest()
   })
 }
@@ -45,6 +57,17 @@ export function syncMiniLyrics(nextPrefs: MiniLyricsPrefs, payload: MiniLyricsPa
     prefs = nextPrefs
     latest = payload
     await applyLatest()
+  })
+}
+
+// Only hide after the outgoing line actually finished animating. A new
+// cue can arrive while the acknowledgement is travelling between windows.
+export function finishMiniLyricsExit(lineId: string): Promise<void> {
+  return enqueue(async () => {
+    if (!win || !visible || latest?.text.trim() || lineId !== exitingId) return
+    await win.hide()
+    exitingId = null
+    visible = false
   })
 }
 
@@ -96,16 +119,16 @@ async function applyLatest(): Promise<void> {
       win = null
       ready = visible = false
       lastGeometry = null
-      lastPayloadKey = ''
+      exitingId = null
+      sent = null
     }
     return
   }
   if (!latest?.text.trim()) {
-    if (win && visible) {
-      if (ready) await win.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, null)
-      await win.hide()
-      visible = false
-      lastPayloadKey = ''
+    if (win && visible && ready && sent) {
+      await win.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, null)
+      exitingId = sent.lineId
+      sent = null
     }
     return
   }
@@ -124,10 +147,10 @@ async function applyLatest(): Promise<void> {
     await target.setPosition(new LogicalPosition(geometry.x, geometry.y))
     lastGeometry = geometry
   }
-  const payloadKey = `${latest.lineId}|${latest.text}|${latest.size}|${latest.opacity}|${prefs.position}`
-  if (payloadKey !== lastPayloadKey) {
+  if (latest !== sent) {
     await target.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, latest)
-    lastPayloadKey = payloadKey
+    exitingId = null
+    sent = latest
   }
   if (!visible) {
     await target.setIgnoreCursorEvents(true)

@@ -21,6 +21,22 @@ describe('player layout and lyrics settings', () => {
     expect(saved.miniPlayer.miniLyricsEnabled).toBe(false)
   })
 
+  it('keeps desktop highlighting independent from the lyrics page and validates its preferences', () => {
+    const load = (miniPlayer: unknown) => {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ miniPlayer }) })
+      return loadSettings()
+    }
+    expect(load({}).miniPlayer.miniLyricsFillEnabled).toBe(false)
+    const saved = load({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true, miniLyricsFillMode: 'words',
+      miniLyricsFillColor: '#CcF', miniLyricsFillOpacity: 64 })
+    expect(saved.miniPlayer).toMatchObject({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true,
+      miniLyricsFillMode: 'words', miniLyricsFillColor: '#ccccff', miniLyricsFillOpacity: 64 })
+    expect(saved.lyrics).toEqual(defaultSettings.lyrics)
+    expect(load({ miniLyricsFillColor: 'wrong', miniLyricsFillOpacity: 130, miniLyricsFillMode: 'invalid' }).miniPlayer)
+      .toMatchObject({ miniLyricsFillColor: defaultSettings.miniPlayer.miniLyricsFillColor,
+        miniLyricsFillOpacity: 100, miniLyricsFillMode: 'continuous' })
+  })
+
   it('restores a vertical player and vinyl without accepting invalid dimensions or colors', () => {
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
       player: { mode: 'vertical', width: 999 },

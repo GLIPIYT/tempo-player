@@ -141,6 +141,11 @@ export interface AppSettings {
     miniLyricsPosition: number
     miniLyricsSize: number
     miniLyricsOpacity: number
+    miniLyricsMotion: LyricMotionStyle
+    miniLyricsFillEnabled: boolean
+    miniLyricsFillMode: LyricTextFillMode
+    miniLyricsFillColor: string
+    miniLyricsFillOpacity: number
     /** Head the card with "Now playing" for the first half of an automatic peek. */
     showNowPlaying: boolean
   }
@@ -226,6 +231,11 @@ export const defaultSettings: AppSettings = {
     miniLyricsPosition: 1,
     miniLyricsSize: 23,
     miniLyricsOpacity: 95,
+    miniLyricsMotion: 'smooth',
+    miniLyricsFillEnabled: false,
+    miniLyricsFillMode: 'continuous',
+    miniLyricsFillColor: '#50e6cf',
+    miniLyricsFillOpacity: 100,
     showNowPlaying: true,
   },
   system: { autostart: false, closeToTray: false },
@@ -265,10 +275,10 @@ function clampLyricNumber(value: unknown, min: number, max: number, step: number
   return Math.round((clamped - min) / step) * step + min
 }
 
-function normalizeLyricColor(value: unknown): string {
-  if (typeof value !== 'string') return defaultSettings.lyrics.progressColor
+function normalizeLyricColor(value: unknown, fallback = defaultSettings.lyrics.progressColor): string {
+  if (typeof value !== 'string') return fallback
   const hex = value.trim().match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
-  if (!hex) return defaultSettings.lyrics.progressColor
+  if (!hex) return fallback
   const expanded = hex.length === 3 ? [...hex].map(char => char + char).join('') : hex
   return `#${expanded.toLowerCase()}`
 }
@@ -393,6 +403,11 @@ function normalizeMini(value: AppSettings['miniPlayer']): AppSettings['miniPlaye
     miniLyricsPosition: clampInt(value.miniLyricsPosition, [0, 8], base.miniLyricsPosition),
     miniLyricsSize: clampInt(value.miniLyricsSize, [14, 36], base.miniLyricsSize),
     miniLyricsOpacity: clampInt(value.miniLyricsOpacity, [15, 100], base.miniLyricsOpacity),
+    miniLyricsMotion: value.miniLyricsMotion === 'accelerated' ? 'accelerated' : 'smooth',
+    miniLyricsFillEnabled: value.miniLyricsFillEnabled === true,
+    miniLyricsFillMode: value.miniLyricsFillMode === 'words' ? 'words' : 'continuous',
+    miniLyricsFillColor: normalizeLyricColor(value.miniLyricsFillColor, base.miniLyricsFillColor),
+    miniLyricsFillOpacity: clampInt(value.miniLyricsFillOpacity, [5, 100], base.miniLyricsFillOpacity),
     autoShowDurationMs: clampMiniShowMs(value.autoShowDurationMs),
   }
 }
@@ -524,7 +539,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       disc: patch.disc ? normalizeDisc({ ...prev.disc, ...patch.disc }) : prev.disc,
       player: patch.player ? normalizePlayer({ ...prev.player, ...patch.player }) : prev.player,
       sidebar: { ...prev.sidebar, ...patch.sidebar },
-      miniPlayer: normalizeMini({ ...prev.miniPlayer, ...patch.miniPlayer }),
+      miniPlayer: patch.miniPlayer ? normalizeMini({ ...prev.miniPlayer, ...patch.miniPlayer }) : prev.miniPlayer,
       system: { ...prev.system, ...patch.system },
       audio: {
         ...prev.audio,

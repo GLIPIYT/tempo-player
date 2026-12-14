@@ -7,6 +7,7 @@ describe('desktop lyric placement', () => {
     for (const size of [14, 23, 36]) {
       const top = lyricBounds(area, 1.5, 0, size, 116)
       expect(top).toMatchObject({ x: -1274, y: 20 })
+      expect(top.height).toBeGreaterThanOrEqual(2 * 1.4 * size + 24)
       const bottom = lyricBounds(area, 1.5, 8, size, 116)
       expect(bottom.y + bottom.height).toBe(740)
       expect(bottom.x + bottom.width).toBe(-6)

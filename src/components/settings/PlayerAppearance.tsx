@@ -73,6 +73,52 @@ export function DesktopLyricsSettings() {
             display={m.miniLyricsOpacity + '%'}
             onChange={(miniLyricsOpacity) => update({ miniPlayer: { miniLyricsOpacity } })}
           />
+          <div className="set-row">
+            <span className="set-row-label">{t('Line movement')}</span>
+            <Segmented
+              label={t('Line movement')}
+              value={m.miniLyricsMotion}
+              options={[{ value: 'smooth', label: t('Smooth') }, { value: 'accelerated', label: t('Accelerated') }]}
+              onChange={(miniLyricsMotion) => update({ miniPlayer: { miniLyricsMotion } })}
+            />
+          </div>
+          <div className="set-row">
+            <span className="set-row-label">{t('Text fill')}</span>
+            <SettingsSwitch
+              label={t('Text fill')}
+              checked={m.miniLyricsFillEnabled}
+              onClick={() => update({ miniPlayer: { miniLyricsFillEnabled: !m.miniLyricsFillEnabled } })}
+            />
+          </div>
+          {m.miniLyricsFillEnabled && (
+            <>
+              <div className="set-row">
+                <span className="set-row-label">{t('Fill animation')}</span>
+                <Segmented
+                  label={t('Fill animation')}
+                  value={m.miniLyricsFillMode}
+                  options={[{ value: 'continuous', label: t('Continuous') }, { value: 'words', label: t('By word') }]}
+                  onChange={(miniLyricsFillMode) => update({ miniPlayer: { miniLyricsFillMode } })}
+                />
+              </div>
+              <div className="set-row">
+                <span className="set-row-label">{t('Progress color')}</span>
+                <LyricsProgressColorPicker
+                  value={m.miniLyricsFillColor}
+                  onCommit={(miniLyricsFillColor) => update({ miniPlayer: { miniLyricsFillColor } })}
+                />
+              </div>
+              <SliderRow
+                label={t('Progress opacity')}
+                value={m.miniLyricsFillOpacity}
+                min={5}
+                max={100}
+                step={1}
+                display={m.miniLyricsFillOpacity + '%'}
+                onChange={(miniLyricsFillOpacity) => update({ miniPlayer: { miniLyricsFillOpacity } })}
+              />
+            </>
+          )}
         </>
       )}
     </>

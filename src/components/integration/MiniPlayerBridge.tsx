@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { getCurrentWindow, primaryMonitor } from '@tauri-apps/api/window'
 import type { UnlistenFn } from '@tauri-apps/api/event'
@@ -10,8 +10,12 @@ import type { RepeatMode, UnifiedTrack } from '../../types/models'
 import type { ActiveTheme } from '../../types/theme'
 import { shouldAutoPeekForTrackChange } from '../../mini-player/autoShow'
 import { restoreMiniWindow } from '../../mini-player/restoreWindow'
-import { MINI_LYRICS_READY, MINI_SHAPE_EVENT, setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics } from '../../mini-player/miniLyrics'
-import { lyricTimingAt } from '../../features/lyrics/timingResolver'
+import {
+  MINI_LYRICS_EXITED, MINI_LYRICS_READY, MINI_SHAPE_EVENT,
+  finishMiniLyricsExit, setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics,
+} from '../../mini-player/miniLyrics'
+import { createMiniLyricsFeed } from '../../mini-player/miniLyricsPlayback'
+import { LYRICS_RATE_CHANGED } from '../../features/lyrics/lyricsRate'
 import { lyricsService } from '../../features/lyrics/lyricsService'
 import {
   EV_ACTION,
@@ -114,7 +118,7 @@ export default function MiniPlayerBridge(): null {
   const lastTrackKeyRef = useRef<string | null>(null)
   const volumeBeforeMuteRef = useRef(0.8)
   const positionRef = useRef(0)
-  const lyricsSyncKeyRef = useRef('')
+  const lyricsFeed = useMemo(createMiniLyricsFeed, [])
 
   const buildState = (): MiniPlayerState => {
     const snap = playerController.getSnapshot()
@@ -169,38 +173,18 @@ export default function MiniPlayerBridge(): null {
     lastTickValueRef.current = position
     positionRef.current = position
     void emitToMini(EV_TICK, position).catch(() => {})
-    if (!('subscribeClock' in playerController)) syncLyrics(position)
   }
 
-  const syncLyrics = (position: number): void => {
+  const syncLyrics = useCallback((position: number): void => {
     const prefs = settingsRef.current.miniPlayer
-    const lyrics = lyricsService.getCurrent()
-    const activeTrackId = playerController.getSnapshot().currentTrack?.sourceId
-    const timing =
-      prefs.enabled &&
-      prefs.miniLyricsEnabled &&
-      lyrics &&
-      lyrics.trackId === activeTrackId &&
-      lyrics.result?.kind === 'synced'
-        ? lyrics.timing
-        : undefined
-    const index = timing ? lyricTimingAt(timing, position).segmentIndex : -1
-    const line = timing?.segments[index]
-    const text = line?.kind === 'line' ? line.text.trim() : ''
-    const lineId = activeTrackId + '|' + index
-    const { miniLyricsPosition: anchor, miniLyricsSize: size, miniLyricsOpacity: opacity } = prefs
-    const key = text
-      ? [lineId, text, anchor, size, opacity].join('|')
-      : prefs.enabled && prefs.miniLyricsEnabled
-        ? 'hidden'
-        : 'off'
-    if (key === lyricsSyncKeyRef.current) return
-    lyricsSyncKeyRef.current = key
-    void syncMiniLyrics(
-      { enabled: prefs.enabled && prefs.miniLyricsEnabled, position: anchor, size },
-      text ? { text, lineId, size, opacity, position: anchor } : null
-    )
-  }
+    const frame = lyricsFeed.next(prefs, playerController.getSnapshot(), lyricsService.getCurrent(), position)
+    if (frame === undefined) return
+    void syncMiniLyrics({
+      enabled: prefs.enabled && prefs.miniLyricsEnabled,
+      position: prefs.miniLyricsPosition,
+      size: prefs.miniLyricsSize,
+    }, frame)
+  }, [lyricsFeed])
 
   const peek = (reason: string): void => {
     const current = settingsRef.current.miniPlayer
@@ -361,11 +345,17 @@ export default function MiniPlayerBridge(): null {
     const track = playerController.getSnapshot().currentTrack
     if (track) lyricsService.ensure(track, settingsRef.current.lyrics.cacheOnline)
     const update = () => syncLyrics(playerController.getSnapshot().position)
+    const rateChanged = () => { lyricsFeed.invalidateRate(); update() }
     update()
     const stopLyrics = lyricsService.subscribe(update)
     const stopClock = 'subscribeClock' in playerController ? playerController.subscribeClock(syncLyrics) : undefined
-    return () => { stopLyrics(); stopClock?.() }
-  }, [enabled, miniLyricsEnabled, settings.miniPlayer.miniLyricsPosition, settings.miniPlayer.miniLyricsSize, settings.miniPlayer.miniLyricsOpacity])
+    window.addEventListener(LYRICS_RATE_CHANGED, rateChanged)
+    return () => {
+      stopLyrics()
+      stopClock?.()
+      window.removeEventListener(LYRICS_RATE_CHANGED, rateChanged)
+    }
+  }, [enabled, miniLyricsEnabled, settings.miniPlayer, lyricsFeed, syncLyrics])
 
   useEffect(() => {
     let disposed = false
@@ -376,11 +366,12 @@ export default function MiniPlayerBridge(): null {
           void getMiniWindow().then(win => win?.setAlwaysOnTop(true)).catch(() => {})
         }
       }),
+      listenFor<string>(MINI_LYRICS_EXITED, lineId => { void finishMiniLyricsExit(lineId) }),
       listenFor<unknown>(MINI_LYRICS_READY, () => { void setMiniLyricsReady(); syncLyrics(playerController.getSnapshot().position) }),
       listenFor<{ height: number }>(MINI_SHAPE_EVENT, event => { void setMiniLyricsExpanded(event.height); syncLyrics(playerController.getSnapshot().position) }),
     ]).then(unlisteners => { if (disposed) unlisteners.forEach(stop => stop()); else stops = unlisteners })
     return () => { disposed = true; stops.forEach(stop => stop()) }
-  }, [])
+  }, [syncLyrics])
 
   // the audio loop: state on real change, position on its own throttle
   useEffect(() => {
@@ -395,15 +386,16 @@ export default function MiniPlayerBridge(): null {
         : null
       if (key !== lastTrackKeyRef.current) {
         lastTrackKeyRef.current = key
-        if (settingsRef.current.miniPlayer.miniLyricsEnabled) {
-          if (snap.currentTrack) lyricsService.ensure(snap.currentTrack, settingsRef.current.lyrics.cacheOnline)
-          syncLyrics(snap.position)
+        if (settingsRef.current.miniPlayer.miniLyricsEnabled && snap.currentTrack) {
+          lyricsService.ensure(snap.currentTrack, settingsRef.current.lyrics.cacheOnline)
         }
         lastTickValueRef.current = -1
         syncState(true)
       } else {
         syncState()
       }
+      // Pauses and seeks can arrive in a state event without another native clock tick.
+      if (settingsRef.current.miniPlayer.miniLyricsEnabled) syncLyrics(snap.position)
       syncTick(snap.position, snap.isPlaying)
     })
     const unsubscribeTrackChange = playerController.subscribeTrackChange(({ reason }) => peek(reason))

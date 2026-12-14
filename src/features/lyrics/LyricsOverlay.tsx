@@ -10,7 +10,6 @@ import { getNativePlayerController, isNativePlayback } from '../../player/native
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import Cover from '../../components/common/Cover'
-import StillCompanion from '../../components/player/StillCompanion'
 import VinylSpectrum from '../../components/player/VinylSpectrum'
 import LyricsVisualizer from '../../components/player/LyricsVisualizer'
 import ArtistLinks from '../../components/common/ArtistLinks'
@@ -1175,9 +1174,9 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
               <Cover path={track?.coverPath} youtubeVideoId={track?.source === 'youtube' ? track.sourceId : undefined}
                 preferOriginal={track?.source === 'youtube'} loading="eager" label={track?.title ?? '?'} size={260} />
             </button>
-            {settings.player.companionEnabled ? vinyl ? <StillCompanion /> : (
+            {settings.player.companionEnabled && (
               <img className="lyr-companion" src={dancingCat} alt="" aria-hidden="true" draggable={false} />
-            ) : null}
+            )}
           </div>
           <h2 className="lyr-title">{track ? <button type="button" className="lyr-title-button" onClick={onTrackDetails}>{track.title}</button> : t('Nothing playing')}</h2>
           <p className="lyr-artists">{track ? <ArtistLinks track={track} onNavigate={onClose} /> : t('Unknown artist')}</p>
