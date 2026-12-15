@@ -206,7 +206,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         meta={
           <span>
             {count(mix.tracks.length, 'track')}
-            {mix.kind !== 'custom' ? ` · ${t('From your library')}` : ''}
+            {mix.kind !== 'custom' && !mix.tracks.some(track => track.id < 0) ? ` · ${t('From your library')}` : ''}
           </span>
         }
         actions={

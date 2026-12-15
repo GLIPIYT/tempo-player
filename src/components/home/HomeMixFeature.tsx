@@ -96,7 +96,14 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const shuffle = usePlayerField('shuffle')
   const [selected, select] = useState<string | null>(null)
   const [panel, open] = useState<'mixes' | 'songs' | null>(null)
-  const mix = mixes.find(item => item.key === (selected ?? current?.homeMixKey)) ?? mixes[0]
+  const mix = useMemo(() => {
+    const key = selected ?? current?.homeMixKey
+    const found = mixes.find(item => item.key === key)
+    if (!found && key === 'mix' && current?.homeMixKey === key) {
+      return { key, kind: 'hour' as const, title: t('My flow'), description: 'Music for this hour', tracks: [] }
+    }
+    return found ?? mixes[0]
+  }, [selected, current, mixes, t])
   // Manual edits to the queue should also update the order of the covers.
   const view = useMemo(() => {
     if (!mix) return null
@@ -105,7 +112,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
       ...session,
       key: mix.key,
       title: heading(mix, t),
-      subtitle: mix.kind === 'hour' ? t('Music for this hour') : mix.kind === 'artist' ? t('Artist mix')
+      subtitle: mix.kind === 'hour' ? t(mix.description === 'Picked from what you usually play around this time of day' ? 'Music for this hour' : mix.description) : mix.kind === 'artist' ? t('Artist mix')
         : mix.kind === 'custom' ? mix.description || t('Custom mix') : t(mix.description),
       tint: '#b7acff',
       songs: session.tracks.map(track => ({
@@ -133,8 +140,9 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
       t={t} Artwork={MixArtwork}
       choose={choose}
       shuffle={() => {
-        if (shuffle) playHomeMix(mix, mix.tracks, Math.floor(Math.random() * mix.tracks.length))
-        else playHomeMix(mix, shuffleMix(view.tracks))
+        const source = mix.tracks.length ? mix.tracks : view.tracks
+        if (shuffle) playHomeMix(mix, source, Math.floor(Math.random() * source.length))
+        else playHomeMix(mix, shuffleMix(source, mix.kind === 'hour'))
       }}
       open={open}
       onMixMenu={event => onMixMenu(event, mix)}
@@ -149,7 +157,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
           onPlay={(_, index) => { choose(index); close() }}
           onTrackMenu={(event, _track, _tracks, index) => context(event, index)} />
         <button type="button" className="btn btn-ghost home-mix-create"
-          onClick={() => { close(); onOpen(mix) }}>
+          onClick={() => { close(); onOpen(view.active ? { ...mix, tracks: view.tracks } : mix) }}>
           {t('Open mix page')}<ArrowUpRight size={16} />
         </button>
       </Modal>, document.body)}

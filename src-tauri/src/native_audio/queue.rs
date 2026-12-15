@@ -107,15 +107,13 @@ impl NativeQueue {
         self.base = entries;
         if self.shuffled {
             let head_id = self.base[start].id.clone();
-            let mut rest: Vec<_> = self
+            let rest: Vec<_> = self
                 .base
                 .iter()
                 .filter(|entry| entry.id != head_id)
                 .cloned()
                 .collect();
-            shuffle(&mut rest);
-            self.items = vec![self.base[start].clone()];
-            self.items.extend(rest);
+            self.items = shuffled_queue(Some(self.base[start].clone()), rest);
             self.index = Some(0);
         } else {
             self.items = self.base.clone();
@@ -286,15 +284,13 @@ impl NativeQueue {
         if on {
             let current = self.current().cloned();
             let current_id = current.as_ref().map(|entry| entry.id.clone());
-            let mut rest: Vec<_> = self
+            let rest: Vec<_> = self
                 .items
                 .iter()
                 .filter(|entry| Some(&entry.id) != current_id.as_ref())
                 .cloned()
                 .collect();
-            shuffle(&mut rest);
-            self.items = current.into_iter().collect();
-            self.items.extend(rest);
+            self.items = shuffled_queue(current, rest);
             self.index = Some(0);
         } else {
             let current_id = self.current().map(|entry| entry.id.clone());
@@ -343,6 +339,45 @@ impl NativeQueue {
     }
 }
 
+fn shuffled_queue(head: Option<QueueEntry>, mut rest: Vec<QueueEntry>) -> Vec<QueueEntry> {
+    shuffle(&mut rest);
+    let is_pick = |entry: &QueueEntry| {
+        entry.track["homeMixKey"] == "mix"
+            && entry.track["source"] == "soundcloud"
+            && entry.track["dbId"].is_null()
+    };
+    let mut result = Vec::with_capacity(rest.len() + 1);
+    let flow = head
+        .as_ref()
+        .is_some_and(|entry| entry.track["homeMixKey"] == "mix");
+    let mut gap = if head.as_ref().is_some_and(is_pick) {
+        2
+    } else {
+        1
+    };
+    result.extend(head);
+    if !flow || !rest.iter().any(is_pick) {
+        result.extend(rest);
+        return result;
+    }
+
+    // Same spacing as the browser player. Keep the current song first.
+    let (picks, own): (Vec<_>, Vec<_>) = rest.into_iter().partition(is_pick);
+    let mut picks = picks.into_iter();
+    let mut next_gap = 3;
+    for entry in own {
+        result.push(entry);
+        gap -= 1;
+        if gap == 0 {
+            result.extend(picks.next());
+            gap = next_gap;
+            next_gap = 5 - next_gap;
+        }
+    }
+    result.extend(picks);
+    result
+}
+
 fn shuffle<T>(items: &mut [T]) {
     if items.len() < 2 {
         return;
@@ -367,6 +402,35 @@ fn shuffle<T>(items: &mut [T]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shuffled_flow_keeps_spacing_and_selected_head() {
+        let mut queue = NativeQueue::default();
+        let tracks: Vec<_> = (0..14)
+            .map(|n| {
+                json!({
+                    "source": if n < 10 { "local" } else { "soundcloud" },
+                    "sourceId": n.to_string(), "homeMixKey":"mix"
+                })
+            })
+            .collect();
+        queue.set_shuffled(true);
+        queue.replace(tracks, 1).unwrap();
+        let slots = |q: &NativeQueue| {
+            q.items()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| (e.track["source"] == "soundcloud").then_some(i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(slots(&queue), vec![2, 6, 9, 13]);
+        assert_eq!(queue.current().unwrap().identity_key(), "local:1");
+        queue.set_shuffled(false);
+        queue.select(10, "soundcloud:10").unwrap();
+        queue.set_shuffled(true);
+        assert_eq!(slots(&queue), vec![0, 3, 7, 10]);
+        assert_eq!(queue.len(), 14);
+    }
 
     #[test]
     fn selecting_preserves_shuffled_and_original_order_and_rejects_stale_clicks() {

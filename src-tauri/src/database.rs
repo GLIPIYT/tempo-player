@@ -2908,6 +2908,43 @@ impl Db {
         })
     }
 
+    /// One pass over narrow columns, including older files outside the Home
+    /// window. Only hydrate possible matches; the client checks version,
+    /// artist and duration before using any of them.
+    pub fn get_flow_matches(&self, titles: &[String], sc_ids: &[String]) -> Result<Vec<Track>, String> {
+        fn key(title: &str) -> String {
+            normalize_search_text(title).chars().filter(|c| c.is_alphanumeric()).collect()
+        }
+        let wanted: HashSet<_> = titles.iter().take(400).map(|s| key(s)).filter(|s| !s.is_empty()).collect();
+        let ids: HashSet<_> = sc_ids.iter().take(160).map(String::as_str).collect();
+        if wanted.is_empty() && ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_conn(|conn| {
+            let sql = format!(
+                "SELECT t.id, t.title, CASE WHEN t.source = 'soundcloud' THEN t.external_id END \
+                 FROM tracks t WHERE {PLAYLIST_VISIBLE_PRED}"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+            let mut rows = stmt.query([]).map_err(db_err)?;
+            let mut matches = Vec::new();
+            while let Some(row) = rows.next().map_err(db_err)? {
+                let title = row.get_ref(1).map_err(db_err)?.as_str().unwrap_or_default();
+                let external = row.get_ref(2).map_err(db_err)?.as_str().ok();
+                if external.is_some_and(|id| ids.contains(id))
+                    || wanted.contains(&key(title))
+                    || title.split_once(" - ").is_some_and(|(_, rest)| wanted.contains(&key(rest)))
+                {
+                    matches.push(row.get(0).map_err(db_err)?);
+                    if matches.len() == 320 {
+                        break;
+                    }
+                }
+            }
+            tracks_by_ids(conn, &matches)
+        })
+    }
+
     pub fn get_tracks_by_ids(&self, ids: &[i64]) -> Result<Vec<Track>, String> {
         self.with_conn(|conn| tracks_by_ids(conn, ids))
     }
@@ -8235,6 +8272,22 @@ mod tests {
         assert_eq!(stats[0].play_count, 2);
         db.delete_playlist(playlist.id).unwrap();
         assert!(db.list_playlist_play_stats().unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flow_lookup_only_returns_possible_library_matches() {
+        let (db, dir) = test_db("flowlookup");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let path = fixture_file(&dir, "one.mp3");
+        let id = seed_track(&db, folder.id, &path, "Группа - Всё ещё!", "Группа", None, 100.0);
+        let other = fixture_file(&dir, "two.mp3");
+        seed_track(&db, folder.id, &other, "Other", "Group", None, 101.0);
+        let matches = db.get_flow_matches(&["все еще".into()], &[]).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, id);
+        assert!(db.get_flow_matches(&[], &[]).unwrap().is_empty());
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

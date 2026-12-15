@@ -1,0 +1,188 @@
+import type { ScTrack, Track } from '../../types/models'
+import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
+import { transientSoundCloudTrack } from '../../utils/transientTracks'
+import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
+
+export interface FlowCandidate {
+  track: ScTrack
+  group: string
+  seeds: string[]
+  origins: string[]
+  affinity: number
+}
+
+const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
+const compact = (value: string) => norm(value).replace(/[^\p{L}\p{N}]/gu, '')
+const sourceKey = (track: Track) => track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
+const weight = (track: Track, liked: ReadonlySet<number>) => {
+  const plays = Math.max(0, track.playCount)
+  // Saturation stops old broken counters and long repeat sessions dominating.
+  const completion = (plays + 2) / (plays + track.skipCount + 2)
+  return Math.min(1, Math.log1p(plays) / Math.log(21)) * completion + (liked.has(track.id) ? .45 : 0)
+}
+
+// Prioritize the hour's songs and fill sparse histories from the user's own
+// library. Prefer a local copy to another upload of the same recording.
+export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>) {
+  const seen = new Set<string>()
+  const songs = [...hour, ...library].filter(track => {
+    const key = sourceKey(track)
+    if (seen.has(key) || (track.durationSec != null && track.durationSec < 20)) return false
+    seen.add(key)
+    return true
+  })
+  const head = new Set(hour)
+  const ranked: { song: Track; artist: string; score: number }[] = []
+  const copies = new Map<string, number>()
+  songs.forEach((song, i) => {
+    const artist = norm(song.artistName)
+    const title = norm(song.title)
+    const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
+    const key = artist + '\n' + name
+    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000
+    const other = copies.get(key)
+    if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
+      ranked[other].score = Math.max(ranked[other].score, score)
+      if (song.source === 'local' && ranked[other].song.source !== 'local') ranked[other].song = song
+      return
+    }
+    copies.set(key, ranked.length)
+    ranked.push({ song, artist, score })
+  })
+  const counts = new Map<string, number>()
+  const result: Track[] = []
+  let previous = ''
+  while (ranked.length && result.length < 24) {
+    let best = -Infinity, index = 0
+    for (let i = 0; i < ranked.length; i++) {
+      const { score, artist } = ranked[i]
+      const adjusted = score - (artist ? (counts.get(artist) ?? 0) * .32 + (artist === previous ? 2.5 : 0) : 0)
+      if (adjusted > best) { best = adjusted; index = i }
+    }
+    const { song, artist } = ranked.splice(index, 1)[0]
+    result.push(song)
+    previous = artist
+    counts.set(artist, (counts.get(artist) ?? 0) + 1)
+  }
+  return result
+}
+
+function recording(track: ScTrack, artists: Set<string>) {
+  const prefix = norm(track.title).split(' - ')[0]
+  const identity = recordingIdentity(track, artists.has(prefix) ? [prefix] : [track.artist])
+  const artist = norm(identity.artist || track.artist)
+  return {
+    artist, title: identity.title,
+    key: JSON.stringify([compact(artist), compact(identity.title), identity.version]),
+    seconds: identity.durationSec,
+  }
+}
+
+function libraryRecording(track: Track) {
+  const artist = track.artistName ?? ''
+  return recording({
+    id: String(track.id), title: track.title, artist, metadataArtist: artist,
+    durationMs: (track.durationSec ?? 0) * 1000, artworkUrl: null, artistAvatarUrl: null,
+    permalinkUrl: null, streamable: false, hasProgressive: false, hasHls: false,
+  }, new Set())
+}
+
+function sameLength(a: number | null, b: number | null) {
+  return a != null && b != null && Math.abs(a - b) <= Math.max(3, Math.min(a, b) * .018)
+}
+
+export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>) {
+  if (!candidates.length || base.length < 2) return base
+  const byId = new Map<string, Track>()
+  const byRecording = new Map<string, Track[]>()
+  const artists = new Set<string>()
+  const artistTaste = new Map<string, number>()
+  const genreTaste = new Map<string, number>()
+  const taste = new Map<string, number>()
+  const inFlow = new Set(base.map(sourceKey))
+  const baseRecordings = new Set<string>()
+  for (const track of [...base, ...library]) {
+    const id = sourceKey(track)
+    if (byId.has(id)) continue
+    byId.set(id, track)
+    const artist = norm(track.artistName)
+    const genre = norm(track.genre)
+    const strength = weight(track, liked)
+    taste.set(id, strength)
+    if (artist) {
+      artists.add(artist)
+      artistTaste.set(artist, Math.max(artistTaste.get(artist) ?? 0, strength))
+    }
+    if (genre) genreTaste.set(genre, Math.max(genreTaste.get(genre) ?? 0, strength))
+  }
+  // Restrict expensive version parsing to titles present in this batch.
+  const identities = candidates.map(item => recording(item.track, artists))
+  const titles = new Set(identities.map(item => compact(item.title)))
+  for (const track of byId.values()) {
+    const title = norm(track.title).split(' - ').at(-1) ?? ''
+    if (!titles.has(compact(title)) && !/[([]| - /u.test(norm(track.title))) continue
+    const { key } = libraryRecording(track)
+    if (inFlow.has(sourceKey(track))) baseRecordings.add(key)
+    const rows = byRecording.get(key) ?? []
+    rows.push(track)
+    byRecording.set(key, rows)
+  }
+
+  type Pick = { artist: string; key: string; score: number; track: Track; origin: string }
+  const pool = new Map<string, Pick>()
+  const groups = new Set<string>()
+  candidates.forEach((item, index) => {
+    const sc = item.track
+    if (!canPlaySoundCloudTrack(sc) || sc.durationMs < 20_000 || !sc.title.trim()) return
+    const { key, artist, seconds } = identities[index]
+    if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || groups.has(item.group)) return
+    const copies = byRecording.get(key)?.filter(track => artist && sameLength(track.durationSec, seconds))
+    const local = copies?.find(track => track.source === 'local') ?? byId.get('soundcloud:' + sc.id) ?? copies?.[0]
+    if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)) return
+
+    const confirmations = new Set(item.origins).size
+    const seed = Math.max(0, ...item.seeds.map(id => taste.get(id) ?? 0))
+    const familiarArtist = artistTaste.get(artist) ?? 0
+    const genre = genreTaste.get(norm(sc.genre)) ?? 0
+    // Existing taste affinity includes completion, language, tempo and audio
+    // evidence when available. Bound it so a second independent seed matters.
+    const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
+      + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
+      + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
+    if (score < .78) return
+    groups.add(item.group)
+    if ((pool.get(key)?.score ?? -1) >= score) return
+    const track = local ?? transientSoundCloudTrack(sc)
+    if (!local) {
+      track.provenance = {
+        origin: 'home', placement: 'home', selection: 'queue', recordingGroup: item.group,
+        recordingKey: item.group, recommendationId: 'flow:' + sc.id + ':' + track.addedAt,
+        seedTrackKey: item.seeds[0], seedIds: item.seeds,
+      }
+    }
+    pool.set(key, { artist, key, score, track, origin: item.origins[0] })
+  })
+
+  const result: Track[] = []
+  const used = new Set<string>()
+  const usedSeeds = new Map<string, number>()
+  let gap = 2
+  for (let i = 0; i < base.length; i++) {
+    result.push(base[i])
+    if (--gap > 0) continue
+    const neighbours = [norm(base[i].artistName), norm(base[i + 1]?.artistName)]
+    let best: Pick | undefined, top = -Infinity
+    for (const pick of pool.values()) {
+      if (used.has(pick.artist)) continue
+      const score = pick.score - (neighbours.includes(pick.artist) ? .9 : 0) - (usedSeeds.get(pick.origin) ?? 0) * .65
+      if (score > top) { top = score; best = pick }
+    }
+    if (!best) continue
+    pool.delete(best.key)
+    result.push(best.track)
+    used.add(best.artist)
+    usedSeeds.set(best.origin, (usedSeeds.get(best.origin) ?? 0) + 1)
+    gap = used.size % 2 ? 3 : 2
+  }
+  return result
+}

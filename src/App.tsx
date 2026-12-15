@@ -33,7 +33,7 @@ import './styles/home.css'
 import './components/layout/playerModes.css'
 
 function Shell() {
-  const { settings: { player } } = useSettings()
+  const { settings: { player, profile } } = useSettings()
   const [updatesReady, setUpdatesReady] = useState(false)
   return (
     <>
@@ -56,7 +56,7 @@ function Shell() {
         <MiniPlayerBridge />
         <SystemBridge />
         <LoudnessBridge />
-        <UpdateWatcher onReady={setUpdatesReady} />
+        {profile.onboarded && <UpdateWatcher onReady={setUpdatesReady} />}
         <CacheToasts />
         <CacheChoiceDialog />
         <CacheArtistDialog />
@@ -70,7 +70,6 @@ function Shell() {
           which dragged the ghost away from the cursor. */}
       <TrackDragLayer />
       <ToastHost />
-      <Onboarding />
       <ContextMenuHost />
       <ListeningHistoryHost />
       <YearRecapHost updatesReady={updatesReady} />
@@ -84,7 +83,7 @@ export default function App() {
       <I18nProvider>
         <ThemeApply />
         <NavProvider>
-          <Shell />
+          <Onboarding><Shell /></Onboarding>
         </NavProvider>
       </I18nProvider>
     </SettingsProvider>

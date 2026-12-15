@@ -212,6 +212,7 @@ pub fn run() {
             commands::library_artist_plays,
             commands::count_tracks,
             commands::get_home_page_data,
+            commands::get_flow_matches,
             commands::search_all,
             commands::list_albums,
             commands::get_album,

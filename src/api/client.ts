@@ -98,6 +98,8 @@ export const api = {
   libraryTracks: (query: string, limit: number, offset: number, sort: string, source: string, view: string) =>
     invoke<Track[]>('library_tracks', { query, limit, offset, sort, source, view }),
   countTracks: () => invoke<number>('count_tracks'),
+  getFlowMatches: (titles: string[], soundcloudIds: string[]) =>
+    invoke<Track[]>('get_flow_matches', { titles, soundcloudIds }),
   getHomePageData: () => invoke<HomePageData>('get_home_page_data'),
   searchAll: (query: string) => invoke<SearchResults>('search_all', { query }),
 

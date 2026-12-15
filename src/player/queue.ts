@@ -1,10 +1,13 @@
+import { spaceFlowPicks } from './flowSpacing'
 import type { RepeatMode, UnifiedTrack } from '../types/models'
 
 export function withPlaylistOrigin(track: UnifiedTrack, playlistId?: number): UnifiedTrack {
   return playlistId === undefined ? track : { ...track, listeningPlaylistId: playlistId }
 }
 
-function shuffleInto(target: UnifiedTrack[]): UnifiedTrack[] {
+const isFlowPick = (track: UnifiedTrack) => track.homeMixKey === 'mix' && track.source === 'soundcloud' && track.dbId == null
+
+function shuffleInto(target: UnifiedTrack[], head?: UnifiedTrack): UnifiedTrack[] {
   const arr = target.slice()
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -12,7 +15,7 @@ function shuffleInto(target: UnifiedTrack[]): UnifiedTrack[] {
     arr[i] = arr[j]
     arr[j] = tmp
   }
-  return arr
+  return head?.homeMixKey === 'mix' ? spaceFlowPicks(arr, isFlowPick, !isFlowPick(head)) : arr
 }
 
 export class QueueController {
@@ -84,7 +87,7 @@ export class QueueController {
       const clamped = Math.min(Math.max(startIndex, 0), items.length - 1)
       const head = items[clamped]
       const rest = items.filter((_, i) => i !== clamped)
-      this.items = [head, ...shuffleInto(rest)]
+      this.items = [head, ...shuffleInto(rest, head)]
       this.index = 0
       return
     }
@@ -219,7 +222,7 @@ export class QueueController {
     if (on) {
       const cur = this.current()
       const rest = this.items.filter((_, i) => i !== this.index)
-      this.items = cur ? [cur, ...shuffleInto(rest)] : shuffleInto(rest)
+      this.items = cur ? [cur, ...shuffleInto(rest, cur)] : shuffleInto(rest)
       this.index = cur ? 0 : this.items.length > 0 ? 0 : -1
       return
     }

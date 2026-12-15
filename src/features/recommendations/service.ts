@@ -74,6 +74,7 @@ export interface RecommendationSnapshot {
   exhausted: boolean
   retryAt: number | null
   revision: number
+  flowRevision?: number
   cachedTrackIds: ReadonlySet<string>
 }
 export interface RadioReservation {
@@ -370,7 +371,6 @@ class RecommendationService {
     this.context = { ...context, canonicalGroups: Object.fromEntries(this.aliases), languagePreference: recommendationLanguagePreference() }
     this.scheduleContextAudioAnalysis(context)
     this.profile = buildTasteProfile({ ...this.context, sessionStartedAt: this.sessionStartedAt }, Date.now())
-    this.emit({ favoriteGenre: getFavoriteGenre(this.profile) })
     for (const [key, until] of this.cooldowns) if (until > Date.now()) {
       this.homeCooldownOverflow.add(key)
       this.homeCooldownOverflowUntil = Math.max(this.homeCooldownOverflowUntil, until)
@@ -399,6 +399,7 @@ class RecommendationService {
     }
     for (const item of [...this.published, ...this.candidates]) item.groupKey = this.group(keyOf(item.track))
     this.setSeedPlan(this.profile.seeds)
+    this.emit({ favoriteGenre: getFavoriteGenre(this.profile), flowRevision: (this.snapshot.flowRevision ?? 0) + 1 })
     if (!this.initialized && this.published.length > 1) {
       // The stored home rail may have been generated before language balancing.
       // Reorder that first batch in place so the fix takes effect after an app update.
@@ -1411,6 +1412,33 @@ class RecommendationService {
     this.pruneMetadata()
     this.save()
   }
+  // Read only. Flow never consumes the shelf, advances its cursors or
+  // records impressions for tracks the user has not seen.
+  getFlowCandidates = () => {
+    const now = Date.now()
+    const profile = this.profile
+    if (!profile || !this.initialized) return []
+    const recent = new Set(this.context?.sessions
+      .filter(event => event.startedAt >= now - DAY && event.elapsedSec >= 30 && event.endReason !== 'error')
+      .map(event => this.group(event.trackKey)))
+    const origins = new Map(this.frontier.map(seed =>
+      [seed.seed.track.trackKey, seed.seedId ? 'soundcloud:' + seed.seedId : this.group(seed.seed.track.trackKey)]))
+    const pool = [...this.published, ...this.candidates].filter(item => {
+      const group = this.group(item.groupKey)
+      return playable(item.track) && !recent.has(group) && !this.isReserved(group) && this.skipCooldownUntil(group) <= now
+        && this.skipCooldownUntil(keyOf(item.track)) <= now && !this.radioSeen.has(group)
+    })
+    return pool.map(item => {
+      const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
+      return {
+        track: item.track, group: this.group(item.groupKey), seeds,
+        origins: [...new Set(seeds.map(key => origins.get(key) ?? this.group(key)))],
+        affinity: candidateScore(item, profile),
+      }
+    }).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
+      || b.affinity - a.affinity).slice(0, 144)
+  }
+
   toUnified = (track: ScTrack, origin: 'home' | 'radio' = 'home'): UnifiedTrack => {
     const item = [...this.published, ...this.candidates].find(candidate => candidate.track.id === track.id)
     return { ...scTrackToUnified(track), selectionReason: origin === 'radio' ? 'autoplay' : 'queue', provenance: {

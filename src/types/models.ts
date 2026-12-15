@@ -171,6 +171,8 @@ export interface LibraryOverview {
 }
 
 export interface Track {
+  /** Kept on temporary discoveries so plays can inform future recommendations. */
+  provenance?: RecommendationProvenance
   id: number
   path: string
   title: string

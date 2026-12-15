@@ -628,6 +628,7 @@ export default function Sidebar() {
         <button
           key={key}
           className={'side-item' + (view.name === 'profile' ? ' is-active' : '')}
+          data-guide="profile"
           title={t('Profile')}
           onClick={() => navigate({ name: 'profile' })}
         >
@@ -644,6 +645,7 @@ export default function Sidebar() {
         <button
           key={key}
           className={'side-item' + (view.name === 'settings' ? ' is-active' : '')}
+          data-guide="settings"
           title={t('Settings')}
           onClick={() => navigate({ name: 'settings' })}
         >
@@ -688,6 +690,7 @@ export default function Sidebar() {
             ? ' is-active'
             : '')
         }
+        data-guide={it.key}
         title={t(it.label)}
         onClick={() => navigate({ name: it.key })}
       >

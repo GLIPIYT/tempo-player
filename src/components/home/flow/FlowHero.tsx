@@ -79,7 +79,7 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
   }, [animate])
 
   return (
-    <section ref={section} className="tempo-flow" aria-label={t('Mixes')} data-motion={animate} data-playing={playing}
+    <section ref={section} className="tempo-flow" data-mix-key={mix.key} aria-label={t('Mixes')} data-motion={animate} data-playing={playing}
       style={{ '--tint': size ? coverTint ?? mix.tint : mix.tint } as CSSProperties} onContextMenu={onMixMenu}>
       <div ref={light} className="flow-light"><Silk /></div>
       <header className="flow-heading" key={`title:${mix.title}`}>

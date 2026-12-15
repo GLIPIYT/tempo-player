@@ -1,4 +1,6 @@
 import type { Track, UnifiedTrack } from '../../types/models'
+import { spaceFlowPicks } from '../../player/flowSpacing'
+import { onlineTrackId } from '../../utils/transientTracks'
 import type { HourMix } from '../../utils/hourMixes'
 
 function identity(track: Track) {
@@ -10,10 +12,33 @@ export function mixQueueIndex(queue: readonly UnifiedTrack[], key: string, track
   return queue.findIndex(entry => entry.homeMixKey === key && entry.source + ':' + entry.sourceId === id)
 }
 
+// A refreshed SoundCloud batch, a new hour or a preference change should
+// only affect the next flow. Keep the playing entries navigable on return.
+function fromQueue(entry: UnifiedTrack): Track {
+  return {
+    id: entry.dbId ?? onlineTrackId(entry.sourceId),
+    path: entry.localPath ?? entry.source + '://' + entry.sourceId,
+    source: entry.source, externalId: entry.source === 'local' ? null : entry.sourceId,
+    provenance: entry.provenance,
+    title: entry.title, artistName: entry.artists.join(', '), artistId: null,
+    albumTitle: entry.album, albumId: null, trackNumber: null, discNumber: null,
+    coverPath: entry.coverPath, durationSec: entry.durationSec, genre: entry.traits?.genre ?? null,
+    year: null, fileSize: 0, modifiedAt: 0, addedAt: 0, lastPlayedAt: null, playCount: 0, skipCount: 0,
+    peakDb: null, gainDb: entry.gainDb,
+  }
+}
+
 export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: UnifiedTrack[]) {
   const idle = { tracks: mix.tracks, index: 0, active: false }
   if (!current || current.homeMixKey !== mix.key) return idle
   const bySource = new Map(mix.tracks.map(track => [identity(track), track]))
+  if (mix.kind === 'hour') {
+    for (const entry of queue) {
+      if (entry.homeMixKey !== mix.key || !entry.title) continue
+      const key = entry.source + ':' + entry.sourceId
+      if (!bySource.has(key)) bySource.set(key, fromQueue(entry))
+    }
+  }
   const selected = bySource.get(current.source + ':' + current.sourceId)
   if (!selected) return idle
 
@@ -35,11 +60,11 @@ export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: Un
   return index < 0 ? idle : { tracks, index, active: true }
 }
 
-export function shuffleMix(tracks: Track[]) {
+export function shuffleMix(tracks: Track[], flow = false) {
   const result = [...tracks]
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[result[i], result[j]] = [result[j], result[i]]
   }
-  return result
+  return flow ? spaceFlowPicks(result, track => track.source === 'soundcloud' && track.id < 0) : result
 }

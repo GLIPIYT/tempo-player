@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { convertFileSrc } from '@tauri-apps/api/core'
+import FlowSwitch from '../components/settings/FlowSwitch'
 import { MarkGithubIcon } from '@primer/octicons-react'
 import {
   ChevronDown,
@@ -1214,6 +1215,7 @@ export default function SettingsPage() {
             status={soundCloudSession.status}
             refreshStatus={soundCloudSession.refreshStatus}
           />
+          <Card defaultOpen title={t('My flow')} icon={Music2}><FlowSwitch /></Card>
           {hasUsableSoundCloudSession ? (
             <Card title={t('SoundCloud capture')} icon={Cloud}>
               {captureSettings ? (
@@ -1795,6 +1797,9 @@ export default function SettingsPage() {
               {t('Beta tester')}: maslopodsolnechnoe
             </div>
             <div className="set-actions">
+              <button className="btn" onClick={() => window.dispatchEvent(new Event('tempo:welcome'))}>
+                <Music2 size={16} />{t('Show the welcome tour')}
+              </button>
               <button
                 className="btn"
                 onClick={() => void openUrl(REPOSITORY_URL).catch(() => toast.show(t('Could not open repository'), 'error'))}

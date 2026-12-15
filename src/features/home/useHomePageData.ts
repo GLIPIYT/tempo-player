@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { api } from '../../api/client'
 import type { HomePageData, TopTrackItem, Track } from '../../types/models'
+import { useMyFlow } from './useMyFlow'
 import { useHomeData } from './homeData'
 import { useSoundCloudRecommendations } from '../../hooks/useSoundCloudRecommendations'
 import { buildHourMixes } from '../../utils/hourMixes'
@@ -20,10 +21,10 @@ export function useHomePageData(version: number, unknownArtist: string) {
   const likedTracks = snapshot.data?.likedTracks ?? NO_TRACKS
   const hourPicksList = hourPicks.data ?? NO_TRACKS
 
-  const hourMixes = useMemo(() => buildHourMixes(
+  const mixes = useMemo(() => buildHourMixes(
     hourPicksList,
     unknownArtist,
-    t('Music for this hour'),
+    t('My flow'),
     {
       tracks: [
         ...(snapshot.data?.mixLibrary ?? NO_TRACKS),
@@ -44,11 +45,15 @@ export function useHomePageData(version: number, unknownArtist: string) {
   ), [hourPicksList, unknownArtist, t, snapshot.data, topTracks, likedTracks])
 
   const recommendations = useSoundCloudRecommendations(topTracks)
+  const flow = useMyFlow(mixes.find(mix => mix.kind === 'hour'), hourPicksList, snapshot.data,
+    recommendations.tracks, recommendations.loading, recommendations.flowRevision)
+  const hourMixes = useMemo(() => flow ? [flow, ...mixes.filter(mix => mix.kind !== 'hour')] : mixes, [flow, mixes])
 
   return {
     data: snapshot.data,
     error: snapshot.error,
     hourMixes,
+    flow,
     recommendations,
     foregroundReady: !snapshot.loading && !hourPicks.loading,
   }

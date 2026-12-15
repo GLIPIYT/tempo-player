@@ -13,6 +13,17 @@ afterEach(() => {
 })
 
 describe('player layout and lyrics settings', () => {
+  it('only mixes SoundCloud into My flow after explicit opt-in and keeps existing profiles onboarded', () => {
+    for (const value of [undefined, 'true', false, true]) {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
+        profile: { onboarded: true, nickname: 'Юля' }, soundcloud: { mixSoundCloudIntoFlow: value },
+      }) })
+      const settings = loadSettings()
+      expect(settings.soundcloud.mixSoundCloudIntoFlow).toBe(value === true)
+      expect(settings.profile.onboarded).toBe(true)
+    }
+  })
+
   it('keeps the existing horizontal style when upgrading older preferences', () => {
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ player: { barStyle: 'modern', waveform: true } }) })
     const saved = loadSettings()

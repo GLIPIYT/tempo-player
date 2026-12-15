@@ -1,12 +1,15 @@
 import {
   lazy,
   Suspense,
+  useContext,
+  useEffect,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { Eye, EyeOff, FolderPlus, Play, Pencil, Trash2 } from 'lucide-react'
+import { GuideFlowContext } from '../components/onboarding/flowContext'
 import { api } from '../api/client'
 import type { Playlist, ScTrack, TopTrackItem, Track } from '../types/models'
 import { useHomePageData } from '../features/home/useHomePageData'
@@ -68,6 +71,11 @@ export default function HomePage() {
   const mixPresentation = useMixPresentation()
   const unknownArtist = t('Unknown artist')
   const home = useHomePageData(version, unknownArtist)
+  const reportFlow = useContext(GuideFlowContext)
+  useEffect(() => {
+    reportFlow?.(home.foregroundReady ? home.flow : undefined)
+    return () => reportFlow?.(undefined)
+  }, [reportFlow, home.foregroundReady, home.flow])
   const { recommendations } = home
   const custom = useCustomMixes(version, editingRule !== null, home.foregroundReady)
   const hourMixes = home.hourMixes

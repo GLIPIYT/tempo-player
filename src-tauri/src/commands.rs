@@ -65,6 +65,18 @@ pub async fn get_custom_mix_candidates(state: State<'_, AppState>) -> Result<Vec
 }
 
 #[tauri::command]
+pub async fn get_flow_matches(
+    state: State<'_, AppState>,
+    titles: Vec<String>,
+    soundcloud_ids: Vec<String>,
+) -> Result<Vec<Track>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.get_flow_matches(&titles, &soundcloud_ids))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn get_home_page_data(state: State<'_, AppState>) -> Result<crate::models::HomePageData, String> {
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || db.get_home_page_data()).await.map_err(|error| error.to_string())?

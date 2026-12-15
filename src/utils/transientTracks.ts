@@ -6,7 +6,7 @@ const saved = new Map<number, number>()
 const pending = new Map<number, Promise<number>>()
 export const savedTrackId = (id: number) => saved.get(id) ?? id
 
-function onlineTrackId(sourceId: string): number {
+export function onlineTrackId(sourceId: string): number {
   if (/^[1-9]\d*$/u.test(sourceId)) {
     const numericId = Number(sourceId)
     if (Number.isSafeInteger(numericId) && numericId > 0) return -numericId
