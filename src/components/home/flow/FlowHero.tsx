@@ -82,11 +82,11 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
     <section ref={section} className="tempo-flow" aria-label={t('Mixes')} data-motion={animate} data-playing={playing}
       style={{ '--tint': size ? coverTint ?? mix.tint : mix.tint } as CSSProperties} onContextMenu={onMixMenu}>
       <div ref={light} className="flow-light"><Silk /></div>
-      <header className="flow-heading" key={mix.title}>
+      <header className="flow-heading" key={`title:${mix.title}`}>
         <h1 title={mix.title}>{mix.title}</h1>
         <p title={mix.subtitle}>{mix.subtitle}</p>
       </header>
-      {size > 0 ? <CoverWheel key={mix.songs.map(item => item.id).join(',')} songs={mix.songs}
+      {size > 0 ? <CoverWheel key={`wheel:${mix.key ?? mix.title}`} songs={mix.songs}
         index={index} visible={visible} playing={playing} choose={choose} onTint={setCoverTint} t={t}
         Artwork={Artwork} onTrackMenu={onTrackMenu} />
         : <p className="flow-empty">{t('No tracks match this rule. Try widening the filters.')}</p>}

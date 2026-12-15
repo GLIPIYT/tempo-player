@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ComponentType } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ComponentType } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { WheelGrab } from '../../library/wheelMotion'
 import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
@@ -28,20 +28,24 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
   const grab = useRef<WheelGrab | null>(null)
   const dragged = useRef(false)
   const target = useRef(index)
+  const previousSongs = useRef(songs)
   const size = songs.length
 
-  const settle = useCallback((end: number) => {
+  const settle = useCallback((end: number, flick = false) => {
     cancelAnimationFrame(frame.current)
+    frame.current = 0
     target.current = end
     const start = cursor.current
     const distance = end - start
-    const duration = Math.min(600, 240 + 135 * Math.abs(distance))
-    const startTime = performance.now()
+    const duration = Math.min(600, (flick ? 240 : 320) + 135 * Math.abs(distance))
+    let startTime: number | undefined
     const draw = (now: number) => {
-      const t = Math.max(0, Math.min(1, (now - startTime) / duration))
-      cursor.current = end - distance * (1 - t) ** 3
+      startTime ??= now
+      const t = Math.min(1, (now - startTime) / duration)
+      const eased = flick ? 1 - (1 - t) ** 3 : t * t * (3 - 2 * t)
+      cursor.current = start + distance * eased
       paint(cursor.current)
-      if (t < 1) frame.current = requestAnimationFrame(draw)
+      frame.current = t < 1 ? requestAnimationFrame(draw) : 0
     }
     if (!visible || !distance || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       cursor.current = end
@@ -50,11 +54,24 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
   }, [visible])
 
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
-  useEffect(() => {
-    if (!grab.current && (!visible || wrapped(target.current, size) !== index)) {
+  useLayoutEffect(() => {
+    const previous = previousSongs.current
+    previousSongs.current = songs
+    if (grab.current) return
+    // Keep the actual centre cover anchored if shuffle or a queue edit moves
+    // it to a new slot. A fresh native snapshot may have identical contents.
+    const centre = Math.round(cursor.current)
+    const oldId = previous[wrapped(centre, previous.length)].id
+    const reordered = songs[wrapped(centre, size)].id !== oldId
+    if (reordered) {
+      const anchor = songs.findIndex(item => item.id === oldId)
+      cursor.current = anchor < 0 ? index : anchor + (cursor.current - centre)
+      paint(cursor.current)
+    }
+    if (reordered || !visible || wrapped(target.current, size) !== index) {
       settle(closestTurn(cursor.current, index, size))
     }
-  }, [index, size, visible, settle])
+  }, [index, size, visible, settle, songs])
 
   function move(event: PointerEvent<HTMLDivElement>) {
     if (grab.current?.pointer !== event.pointerId) return
@@ -86,7 +103,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
       return
     }
     const end = coastTarget(cursor.current, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : speed, size)
-    settle(end)
+    settle(end, true)
     const next = wrapped(end, size)
     if (next !== index) choose(next)
   }

@@ -124,6 +124,17 @@ impl NativeQueue {
         Ok(())
     }
 
+    /// Select within the existing order. A delayed click must not start a
+    /// different song after an edit, queue switch or shuffle.
+    pub fn select(&mut self, index: usize, track_key: &str) -> Option<QueueEntry> {
+        let entry = self.items.get(index)?;
+        if entry.identity_key() != track_key {
+            return None;
+        }
+        self.index = Some(index);
+        Some(entry.clone())
+    }
+
     pub fn next(&mut self, repeat: RepeatMode) -> Option<QueueEntry> {
         let index = self.index?;
         if index + 1 < self.items.len() {
@@ -349,5 +360,41 @@ fn shuffle<T>(items: &mut [T]) {
         state ^= state << 17;
         let other = (state as usize) % (index + 1);
         items.swap(index, other);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn selecting_preserves_shuffled_and_original_order_and_rejects_stale_clicks() {
+        let mut queue = NativeQueue::default();
+        let tracks = (0..5)
+            .map(|n| json!({"source":"local", "sourceId":n.to_string(), "homeMixKey":"mix"}))
+            .collect();
+        queue.set_shuffled(true);
+        queue.replace(tracks, 2).unwrap();
+        queue
+            .append(json!({"source":"soundcloud", "sourceId":"2"}), true)
+            .unwrap();
+        let order =
+            |entries: &[QueueEntry]| entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let base = order(&queue.base);
+        let shuffled = order(queue.items());
+        let target = queue.items()[3].clone();
+
+        assert!(queue.select(1, "local:2").is_none());
+        assert!(queue.select(8, "local:2").is_none());
+        assert_eq!(queue.index(), 0);
+        let selected = queue.select(3, &target.identity_key()).unwrap();
+        assert_eq!(selected.id, target.id);
+        assert_eq!(selected.track["homeMixKey"], "mix");
+        assert_eq!(queue.index(), 3);
+        assert_eq!(order(queue.items()), shuffled);
+        queue.set_shuffled(false);
+        assert_eq!(order(queue.items()), base);
+        assert_eq!(queue.current().unwrap().id, target.id);
     }
 }

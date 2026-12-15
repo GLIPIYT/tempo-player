@@ -717,7 +717,7 @@ impl Actor {
                 #[cfg(debug_assertions)]
                 if matches!(
                     timing.1.as_str(),
-                    "replace" | "play" | "toggle" | "next" | "previous"
+                    "replace" | "playAt" | "play" | "toggle" | "next" | "previous"
                 ) {
                     eprintln!(
                         "[tempo startup] stage=actor_command op={} queue_items={} elapsed_ms={}",
@@ -755,7 +755,7 @@ impl Actor {
             return self.recap_command(op, &command);
         }
         if self.recap.locked() && matches!(op,
-            "replace" | "toggle" | "play" | "pause" | "next" | "previous" |
+            "replace" | "playAt" | "toggle" | "play" | "pause" | "next" | "previous" |
             "seek" | "clear" | "append" | "remove" | "move" | "queueTab"
         ) {
             if self.recap.blocks_ordinary_playback() {
@@ -861,6 +861,28 @@ impl Actor {
                         self.playing_intent = false;
                         self.last_position = 0.0;
                     }
+                    changed = true;
+                    persist = true;
+                    Ok(())
+                }
+                "playAt" => {
+                    let index = command
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .ok_or("playAt index is missing")? as usize;
+                    let key = command
+                        .get("trackKey")
+                        .and_then(Value::as_str)
+                        .ok_or("playAt track key is missing")?;
+                    let Some(entry) = self.persisted.queue.select(index, key) else {
+                        return Ok(());
+                    };
+                    self.invalidate_continuation();
+                    self.finish_session("select");
+                    self.pending_track_change_reason = Some("manual".into());
+                    self.last_position = 0.0;
+                    self.load_attempts = 0;
+                    self.request_start(entry, 0.0, true, "manual", 0.0, false);
                     changed = true;
                     persist = true;
                     Ok(())

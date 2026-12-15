@@ -4,25 +4,25 @@ export default function Silk() {
     <svg className="silk" viewBox="0 0 900 600" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient id="satin" x1="0%" y1="20%" x2="95%" y2="62%">
-          <stop stopColor="#0d0e13" />
-          <stop offset=".18" stopColor="#14151b" />
-          <stop offset=".33" stopColor="color-mix(in srgb, currentColor 38%, #24242c)" />
-          <stop offset=".42" stopColor="color-mix(in srgb, currentColor 60%, #dddce6)" />
-          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 52%, #474750)" />
-          <stop offset=".54" stopColor="#292a32" />
-          <stop offset=".66" stopColor="#101015" />
-          <stop offset=".85" stopColor="#373640" />
-          <stop offset="1" stopColor="#101015" />
+          <stop stopColor="var(--silk-base, #0d0e13)" />
+          <stop offset=".18" stopColor="var(--silk-fold, #14151b)" />
+          <stop offset=".33" stopColor="color-mix(in srgb, currentColor 38%, var(--silk-shade, #24242c))" />
+          <stop offset=".42" stopColor="color-mix(in srgb, currentColor 60%, var(--silk-gleam, #dddce6))" />
+          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 52%, var(--silk-crease, #474750))" />
+          <stop offset=".54" stopColor="var(--silk-shade-2, #292a32)" />
+          <stop offset=".66" stopColor="var(--silk-edge, #101015)" />
+          <stop offset=".85" stopColor="var(--silk-ridge, #373640)" />
+          <stop offset="1" stopColor="var(--silk-edge, #101015)" />
         </linearGradient>
         <linearGradient id="pearl" x1="20%" y1="92%" x2="76%" y2="14%">
-          <stop stopColor="#09090c" />
-          <stop offset=".3" stopColor="#121219" />
-          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 55%, #30303a)" />
-          <stop offset=".52" stopColor="color-mix(in srgb, currentColor 32%, #f8f6ff)" />
-          <stop offset=".57" stopColor="color-mix(in srgb, currentColor 60%, #62616a)" />
-          <stop offset=".67" stopColor="#302f38" />
-          <stop offset=".9" stopColor="#101015" />
-          <stop offset="1" stopColor="#373640" />
+          <stop stopColor="var(--silk-depth, #09090c)" />
+          <stop offset=".3" stopColor="var(--silk-inner, #121219)" />
+          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 55%, var(--silk-pearl-shadow, #30303a))" />
+          <stop offset=".52" stopColor="color-mix(in srgb, currentColor 32%, var(--silk-pearl, #f8f6ff))" />
+          <stop offset=".57" stopColor="color-mix(in srgb, currentColor 60%, var(--silk-pearl-ridge, #62616a))" />
+          <stop offset=".67" stopColor="var(--silk-slope, #302f38)" />
+          <stop offset=".9" stopColor="var(--silk-edge, #101015)" />
+          <stop offset="1" stopColor="var(--silk-ridge, #373640)" />
         </linearGradient>
         <linearGradient id="edge">
           <stop stopColor="white" stopOpacity="0" />

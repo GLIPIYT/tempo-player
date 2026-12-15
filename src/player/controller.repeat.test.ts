@@ -160,6 +160,25 @@ describe('SoundCloud Search repeat-one', () => {
     vi.unstubAllGlobals()
   })
 
+  it('plays an existing entry without re-shuffling or rewriting its origin', async () => {
+    mocks.api.scGetPlayback.mockResolvedValue({ url: 'https://media.example/selected.m3u8', cachedPath: null, format: 'hls' })
+    const player = new PlayerController()
+    player.toggleShuffle()
+    player.playTracks(['a', 'b', 'c'].map(id => ({ ...searchTrack(id), dbId: 7, homeMixKey: 'mix' })))
+    await flushMicrotasks()
+    player.addToQueue({ ...searchTrack('later'), listeningPlaylistId: 14 })
+    const before = player.getSnapshot().queue
+    player.playQueueIndex(2)
+    await flushMicrotasks()
+    const after = player.getSnapshot()
+    expect(after.queue).toBe(before)
+    expect(after.currentTrack).toBe(before[2])
+    expect(after.currentTrack?.homeMixKey).toBe('mix')
+    expect(after.queue[3].listeningPlaylistId).toBe(14)
+    expect(after.queueIndex).toBe(2)
+    expect(after.shuffle).toBe(true)
+  })
+
   it('switches between a playing queue and an independent paused queue at their own offsets', async () => {
     mocks.api.scGetPlayback.mockResolvedValue({ url: 'https://media.example/track.m3u8', cachedPath: null, format: 'hls' })
     const player = new PlayerController()

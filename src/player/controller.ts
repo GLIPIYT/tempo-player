@@ -438,6 +438,16 @@ export class PlayerController {
     void this.startPlayableFromCurrent()
   }
 
+  playQueueIndex(index: number): void {
+    if (!this.queueCtl.select(index)) return
+    this.cancelRadio()
+    this.finishListening('select')
+    this.nextStartReason = 'manual'
+    this.pendingTrackChangeReason = 'manual'
+    this.loadedSourceId = null
+    void this.startPlayableFromCurrent()
+  }
+
   async toggle(): Promise<void> {
     const cur = this.queueCtl.current()
     if (!cur) {
@@ -796,6 +806,7 @@ export class PlayerController {
             durationMs: Math.round((t.durationSec ?? 0) * 1000),
             artworkUrl: /^https?:\/\//.test(t.coverPath ?? '') ? t.coverPath : null,
           })
+          this.queueCtl.invalidateSnapshot()
         } catch {}
       }
       const playback = await fetchScPlayback(t.sourceId, cacheScBeforePlay(), t.externalUrl, false, true)
@@ -828,6 +839,7 @@ export class PlayerController {
           // Said out loud, so the player can show that it is looking rather
           // than claim there is no artist.
           t.resolving = true
+          this.queueCtl.invalidateSnapshot()
           this.emit()
           try {
             const extra = await api.ytdlpResolveOne(getSettings().ytdlp.path, t.sourceId)
@@ -845,6 +857,7 @@ export class PlayerController {
             // filing without them is better than not filing at all
           }
           t.resolving = false
+          this.queueCtl.invalidateSnapshot()
           // The track was changed in place, and React does not see that on its
           // own - the subscription is what makes the new names appear without
           // the track being restarted.
@@ -864,6 +877,7 @@ export class PlayerController {
             // Its presence is what puts the track in the library at all.
             cachedPath: file,
           })
+          this.queueCtl.invalidateSnapshot()
           bumpLibraryVersion()
         } catch {
           // playing matters more than filing; the track still plays
@@ -1538,7 +1552,7 @@ export class PlayerController {
     const cur = this.queueCtl.current()
     this.snapshot = {
       currentTrack: cur,
-      queue: this.queueCtl.getItems(),
+      queue: this.queueCtl.snapshotItems(),
       queueIndex: this.queueCtl.getIndex(),
       isPlaying: this.isPlaying,
       position: this.position,

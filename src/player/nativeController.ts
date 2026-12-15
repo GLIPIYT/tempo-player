@@ -65,6 +65,7 @@ type AppAudioPreferences = Pick<AppSettings, 'audio' | 'soundcloud' | 'ytdlp'>
 
 type NativeCommand =
   | { op: 'queueTab'; action: 'create' | 'switch' | 'remove' | 'discard' }
+  | { op: 'playAt'; index: number; trackKey: string }
   | { op: 'replace'; tracks: UnifiedTrack[]; index: number; play: boolean }
   | { op: 'migrate'; settings: NativeSettingsValues; tracks: UnifiedTrack[]; index: number }
   | { op: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'clear' }
@@ -78,6 +79,7 @@ type NativeCommand =
   | { op: 'spectrum'; enabled: boolean }
 
 function mergeQueuedControl(previous: NativeCommand, next: NativeCommand): boolean {
+  if (previous.op === 'playAt' && next.op === 'playAt') return true
   if (previous.op === 'seek' && next.op === 'seek') return true
   if (previous.op !== 'settings' || next.op !== 'settings' || previous.controlTrackKey === undefined
     || previous.controlTrackKey !== next.controlTrackKey || previous.clearTemporaryPlaybackRate
@@ -180,6 +182,8 @@ function queueSignature(queue: readonly UnifiedTrack[]): string {
     track.source,
     track.sourceId,
     track.dbId ?? '',
+    track.homeMixKey ?? '',
+    track.listeningPlaylistId ?? '',
     track.title,
     track.artists.join(','),
     track.album ?? '',
@@ -301,6 +305,13 @@ export class NativePlayerController {
     this.cancelContinuation()
     const queue = playlistId === undefined ? tracks : tracks.map(track => withPlaylistOrigin(track, playlistId))
     this.send({ op: 'replace', tracks: queue, index: startIndex, play: true })
+  }
+
+  playQueueIndex(index: number): void {
+    const track = this.snapshot.queue[index]
+    if (!Number.isInteger(index) || !track) return
+    this.cancelContinuation()
+    this.send({ op: 'playAt', index, trackKey: queueKey(track) })
   }
 
   toggle(): Promise<void> {

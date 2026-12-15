@@ -22,7 +22,8 @@ import { toast } from '../components/common/Toast'
 import { scTrackToUnified, scTracksToUnified, trackToUnified } from '../utils/unified'
 import { transientSoundCloudTrack } from '../utils/transientTracks'
 import HomeToolbar, { useHomeView } from '../components/home/HomeToolbar'
-import HomeMixFeature, { playHomeMix } from '../components/home/HomeMixFeature'
+import HomeMixFeature from '../components/home/HomeMixFeature'
+import { playHomeMix, selectMixTrack } from '../features/home/mixPlayback'
 import DeleteRuleDialog from '../components/common/DeleteRuleDialog'
 import { useCustomMixes } from '../features/mixes/useCustomMixes'
 import { presetFromMix } from '../features/mixes/presets'
@@ -203,7 +204,7 @@ export default function HomePage() {
               event.preventDefault()
               event.stopPropagation()
               setCtx({ x: event.clientX, y: event.clientY, track, tracks, index,
-                playback: { track: trackToUnified(track), playNow: () => playHomeMix(mix, tracks, index) } })
+                playback: { track: trackToUnified(track), playNow: () => selectMixTrack(mix, tracks, index) } })
             }}
             onOpen={(mix) => navigate({ name: 'hour-mix', mix })}
             onMixMenu={(event, mix) => {

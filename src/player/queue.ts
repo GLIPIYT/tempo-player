@@ -20,9 +20,25 @@ export class QueueController {
   private items: UnifiedTrack[] = []
   private index = -1
   private shuffled = false
+  private published: UnifiedTrack[] | null = null
 
   getItems(): UnifiedTrack[] {
     return this.items.slice()
+  }
+
+  // Playback position and the cursor can change without altering the list.
+  snapshotItems(): UnifiedTrack[] {
+    return this.published ??= this.items.slice()
+  }
+
+  invalidateSnapshot(): void {
+    this.published = null
+  }
+
+  select(index: number): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return false
+    this.index = index
+    return true
   }
 
   getIndex(): number {
@@ -52,10 +68,12 @@ export class QueueController {
     }
     this.base = this.base.map(replace)
     this.items = this.items.map(replace)
+    if (changed) this.invalidateSnapshot()
     return changed
   }
 
   setQueue(items: UnifiedTrack[], startIndex = 0): void {
+    this.invalidateSnapshot()
     this.base = items.slice()
     if (items.length === 0) {
       this.items = []
@@ -113,6 +131,7 @@ export class QueueController {
   }
 
   addToNext(t: UnifiedTrack): void {
+    this.invalidateSnapshot()
     if (this.items.length === 0) {
       this.base.push(t)
       this.items.push(t)
@@ -127,6 +146,7 @@ export class QueueController {
   }
 
   append(t: UnifiedTrack): void {
+    this.invalidateSnapshot()
     this.base.push(t)
     this.items.push(t)
     if (this.index === -1) this.index = 0
@@ -140,6 +160,7 @@ export class QueueController {
   move(from: number, to: number): void {
     const len = this.items.length
     if (from < 0 || from >= len || to < 0 || to >= len || from === to) return
+    this.invalidateSnapshot()
     const moved = this.items[from]
     const wasCurrent = from === this.index
     this.items.splice(from, 1)
@@ -170,6 +191,7 @@ export class QueueController {
 
   removeAt(i: number): void {
     if (i < 0 || i >= this.items.length) return
+    this.invalidateSnapshot()
     const removed = this.items[i]
     this.items.splice(i, 1)
     const basePos = this.base.indexOf(removed)
@@ -183,6 +205,7 @@ export class QueueController {
   }
 
   clear(): void {
+    this.invalidateSnapshot()
     this.base = []
     this.items = []
     this.index = -1
@@ -190,6 +213,7 @@ export class QueueController {
 
   setShuffled(on: boolean): void {
     if (on === this.shuffled) return
+    this.invalidateSnapshot()
     this.shuffled = on
     if (this.items.length <= 1) return
     if (on) {

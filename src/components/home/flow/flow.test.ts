@@ -5,7 +5,7 @@ import { QueueController } from '../../../player/queue'
 import { arcSlots, wrapped } from './songs'
 import { arcPose, closestTurn, coastTarget } from './arcMotion'
 import { artworkTint } from './coverTint'
-import { playingMix, shuffleMix } from './mixOrder'
+import { playingMix, shuffleMix } from '../../../features/home/mixOrder'
 
 describe('Home flow', () => {
   it.each([0, 1, 2, 3, 4, 10, 11, 12, 50, 300])('only mounts nearby covers once for %i songs', length => {
@@ -53,7 +53,7 @@ describe('Home flow', () => {
   it('respects source and actual play order, ignoring duplicates and unrelated queue additions', () => {
     const current = queued[1]
     const order = [{ ...queued[0], homeMixKey: undefined }, queued[2], queued[2], current]
-    expect(playingMix(mix, current, order)).toEqual({ active: true, tracks: [tracks[2], tracks[1], tracks[0]], index: 1 })
+    expect(playingMix(mix, current, order)).toEqual({ active: true, tracks: [tracks[2], tracks[1]], index: 1 })
   })
 
   it('keeps the active cover in sync after global shuffle without rewriting the original mix', () => {

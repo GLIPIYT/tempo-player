@@ -86,6 +86,7 @@ const fakePlayer: PlayerApi = {
   bufferPct: null,
   preparing: false,
   playTracks: () => undefined,
+  playQueueIndex: () => undefined,
   updateTrackMetadata: () => undefined,
   toggle: () => undefined,
   next: () => undefined,

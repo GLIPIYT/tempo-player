@@ -178,7 +178,7 @@ export default memo(function QueuePanel({
                 setDragFrom(null)
                 setDragOver(null)
               }}
-              onClick={() => p.playTracks(queue, index, track.listeningPlaylistId)}
+              onClick={() => p.playQueueIndex(index)}
             >
               <span className="qrow-num">{index + 1}</span>
               <Cover

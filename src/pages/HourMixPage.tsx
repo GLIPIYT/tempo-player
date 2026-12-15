@@ -12,6 +12,7 @@ import { useT } from '../i18n'
 import { usePlayerActions, usePlayerField } from '../player'
 import { useNav } from '../state/nav'
 import { mixTracksToUnified } from '../utils/unified'
+import { selectMixTrack } from '../features/home/mixPlayback'
 import type { HourMix } from '../utils/hourMixes'
 import CustomMixEditor from '../components/home/CustomMixEditor'
 import { customMixService } from '../features/mixes/service'
@@ -266,7 +267,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         ) : null}
         <CollectionTrackHeading count={shownTracks.length} query={query} onQuery={setQuery} />
         {mix.tracks.length > 0 && !shownTracks.length ? <p className="muted">{t('No tracks found')}</p> : <TrackList showSource tracks={shownTracks} showHeader
-          onPlayAt={index => player.playTracks(mixTracksToUnified(shownTracks, mix.key), index)} />}
+          onPlayAt={index => selectMixTrack(mix, shownTracks, index)} />}
       </EditorialDetailLayout>
     </>
   )

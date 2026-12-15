@@ -6,7 +6,7 @@ export type FlowSong = {
   videoId?: string | null
 }
 
-export type FlowMix = { title: string; subtitle: string; tint: string; songs: FlowSong[] }
+export type FlowMix = { key?: string; title: string; subtitle: string; tint: string; songs: FlowSong[] }
 
 export function wrapped(value: number, length: number) {
   return ((value % length) + length) % length

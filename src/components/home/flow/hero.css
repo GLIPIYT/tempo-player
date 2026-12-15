@@ -204,6 +204,71 @@
   .tempo-flow .flow-more .tool { width: 32px; height: 32px; }
 }
 
+/* In daylight the same folds catch the artwork colour on a tinted paper base. */
+html[data-theme-mode='light'] .tempo-flow {
+  --flow-paper: color-mix(in srgb, var(--light-paper, #eeedf3) 87%, var(--light-accent-source, #bba8da));
+  --flow-ink: color-mix(in srgb, var(--light-action-ink, #182029) 89%, var(--tint));
+  --flow-glass: color-mix(in srgb, var(--flow-paper) 73%, transparent);
+  --silk-base: #e6e4ec;
+  --silk-fold: #eeedf2;
+  --silk-shade: #a7a5bc;
+  --silk-gleam: #fffefa;
+  --silk-crease: #eae8f0;
+  --silk-shade-2: #d3d1db;
+  --silk-edge: var(--flow-paper);
+  --silk-ridge: #fcfbff;
+  --silk-depth: #d4d3e2;
+  --silk-inner: #f7f6fb;
+  --silk-pearl-shadow: #b7b6c8;
+  --silk-pearl: #fff;
+  --silk-pearl-ridge: #e0dfe8;
+  --silk-slope: #f8f7fb;
+  background-color: color-mix(in srgb, var(--tint) 13%, var(--flow-paper));
+  color: var(--flow-ink);
+  text-shadow: none;
+  box-shadow: inset 0 0 0 1px #26203b12;
+}
+html[data-theme-mode='light'] .tempo-flow .flow-light::after {
+  background:
+    linear-gradient(var(--flow-glass), transparent 35%, transparent 58%, var(--flow-glass) 83%),
+    radial-gradient(ellipse 52cqh 22cqh at 50% 12%, var(--flow-paper), transparent);
+}
+html[data-theme-mode='light'] .tempo-flow :is(.flow-heading, .flow-caption) {
+  text-shadow: 0 1px 9px #fff9;
+}
+html[data-theme-mode='light'] .tempo-flow :is(.flow-heading p, .flow-caption span) {
+  color: color-mix(in srgb, var(--flow-ink) 81%, var(--flow-paper));
+}
+html[data-theme-mode='light'] .tempo-flow .arc-song {
+  color: white;
+  background: var(--flow-paper);
+  box-shadow: 0 6px 21px #22143820;
+}
+html[data-theme-mode='light'] .tempo-flow .arc-song[data-slot='0'] {
+  box-shadow: 0 12px 30px #27194238, 0 0 36px color-mix(in srgb, var(--tint) 30%, transparent);
+}
+html[data-theme-mode='light'] .tempo-flow .arc-art {
+  filter: brightness(calc(.46 + var(--light) * .6));
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .tool) {
+  color: var(--flow-ink);
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .flow-more .tool) {
+  background: #ffffff60;
+  box-shadow: inset 0 0 0 1px #241d3512, 0 2px 6px #241d3507;
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .tool):hover {
+  background: #ffffffad;
+}
+html[data-theme-mode='light'] .tempo-flow .tool.primary {
+  background: color-mix(in srgb, var(--tint) 46%, #fff);
+  color: #141221;
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--tint) 28%, #24203615), inset 0 0 0 1px #ffffff69;
+}
+html[data-theme-mode='light'] .tempo-flow .tool.primary:hover {
+  background: color-mix(in srgb, var(--tint) 33%, #fff);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tempo-flow, .tempo-flow * { animation: none !important; transition: none !important; }
 }

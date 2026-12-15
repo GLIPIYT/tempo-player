@@ -1,8 +1,13 @@
-import type { Track, UnifiedTrack } from '../../../types/models'
-import type { HourMix } from '../../../utils/hourMixes'
+import type { Track, UnifiedTrack } from '../../types/models'
+import type { HourMix } from '../../utils/hourMixes'
 
 function identity(track: Track) {
   return track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
+}
+
+export function mixQueueIndex(queue: readonly UnifiedTrack[], key: string, track: Track) {
+  const id = identity(track)
+  return queue.findIndex(entry => entry.homeMixKey === key && entry.source + ':' + entry.sourceId === id)
 }
 
 export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: UnifiedTrack[]) {
@@ -25,8 +30,9 @@ export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: Un
     }
     if (!bySource.size) break
   }
-  tracks.push(...bySource.values())
-  return { tracks, index: tracks.indexOf(selected), active: true }
+  // A song deliberately removed from the queue must not reappear at its tail.
+  const index = tracks.indexOf(selected)
+  return index < 0 ? idle : { tracks, index, active: true }
 }
 
 export function shuffleMix(tracks: Track[]) {

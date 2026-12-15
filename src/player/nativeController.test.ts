@@ -210,6 +210,22 @@ describe('native player clock and track transitions', () => {
     expect(controller.getSnapshot().queue).toBe(queue)
   })
 
+  it('sends a guarded queue index instead of replacing the shuffled queue', async () => {
+    const controller = new NativePlayerController()
+    await flush()
+    const access = controller as unknown as NativeControllerTestAccess
+    const queue = [track('a'), track('inserted'), track('b')]
+    access.applySnapshot(snapshot(queue[0], 2, { queue, shuffle: true }))
+    controller.playQueueIndex(-1)
+    controller.playQueueIndex(2)
+    controller.playQueueIndex(3)
+    await flush()
+    const actions = mocks.invoke.mock.calls.flatMap(([name, args]) =>
+      name === 'native_audio_command' && ['playAt', 'replace'].includes(args?.command?.op) ? [args.command] : [],
+    )
+    expect(actions).toEqual([{ op: 'playAt', index: 2, trackKey: 'local:b' }])
+  })
+
   it('targets the displayed track and keeps the lyrics editor rate temporary', async () => {
     const controller = new NativePlayerController()
     await flush()
