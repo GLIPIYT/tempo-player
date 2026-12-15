@@ -181,16 +181,23 @@ fn scan_folder_blocking(
     root: &str,
     force: bool,
 ) -> Result<ScanSummary, String> {
+    static SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _scan_guard = SCAN_LOCK.get_or_init(|| Mutex::new(())).lock().map_err(|_| "library scan lock poisoned".to_string())?;
+    if !Path::new(root).is_dir() || !db.list_library_folders()?.iter()
+        .any(|folder| folder.id == folder_id && folder.path == root) {
+        return Err("library folder unavailable".into());
+    }
     let started = Instant::now();
     emit_progress(app, ScanPhase::Started, 0, 0, 0, 0, 0, 0, None);
 
     let known: HashMap<String, crate::models::FileStamp> = if force {
         HashMap::new()
     } else {
-        db.list_file_stamps()?
-            .into_iter()
-            .filter(|(p, _)| is_under(p, root))
-            .collect()
+        // A replacement file may intentionally live outside its original
+        // folder. It cannot be considered missing by this directory walk.
+        let mut stamps = db.list_file_stamps(folder_id)?;
+        stamps.retain(|path, _| is_under(path, root));
+        stamps
     };
 
     let last_emit = Arc::new(AtomicU64::new(now_millis()));
@@ -229,7 +236,9 @@ fn scan_folder_blocking(
 
     let (added, updated) = db.upsert_scanned_tracks(&outcome.new, &outcome.updated)?;
     let removed_count = db.delete_tracks_by_paths(&outcome.removed)?;
-    crate::library_identity::request_background_refresh();
+    if added + updated + removed_count > 0 {
+        crate::library_identity::request_background_refresh();
+    }
 
     let summary = ScanSummary {
         scanned_files: outcome.scanned_files,
@@ -1112,6 +1121,44 @@ pub fn startup_rescan(app: AppHandle) {
         return;
     }
     let _ = scan_folders_sequential(&state.db, &state.covers_dir, &app, false);
+}
+
+/// Count directory entries without opening audio files. Each root has its own
+/// baseline so an unplugged drive cannot stall imports from the other folders.
+pub fn start_periodic_rescan(app: AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut previous = HashMap::<i64, usize>::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(300));
+            let Ok(folders) = state.db.list_library_folders() else { continue };
+            previous.retain(|id, _| folders.iter().any(|folder| folder.id == *id));
+            for folder in folders.into_iter().filter(|folder| folder.enabled) {
+                let Some(count) = audio_file_count(Path::new(&folder.path)) else { continue };
+                let expected = previous.get(&folder.id).copied()
+                    .or_else(|| folder.track_count.and_then(|n| usize::try_from(n).ok()));
+                if expected == Some(count) {
+                    previous.insert(folder.id, count);
+                    continue;
+                }
+                if scan_folder_blocking(&state.db, &state.covers_dir, &app, folder.id, &folder.path, false).is_ok() {
+                    previous.insert(folder.id, count);
+                }
+            }
+        }
+    });
+}
+
+fn audio_file_count(root: &Path) -> Option<usize> {
+    if !root.is_dir() { return None; }
+    let mut count = 0;
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+        let entry = entry.ok()?;
+        if entry.file_type().is_file() && scanner::has_audio_extension(entry.path()) {
+            count += 1;
+        }
+    }
+    Some(count)
 }
 
 fn recover_pending_metadata_edits(db: &Db) -> Result<(), String> {

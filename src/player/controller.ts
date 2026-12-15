@@ -24,6 +24,7 @@ export interface PlayerSnapshot {
   currentTrack: UnifiedTrack | null
   queue: UnifiedTrack[]
   queueIndex: number
+  flowCursor?: string | null
   isPlaying: boolean
   position: number
   duration: number
@@ -657,6 +658,13 @@ export class PlayerController {
     this.emit()
   }
 
+  extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
+    this.cancelRadio()
+    this.queueCtl.extendFlow(tracks, refresh)
+    this.preloadNext()
+    this.emit()
+  }
+
   addToQueue(t: UnifiedTrack): void {
     this.cancelRadio()
     this.queueCtl.append(t)
@@ -1266,7 +1274,7 @@ export class PlayerController {
    * returns null so the player stops without polling an unavailable source.
    */
   private async autoPick(): Promise<UnifiedTrack | null> {
-    if (this.autoPickBusy) return null
+    if (this.autoPickBusy || this.queueCtl.current()?.homeMixKey === 'mix') return null
     this.autoPickBusy = true
     const expectedSeq = this.startSeq
     const stillCurrent = () => expectedSeq === this.startSeq && !this.exiting

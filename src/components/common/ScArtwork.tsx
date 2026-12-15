@@ -1,3 +1,4 @@
+import { useArtworkWindow } from './useArtworkWindow'
 import { memo, useCallback, useState } from 'react'
 import { buildArtworkSources, firstAvailableArtwork, type ArtworkResolution } from './artworkFallback'
 
@@ -51,11 +52,13 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
   const [failedSources, setFailedSources] = useState<string[]>([])
   const [loadedSource, setLoadedSource] = useState<string | null>(null)
   const source = firstAvailableArtwork(sources, failedSources)
+  const { ref, src } = useArtworkWindow(source, loading === 'lazy' && fetchPriority !== 'high')
   const attachImage = useCallback((image: HTMLImageElement | null) => {
+    ref(image)
     if (source && image?.complete && image.naturalWidth > 0) {
       setLoadedSource((current) => current === source ? current : source)
     }
-  }, [source])
+  }, [source, ref])
 
   if (!source) {
     return <span className="sc-art sc-art-fallback">{(title.trim()[0] ?? '?').toUpperCase()}</span>
@@ -71,7 +74,7 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
       <img
         className="sc-art"
         key={source}
-        src={source}
+        src={src}
         alt=""
         draggable={false}
         loading={loading}
@@ -79,7 +82,9 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
         decoding="async"
         ref={attachImage}
         onLoad={() => setLoadedSource(source)}
-        onError={() => setFailedSources((failed) => [...new Set([...failed, source])])}
+        onError={event => {
+          if (event.currentTarget.hasAttribute('src')) setFailedSources(failed => [...new Set([...failed, source])])
+        }}
       />
       {waiting ? (
         <span className="sc-art-veil">

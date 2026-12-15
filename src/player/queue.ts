@@ -5,7 +5,7 @@ export function withPlaylistOrigin(track: UnifiedTrack, playlistId?: number): Un
   return playlistId === undefined ? track : { ...track, listeningPlaylistId: playlistId }
 }
 
-const isFlowPick = (track: UnifiedTrack) => track.homeMixKey === 'mix' && track.source === 'soundcloud' && track.dbId == null
+const isFlowPick = (track: UnifiedTrack) => track.homeMixKey === 'mix' && track.source === 'soundcloud' && (track.flowPick ?? (track.dbId == null))
 
 function shuffleInto(target: UnifiedTrack[], head?: UnifiedTrack): UnifiedTrack[] {
   const arr = target.slice()
@@ -15,7 +15,7 @@ function shuffleInto(target: UnifiedTrack[], head?: UnifiedTrack): UnifiedTrack[
     arr[i] = arr[j]
     arr[j] = tmp
   }
-  return head?.homeMixKey === 'mix' ? spaceFlowPicks(arr, isFlowPick, !isFlowPick(head)) : arr
+  return head?.homeMixKey === 'mix' ? spaceFlowPicks(arr, isFlowPick, !isFlowPick(head), head.flowSpacing) : arr
 }
 
 export class QueueController {
@@ -64,6 +64,7 @@ export class QueueController {
         selectionReason: track.selectionReason,
         listeningPlaylistId: track.listeningPlaylistId,
         homeMixKey: track.homeMixKey,
+        flowEntry: track.flowEntry, flowSpacing: track.flowSpacing, flowPick: track.flowPick,
       }
       replacements.set(track, replacement)
       changed = true
@@ -146,6 +147,15 @@ export class QueueController {
     const basePos = cur ? this.base.indexOf(cur) : -1
     if (basePos >= 0) this.base.splice(basePos + 1, 0, t)
     else this.base.push(t)
+  }
+
+  extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
+    // Remove by entry reference so the original and shuffled orders agree.
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (this.items[i].homeMixKey !== 'mix') continue
+      if ((refresh && i > this.index) || i < this.index - 24) this.removeAt(i)
+    }
+    for (const track of tracks) this.append(track)
   }
 
   append(t: UnifiedTrack): void {

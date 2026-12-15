@@ -171,6 +171,7 @@ export interface LibraryOverview {
 }
 
 export interface Track {
+  flowEntry?: string
   /** Kept on temporary discoveries so plays can inform future recommendations. */
   provenance?: RecommendationProvenance
   id: number
@@ -311,6 +312,9 @@ export interface UnifiedTrack {
   listeningPlaylistId?: number
   /** Identifies the mix that started this queue, even when two mixes share a song. */
   homeMixKey?: string
+  flowEntry?: string
+  flowSpacing?: number
+  flowPick?: boolean
   source: SourceId
   sourceId: string
   dbId: number | null

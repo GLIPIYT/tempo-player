@@ -1,7 +1,7 @@
 import type { Track } from '../types/models'
 import type { CustomMixRule } from '../features/mixes/types'
 
-export type HomeMixKind = 'hour' | 'artist' | 'smart' | 'custom'
+export type HomeMixKind = 'flow' | 'hour' | 'artist' | 'smart' | 'custom'
 
 export interface HourMix {
   key: string
@@ -136,7 +136,7 @@ export function buildHourMixes(
   if (picks.length >= 4) {
     const ordered = picks.slice().sort((a, b) => stableMixRank(a.id) - stableMixRank(b.id) || a.id - b.id)
     mixes.push({
-      key: 'mix',
+      key: 'hour',
       kind: 'hour',
       title: hourMixTitle,
       description: 'Picked from what you usually play around this time of day',

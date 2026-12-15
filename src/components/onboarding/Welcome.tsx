@@ -73,15 +73,22 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
     }
   }, [step])
 
+  const eligibleFirst = first && (navigator.onLine && settings.soundcloud.mixSoundCloudIntoFlow
+    ? settings.soundcloud.flowLocalTracks > 0 || first.source === 'soundcloud'
+    : first.source === 'local' || !!first.dbId)
   const launch = () => {
     if (flow?.tracks.length) playHomeMix(flow)
-    else if (first) playerController.playTracks([{ ...first, homeMixKey: 'mix' }])
+    else if (first && eligibleFirst) playerController.playTracks([{
+      ...first, homeMixKey: 'mix', flowEntry: 'first-' + Date.now(),
+      flowSpacing: settings.soundcloud.mixSoundCloudIntoFlow && navigator.onLine ? settings.soundcloud.flowLocalTracks : -1,
+      flowPick: first.source === 'soundcloud',
+    }])
     else { setReturning(true); setStep('song'); return }
     navigate({ name: 'home' })
     finish()
   }
   if (step === 'tour') return <PlayerTour finish={finish} back={() => setStep('song')} launch={launch}
-    loading={flow === undefined} ready={!!flow?.tracks.length || !!first} single={(flow?.tracks.length ?? (first ? 1 : 0)) === 1} />
+    loading={flow === undefined} ready={!!flow?.tracks.length || !!eligibleFirst} single={(flow?.tracks.length ?? (first ? 1 : 0)) === 1} />
 
   return <div className="onb-backdrop">
     <div className="tempo-welcome" ref={card} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="welcome-title">
@@ -92,6 +99,7 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
       </div>
       <div className="welcome-content" key={step}>
         {profile ? <>
+          <h1 className="welcome-heading" id="welcome-title">{t('Welcome to Tempo')}</h1>
           <div className="welcome-record">
             <button type="button" className="welcome-portrait" onClick={() => void pick()} disabled={busy}
               aria-label={t('Choose image')}>
@@ -106,7 +114,6 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
               onClick={() => update({ profile: { avatarPath: null } })}>{t('Remove avatar')}</button>}
           </div>
           {failed && <p role="alert">{t('Could not open this image. Try another one.')}</p>}
-          <h1 id="welcome-title">{t('Welcome to Tempo')}</h1>
           <label htmlFor="welcome-name">{t('What should we call you?')}</label>
           <input id="welcome-name" className="text-input welcome-name" maxLength={32} placeholder={t('Your name')}
             value={name} onChange={event => setName(event.target.value)} spellCheck={false}
@@ -117,7 +124,7 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
       </div>
       <div className="welcome-foot">
         {!profile && <button className="icon-btn" aria-label={t('Back')} onClick={() => setStep('profile')}><ArrowLeft size={17} /></button>}
-        <button className="btn btn-primary" disabled={busy || (returning && !profile && !first && !flow)}
+        <button className="btn btn-primary" disabled={busy || (returning && !profile && !eligibleFirst && !flow?.tracks.length)}
           onClick={() => {
             if (profile) { save(); setStep('song') }
             else if (returning) launch()

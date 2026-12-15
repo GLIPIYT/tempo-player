@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
+import { useArtworkWindow } from './useArtworkWindow'
+import { cropYoutubeCover } from './youtubeCrop'
 import { getSettings } from '../../state/settings'
 import { buildCoverSources, coverSourceRetryDelay, isYoutubeArtworkSource, nextCoverSourceRetry, type CoverSourceRetry } from './coverSources'
 import { firstAvailableArtwork } from './artworkFallback'
@@ -41,12 +43,13 @@ function hueFor(label: string): number {
 
 export default function Cover({ path, label, size = 48, rounded = false, loading = 'lazy', fetchPriority = 'auto', thumbnailOnly = false, preferOriginal = false, youtubeVideoId, readable }: CoverProps) {
   const displayPixels = size * (globalThis.devicePixelRatio || 1) * (getSettings().font.uiScalePct / 100)
-  const sources = buildCoverSources(path, preferOriginal, displayPixels, youtubeVideoId)
+  const thumbnailSize = localArtworkSize(path, displayPixels, preferOriginal, thumbnailOnly)
+  const sources = useMemo(() => thumbnailSize ? [] : buildCoverSources(path, preferOriginal, displayPixels, youtubeVideoId),
+    [path, preferOriginal, displayPixels, youtubeVideoId, thumbnailSize])
   const radius = rounded ? '9999px' : 'var(--radius-sm)'
   const base: CSSProperties = { width: size, height: size, borderRadius: radius }
-  const thumbnailSize = localArtworkSize(path, displayPixels, preferOriginal, thumbnailOnly)
   if (path && thumbnailSize) {
-    return <LocalArtwork readable={readable} key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
+    return <LocalArtwork youtube={!!youtubeVideoId} readable={readable} key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
       label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base} />
   }
 
@@ -68,7 +71,8 @@ export default function Cover({ path, label, size = 48, rounded = false, loading
   return <CoverFallback label={label} size={size} base={base} />
 }
 
-function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base, readable }: {
+function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base, readable, youtube }: {
+  youtube: boolean
   readable?: boolean
   path: string; thumbnailSize: number; label: string; size: number; loading: 'eager' | 'lazy'; fetchPriority: CoverFetchPriority; base: CSSProperties
 }) {
@@ -88,11 +92,12 @@ function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority
 
   if (!source) return <CoverFallback label={label} size={size} base={base} elementRef={placeholder} />
   const sources = source === path ? [path] : [source, path]
-  return <CoverImage readable={readable} sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
+  return <CoverImage youtubeHint={youtube} readable={readable} sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
     onSourceFailed={failed => forgetArtworkThumbnail(path, thumbnailSize, failed)} />
 }
 
-function CoverImage({ sources, label, size, loading, fetchPriority, base, readable, onSourceFailed }: {
+function CoverImage({ sources, label, size, loading, fetchPriority, base, readable, onSourceFailed, youtubeHint }: {
+  youtubeHint?: boolean
   readable?: boolean
   sources: string[]
   label: string
@@ -147,26 +152,30 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, readab
     }
   }, [reload, source, youtube])
 
+  const url = source && srcFor(source)
+  const cacheRetry = url && source && youtube && (retryAttempt > 0 || reload > 0) && isYoutubeArtworkSource(source)
+    ? new URL(url) : null
+  cacheRetry?.searchParams.set('_tempo_retry', String(reload) + '.' + retryAttempt)
+  const image = useArtworkWindow(cacheRetry?.toString() ?? url, loading === 'lazy' && fetchPriority !== 'high')
   if (source) {
-    const url = srcFor(source)
-    const cacheRetry = youtube && (retryAttempt > 0 || reload > 0) && isYoutubeArtworkSource(source)
-      ? new URL(url)
-      : null
-    cacheRetry?.searchParams.set('_tempo_retry', `${reload}.${retryAttempt}`)
-    return (
+    const crop = youtube || youtubeHint
+    const sample = readable || (crop && isYoutubeArtworkSource(source))
+    const content = (
       <img
-        className="cover"
+        className={crop ? undefined : "cover"}
         key={`${source}:${retryAttempt}:${opaque}`}
-        crossOrigin={readable && !opaque ? 'anonymous' : undefined}
-        src={cacheRetry?.toString() ?? url}
+        crossOrigin={sample && !opaque ? 'anonymous' : undefined}
+        {...image}
+        onLoad={crop ? event => cropYoutubeCover(event.currentTarget) : undefined}
         alt=""
         loading={loading}
         {...{ fetchpriority: fetchPriority }}
         decoding="async"
         draggable={false}
-        onError={() => {
+        onError={event => {
+          if (!event.currentTarget.hasAttribute('src')) return
           // A cross-origin image can still be displayed if sampling is denied.
-          if (readable && !opaque) { setOpaque(true); return }
+          if (sample && !opaque) { setOpaque(true); return }
           const advanceYoutube = youtube && sources.at(-1) !== source
           const nextRetry = advanceYoutube ? null : nextCoverSourceRetry(source, retry)
           if (nextRetry) setRetry({ ...nextRetry, pending: true })
@@ -175,9 +184,10 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, readab
             setFailedSources(failed => [...new Set([...failed, source])])
           }
         }}
-        style={base}
+        style={crop ? { display: 'block', width: '100%', height: '100%', objectFit: 'cover' } : base}
       />
     )
+    return crop ? <span className="cover cover-youtube" style={{ ...base, display: 'block', overflow: 'clip' }}>{content}</span> : content
   }
 
   return <CoverFallback label={label} size={size} base={base} elementRef={placeholder} />

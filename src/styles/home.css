@@ -15,18 +15,20 @@
 .home-greeting, .home-actions { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .tempo-home .hero-title {
   color: var(--text);
-  font-size: clamp(20px, 1.56cqw, 27px);
+  font-size: clamp(24px, 1.95cqw, 34px);
   letter-spacing: -.035em;
   font-weight: 720;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.home-greeting-copy { min-width: 0; }
+.home-greeting-copy p { margin: 4px 0 0; color: var(--text-muted); font-size: clamp(12px, .9cqw, 14px); }
 .home-avatar {
   display: grid;
   place-items: center;
   flex: none;
-  width: 38px;
+  width: clamp(50px, 3.6cqw, 62px);
   aspect-ratio: 1;
   border-radius: 50%;
   overflow: hidden;
@@ -63,7 +65,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   column-gap: clamp(20px, 2cqw, 44px);
-  align-items: start;
+  align-items: stretch;
 }
 .tempo-home .home-section, .home-favorite-genre { min-width: 0; margin: 26px 0 0; }
 html.has-bg .tempo-home :is(.home-section, .home-favorite-genre) {
@@ -259,8 +261,8 @@ html.has-bg .tempo-home :is(.home-section, .home-favorite-genre) {
 }
 @container (width < 700px) {
   .home-greeting { gap: 7px; }
-  .home-avatar { width: 32px; }
-  .tempo-home .hero-title { font-size: 17px; }
+  .home-avatar { width: 42px; }
+  .tempo-home .hero-title { font-size: 20px; }
   .tempo-home .home-section-title { font-size: 16px; gap: 6px; }
   .home-actions .collection-catalog-search { flex: none; min-width: 0; width: 34px; padding: 0 8px; overflow: hidden; border-color: transparent; background: transparent; }
   .home-actions .collection-catalog-search:not(:focus-within, :has(button)) input { position: absolute; width: 34px; opacity: 0; cursor: pointer; }

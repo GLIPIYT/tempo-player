@@ -117,8 +117,12 @@ impl Default for NativePersistedState {
 #[serde(rename_all = "camelCase")]
 pub struct PlayerSnapshot {
     pub current_track: Option<Value>,
-    pub queue: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<Vec<Value>>,
+    pub queue_revision: u64,
+    pub next_cover_path: Option<String>,
     pub queue_index: i64,
+    pub flow_cursor: Option<String>,
     pub is_playing: bool,
     pub position: f64,
     pub duration: f64,

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::models::{RepeatMode, TrackPayload, MAX_QUEUE_ITEMS};
 
+static QUEUE_REVISION: AtomicU64 = AtomicU64::new(1);
 static ENTRY_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +35,8 @@ impl QueueEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NativeQueue {
+    #[serde(skip)]
+    revision: u64,
     base: Vec<QueueEntry>,
     items: Vec<QueueEntry>,
     index: Option<usize>,
@@ -41,7 +44,16 @@ pub struct NativeQueue {
 }
 
 impl NativeQueue {
+    // Advancing the cursor changes playback, but not the track list. Only
+    // mutations of that list require a fresh WebView payload.
+    fn touch(&mut self) {
+        self.revision = QUEUE_REVISION.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn revision(&self) -> u64 { self.revision }
+
     pub fn sanitize(&mut self) {
+        self.touch();
         if self.base.len() > MAX_QUEUE_ITEMS {
             self.base.truncate(MAX_QUEUE_ITEMS);
         }
@@ -96,6 +108,7 @@ impl NativeQueue {
         if tracks.len() > MAX_QUEUE_ITEMS {
             return Err(format!("queue exceeds {MAX_QUEUE_ITEMS} tracks"));
         }
+        self.touch();
         let entries: Vec<_> = tracks.into_iter().map(QueueEntry::new).collect();
         if entries.is_empty() {
             self.base.clear();
@@ -174,6 +187,7 @@ impl NativeQueue {
         if self.items.len() >= MAX_QUEUE_ITEMS {
             return Err(format!("queue exceeds {MAX_QUEUE_ITEMS} tracks"));
         }
+        self.touch();
         let entry = QueueEntry::new(track);
         if self.items.is_empty() {
             self.base.push(entry.clone());
@@ -205,11 +219,49 @@ impl NativeQueue {
         Ok(entry)
     }
 
+    // Queue entry IDs survive reordering and distinguish two tabs playing the
+    // same recording. No serialized copy of the queue is needed for the guard.
+    pub fn flow_cursor(&self) -> Option<String> {
+        let current = self.current()?;
+        let last = self.items.last()?;
+        if current.track["homeMixKey"] != "mix" && last.track["homeMixKey"] != "mix"
+            && !self.items.iter().any(|entry| entry.track["homeMixKey"] == "mix")
+        {
+            return None;
+        }
+        Some(format!("{}:{}:{}:{}", current.id, last.id, self.index?, self.len()))
+    }
+
+    pub fn extend_flow(&mut self, tracks: Vec<Value>, refresh: bool) -> Result<(), String> {
+        let Some(index) = self.index else { return Ok(()) };
+        if tracks.len() > 64 || tracks.iter().any(|track| track["homeMixKey"] != "mix") {
+            return Err("invalid flow batch".into());
+        }
+        let drop_ids: std::collections::HashSet<String> = self.items.iter().enumerate()
+            .filter(|(i, entry)| entry.track["homeMixKey"] == "mix"
+                && (*i < index.saturating_sub(24) || (refresh && *i > index)))
+            .map(|(_, entry)| entry.id.clone())
+            .collect();
+        if self.items.len() - drop_ids.len() + tracks.len() > MAX_QUEUE_ITEMS {
+            return Err(format!("queue exceeds {MAX_QUEUE_ITEMS} tracks"));
+        }
+        self.touch();
+        let removed = self.items[..index].iter().filter(|e| drop_ids.contains(&e.id)).count();
+        self.items.retain(|entry| !drop_ids.contains(&entry.id));
+        self.base.retain(|entry| !drop_ids.contains(&entry.id));
+        self.index = Some(index - removed);
+        for track in tracks {
+            self.append(track, false)?;
+        }
+        Ok(())
+    }
+
     pub fn move_item(&mut self, from: usize, to: usize) {
         let len = self.items.len();
         if from >= len || to >= len || from == to {
             return;
         }
+        self.touch();
         let moved = self.items.remove(from);
         self.items.insert(to, moved.clone());
         if let Some(base_at) = self.base.iter().position(|entry| entry.id == moved.id) {
@@ -249,6 +301,7 @@ impl NativeQueue {
         if index >= self.items.len() {
             return None;
         }
+        self.touch();
         let was_current = self.index == Some(index);
         let removed = self.items.remove(index);
         if let Some(base_at) = self.base.iter().position(|entry| entry.id == removed.id) {
@@ -268,6 +321,7 @@ impl NativeQueue {
     }
 
     pub fn clear(&mut self) {
+        self.touch();
         self.base.clear();
         self.items.clear();
         self.index = None;
@@ -277,6 +331,7 @@ impl NativeQueue {
         if on == self.shuffled {
             return;
         }
+        self.touch();
         self.shuffled = on;
         if self.items.len() <= 1 {
             return;
@@ -327,15 +382,19 @@ impl NativeQueue {
                 changed = true;
             }
         }
+        if changed { self.touch(); }
         Ok(changed)
     }
 
     pub fn update_entry(&mut self, id: &str, track: Value) {
+        let mut changed = false;
         for entry in self.base.iter_mut().chain(self.items.iter_mut()) {
-            if entry.id == id {
+            if entry.id == id && entry.track != track {
                 entry.track = track.clone();
+                changed = true;
             }
         }
+        if changed { self.touch(); }
     }
 }
 
@@ -344,17 +403,15 @@ fn shuffled_queue(head: Option<QueueEntry>, mut rest: Vec<QueueEntry>) -> Vec<Qu
     let is_pick = |entry: &QueueEntry| {
         entry.track["homeMixKey"] == "mix"
             && entry.track["source"] == "soundcloud"
-            && entry.track["dbId"].is_null()
+            && entry.track["flowPick"].as_bool().unwrap_or_else(|| entry.track["dbId"].is_null())
     };
     let mut result = Vec::with_capacity(rest.len() + 1);
     let flow = head
         .as_ref()
         .is_some_and(|entry| entry.track["homeMixKey"] == "mix");
-    let mut gap = if head.as_ref().is_some_and(is_pick) {
-        2
-    } else {
-        1
-    };
+    let spacing = head.as_ref().and_then(|entry| entry.track["flowSpacing"].as_u64())
+        .filter(|gap| (1..=10).contains(gap));
+    let mut gap = spacing.unwrap_or(2) - u64::from(!head.as_ref().is_some_and(is_pick));
     result.extend(head);
     if !flow || !rest.iter().any(is_pick) {
         result.extend(rest);
@@ -364,13 +421,17 @@ fn shuffled_queue(head: Option<QueueEntry>, mut rest: Vec<QueueEntry>) -> Vec<Qu
     // Same spacing as the browser player. Keep the current song first.
     let (picks, own): (Vec<_>, Vec<_>) = rest.into_iter().partition(is_pick);
     let mut picks = picks.into_iter();
+    if gap == 0 {
+        result.extend(picks.next());
+        gap = spacing.unwrap_or(2);
+    }
     let mut next_gap = 3;
     for entry in own {
         result.push(entry);
         gap -= 1;
         if gap == 0 {
             result.extend(picks.next());
-            gap = next_gap;
+            gap = spacing.unwrap_or(next_gap);
             next_gap = 5 - next_gap;
         }
     }

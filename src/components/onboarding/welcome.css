@@ -40,30 +40,33 @@
   text-wrap: balance;
 }
 .welcome-record {
-  height: clamp(104px, 21vh, 174px);
+  height: clamp(116px, 20vh, 164px);
   display: grid;
   place-items: center;
   position: relative;
   isolation: isolate;
-  margin: 16px -26px 0;
-  overflow: hidden;
-  background: radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 21%, transparent), transparent 70%);
+  margin: 12px 0 4px;
+  background: radial-gradient(ellipse closest-side, color-mix(in srgb, var(--accent) 23%, transparent), transparent);
 }
 .welcome-record::before, .welcome-record::after {
   content: '';
   position: absolute;
-  height: 190%;
-  aspect-ratio: 1;
-  border-radius: 50%;
+  inset: 5% 0;
   z-index: -1;
-  mask-image: radial-gradient(closest-side, #000 32%, transparent 98%);
-  background: repeating-radial-gradient(circle at center, color-mix(in srgb, var(--accent) 34%, transparent) 0 1px, transparent 1px 5px);
-  transform: scaleX(1.7);
+  background: var(--tempo-gradient, var(--accent));
+  mask: radial-gradient(ellipse closest-side, #000 26%, transparent 98%);
+  opacity: .46;
 }
-.welcome-record::after { transform: scaleX(1.4) rotate(-8deg) translateX(4%); opacity: .46; }
+.welcome-record::after {
+  inset: 18% 0;
+  mask: repeating-linear-gradient(90deg, #000 0 3px, transparent 3px 9px),
+    radial-gradient(ellipse closest-side, #000 40%, transparent);
+  mask-composite: intersect;
+  clip-path: polygon(0 42%, 12% 34%, 18% 48%, 25% 19%, 32% 36%, 42% 0, 60% 8%, 69% 29%, 75% 14%, 83% 40%, 90% 27%, 100% 44%, 100% 58%, 90% 73%, 83% 60%, 75% 86%, 69% 71%, 60% 92%, 42% 100%, 32% 64%, 25% 81%, 18% 52%, 12% 66%, 0 58%);
+}
 .welcome-portrait {
   position: relative;
-  height: 75%;
+  height: 76%;
   aspect-ratio: 1;
   border: 4px solid var(--bg-elevated);
   border-radius: 50%;
@@ -72,7 +75,7 @@
   padding: 0;
   background: var(--tempo-gradient, var(--accent));
   color: var(--bg);
-  box-shadow: 0 10px 24px #0002;
+  box-shadow: 0 0 0 1px var(--border), 0 10px 24px #0002;
   transition: transform .2s ease;
 }
 .welcome-portrait:hover { transform: scale(1.035); }
@@ -91,12 +94,16 @@
   color: var(--text);
   border: 1px solid var(--border);
 }
-.welcome-avatar-buttons { justify-content: center; }
-.welcome-avatar-buttons + h1 { text-align: center; }
+.tempo-welcome .welcome-heading { text-align: center; margin: 24px auto 4px; }
+.welcome-avatar-buttons { justify-content: center; margin: 2px 0 20px; gap: 4px; }
+.welcome-avatar-buttons .btn { border-color: transparent; background: transparent; font-size: 12px; }
+.welcome-avatar-buttons .btn:first-child { color: var(--accent-strong); }
+.welcome-avatar-buttons .btn + .btn { color: var(--text-muted); }
+.welcome-avatar-buttons .btn:hover { background: var(--surface-hover); }
 .welcome-content label, .welcome-content p, .tempo-guide p { color: var(--text-muted); font-size: 13px; }
 .tempo-welcome .text-input { width: 100%; height: 40px; margin-top: 7px; border-radius: 10px; }
 .welcome-foot { margin-top: 20px; }
-.welcome-foot .btn-primary { flex: 1; min-height: 40px; border-radius: 10px; }
+.welcome-foot .btn-primary { flex: 1; justify-content: center; min-height: 40px; border-radius: 10px; }
 .welcome-source { justify-content: space-between; }
 .welcome-source { flex-wrap: wrap; }
 .welcome-find { display: block; position: relative; margin: 6px 0 8px; }
@@ -121,7 +128,6 @@
 .welcome-song small { margin-top: 4px; color: var(--text-muted); }
 .welcome-song:hover, .welcome-song[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .welcome-song[aria-pressed=true] > svg { color: var(--accent); }
-.tempo-welcome .flow-preference { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
 .welcome-spin { animation: welcome-spin .8s linear infinite; }
 .tempo-guide { position: fixed; inset: 0; z-index: 2400; pointer-events: none; }
 .guide-spot {
@@ -148,7 +154,11 @@
 .guide-top progress::-webkit-progress-value { background: var(--tempo-gradient, var(--accent)); border-radius: 4px; transition: width .22s; }
 .tempo-guide h2 { font-size: 22px; margin: 12px 0 6px; letter-spacing: -.025em; }
 .tempo-guide p { margin: 0 0 18px; line-height: 1.55; }
-.guide-buttons { gap: 6px; flex-wrap: wrap; }
+.guide-buttons { gap: 6px; }
+.guide-buttons .btn-primary { margin-left: auto; min-width: 0; justify-content: center; white-space: normal; }
+.guide-buttons .btn-primary:nth-child(2) { flex: 1; }
+.guide-buttons .btn-ghost { margin-right: 0; }
+.guide-buttons .btn-ghost + .btn-primary { margin-left: 0; }
 .tempo-guide button:focus-visible, .tempo-welcome button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes welcome-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes welcome-spin { to { transform: rotate(360deg); } }

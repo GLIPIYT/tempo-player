@@ -8,6 +8,7 @@ import TitleBar from './components/layout/TitleBar'
 import ListeningHistoryHost from './features/listening-history/ListeningHistoryHost'
 import YearRecapHost from './features/year-recap/YearRecapHost'
 import Onboarding from './components/onboarding/Onboarding'
+import FlowBridge from './features/home/FlowBridge'
 import PresenceBridge from './components/integration/PresenceBridge'
 import LyricsAnalysisBridge from './components/integration/LyricsAnalysisBridge'
 import MiniPlayerBridge from './components/integration/MiniPlayerBridge'
@@ -56,6 +57,7 @@ function Shell() {
         <MiniPlayerBridge />
         <SystemBridge />
         <LoudnessBridge />
+        <FlowBridge />
         {profile.onboarded && <UpdateWatcher onReady={setUpdatesReady} />}
         <CacheToasts />
         <CacheChoiceDialog />

@@ -34,11 +34,11 @@ interface HomeMixFeatureProps {
 
 const MixArtwork = memo(function MixArtwork({ item, active }: ArtworkProps) {
   return <Cover path={item.image} label={item.title} youtubeVideoId={item.videoId} size={172}
-    loading={active ? 'eager' : 'lazy'} fetchPriority={active ? 'high' : 'low'} thumbnailOnly readable />
+    loading="eager" fetchPriority={active ? 'high' : 'low'} thumbnailOnly readable />
 })
 
 function heading(mix: HourMix, t: (key: string) => string) {
-  return mix.kind === 'hour' ? t('My flow') : mix.title
+  return mix.kind === 'flow' ? t('My flow') : mix.title
 }
 
 function mixTime(mix: HourMix) {
@@ -55,13 +55,23 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
   const t = useT()
   const { settings } = useSettings()
   const lang = resolveLang(settings.lang)
-  const reorder = useMixReorder(mixes.map(mix => mix.key), onReorder, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const flow = mixes.find(mix => mix.kind === 'flow')
+  const movable = mixes.filter(mix => mix.kind !== 'flow')
+  const reorder = useMixReorder(movable.map(mix => mix.key), onReorder, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   return createPortal(
     <Modal open onClose={close} title={t('Mixes')} className="home-mix-picker">
+      {flow && <div className="home-flow-pin">
+        <button type="button" className="home-mix-choice" aria-pressed={selected === flow.key} onClick={() => select(flow.key)}
+          onContextMenu={event => { close(); onMixMenu(event, flow) }}>
+          <Cover path={flow.tracks[0]?.coverPath} label={flow.title} size={42} thumbnailOnly />
+          <span><strong>{flow.title}</strong><small>{t(flow.description)}</small></span>
+          {selected === flow.key && <Check size={18} />}
+        </button>
+      </div>}
       <div ref={reorder.railRef} {...reorder.railHandlers} role="group" aria-label={t('Choose a mix')}
         className={`home-mix-items${reorder.draggingKey ? ' is-reordering' : ''}`}>
         <span ref={reorder.slotRef} className="home-mix-drop-slot" aria-hidden="true" />
-        {mixes.map(mix => (
+        {movable.map(mix => (
           <button type="button" className={`home-mix-choice${reorder.draggingKey === mix.key ? ' is-dragging' : ''}`}
             key={mix.key} data-mix-key={mix.key} aria-pressed={selected === mix.key}
             title={t('Drag to reorder. Alt + arrow keys also move the mix.')}
@@ -90,6 +100,7 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
 export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const { mixes, motion, onCreateRule, onOpen, onTrackMenu, onMixMenu, onSectionMenu } = props
   const t = useT()
+  const { settings } = useSettings()
   const current = usePlayerField('currentTrack')
   const queue = usePlayerField('queue')
   const playing = usePlayerField('isPlaying')
@@ -100,7 +111,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     const key = selected ?? current?.homeMixKey
     const found = mixes.find(item => item.key === key)
     if (!found && key === 'mix' && current?.homeMixKey === key) {
-      return { key, kind: 'hour' as const, title: t('My flow'), description: 'Music for this hour', tracks: [] }
+      return { key, kind: 'flow' as const, title: t('My flow'), description: 'Endless playback', tracks: [] }
     }
     return found ?? mixes[0]
   }, [selected, current, mixes, t])
@@ -108,15 +119,22 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const view = useMemo(() => {
     if (!mix) return null
     const session = playingMix(mix, current, queue)
+    const seen = new Set<string>()
+    const coverKey = (track: Track) => {
+      const key = track.source + ':' + track.id
+      if (seen.has(key) && track.flowEntry) return track.flowEntry
+      seen.add(key)
+      return key
+    }
     return {
       ...session,
       key: mix.key,
       title: heading(mix, t),
-      subtitle: mix.kind === 'hour' ? t(mix.description === 'Picked from what you usually play around this time of day' ? 'Music for this hour' : mix.description) : mix.kind === 'artist' ? t('Artist mix')
+      subtitle: mix.kind === 'artist' ? t('Artist mix')
         : mix.kind === 'custom' ? mix.description || t('Custom mix') : t(mix.description),
       tint: '#b7acff',
       songs: session.tracks.map(track => ({
-        id: track.source + ':' + track.id, artist: track.artistName || t('Unknown artist'),
+        id: coverKey(track), artist: track.artistName || t('Unknown artist'),
         image: track.coverPath, title: track.title, videoId: track.source === 'youtube' ? track.externalId : null,
       })),
     }
@@ -142,7 +160,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
       shuffle={() => {
         const source = mix.tracks.length ? mix.tracks : view.tracks
         if (shuffle) playHomeMix(mix, source, Math.floor(Math.random() * source.length))
-        else playHomeMix(mix, shuffleMix(source, mix.kind === 'hour'))
+        else playHomeMix(mix, shuffleMix(source, mix.kind === 'flow', settings.soundcloud.flowLocalTracks))
       }}
       open={open}
       onMixMenu={event => onMixMenu(event, mix)}

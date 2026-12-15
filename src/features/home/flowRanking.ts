@@ -13,7 +13,7 @@ export interface FlowCandidate {
 
 const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
 const compact = (value: string) => norm(value).replace(/[^\p{L}\p{N}]/gu, '')
-const sourceKey = (track: Track) => track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
+export const sourceKey = (track: Track) => track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
 const weight = (track: Track, liked: ReadonlySet<number>) => {
   const plays = Math.max(0, track.playCount)
   // Saturation stops old broken counters and long repeat sessions dominating.
@@ -91,8 +91,11 @@ function sameLength(a: number | null, b: number | null) {
   return a != null && b != null && Math.abs(a - b) <= Math.max(3, Math.min(a, b) * .018)
 }
 
-export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>) {
-  if (!candidates.length || base.length < 2) return base
+export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
+  spacing?: number, preceding = 0) {
+  const pure = spacing === 0
+  if (pure) base = []
+  if (!candidates.length || (!pure && !base.length)) return base
   const byId = new Map<string, Track>()
   const byRecording = new Map<string, Track[]>()
   const artists = new Set<string>()
@@ -149,11 +152,14 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
-    if (score < .78) return
+    if (!pure && score < .78) return
     groups.add(item.group)
     if ((pool.get(key)?.score ?? -1) >= score) return
-    const track = local ?? transientSoundCloudTrack(sc)
-    if (!local) {
+    // An owned copy is useful evidence in every mode. In streaming-only
+    // mode an exact match must still point to the SoundCloud recording.
+    const copy = spacing == null ? local : byId.get('soundcloud:' + sc.id)
+    const track = copy ? (spacing == null ? copy : { ...copy }) : transientSoundCloudTrack(sc)
+    if (!copy || spacing != null) {
       track.provenance = {
         origin: 'home', placement: 'home', selection: 'queue', recordingGroup: item.group,
         recordingKey: item.group, recommendationId: 'flow:' + sc.id + ':' + track.addedAt,
@@ -166,23 +172,27 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const result: Track[] = []
   const used = new Set<string>()
   const usedSeeds = new Map<string, number>()
-  let gap = 2
-  for (let i = 0; i < base.length; i++) {
-    result.push(base[i])
-    if (--gap > 0) continue
-    const neighbours = [norm(base[i].artistName), norm(base[i + 1]?.artistName)]
+  let gap = (spacing ?? 2) - preceding
+  for (let i = 0; i <= base.length || (pure && result.length < 24); i++) {
+    if (i > 0 && !pure) { result.push(base[i - 1]); gap-- }
+    if (gap > 0) continue
+    if (!pool.size) {
+      if (!pure) result.push(...base.slice(i))
+      break
+    }
+    const neighbours = [norm(result.at(-1)?.artistName), norm(base[i]?.artistName)]
     let best: Pick | undefined, top = -Infinity
     for (const pick of pool.values()) {
-      if (used.has(pick.artist)) continue
-      const score = pick.score - (neighbours.includes(pick.artist) ? .9 : 0) - (usedSeeds.get(pick.origin) ?? 0) * .65
+      if (spacing == null && used.has(pick.artist)) continue
+      const score = pick.score - (used.has(pick.artist) ? 2 : 0) - (neighbours.includes(pick.artist) ? 1.6 : 0) - (usedSeeds.get(pick.origin) ?? 0) * .65
       if (score > top) { top = score; best = pick }
     }
-    if (!best) continue
+    if (!best) { if (pure) break; continue }
     pool.delete(best.key)
     result.push(best.track)
     used.add(best.artist)
     usedSeeds.set(best.origin, (usedSeeds.get(best.origin) ?? 0) + 1)
-    gap = used.size % 2 ? 3 : 2
+    gap = spacing ?? (used.size % 2 ? 3 : 2)
   }
   return result
 }

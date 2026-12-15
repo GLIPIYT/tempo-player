@@ -840,15 +840,15 @@ impl Db {
         })
     }
 
-    pub fn list_file_stamps(&self) -> Result<HashMap<String, FileStamp>, String> {
+    pub fn list_file_stamps(&self, folder_id: i64) -> Result<HashMap<String, FileStamp>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT path, file_size, file_mtime_ns FROM tracks WHERE folder_id IS NOT NULL AND missing_at IS NULL",
+                    "SELECT path, file_size, file_mtime_ns FROM tracks WHERE folder_id = ?1 AND missing_at IS NULL",
                 )
                 .map_err(db_err)?;
             let mapped = stmt
-                .query_map([], |row| {
+                .query_map([folder_id], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         FileStamp {
@@ -6313,7 +6313,7 @@ mod tests {
         let fresh = track_input(&media_0, folder.id, "Song A", Some("Artist X"), Some("Album Y"));
         let counts = db.upsert_scanned_tracks(&[fresh], &[]).unwrap();
         assert_eq!(counts, (1, 0));
-        let stamps = db.list_file_stamps().unwrap();
+        let stamps = db.list_file_stamps(folder.id).unwrap();
         assert!(stamps.contains_key(&media_0));
         assert_eq!(stamps[&media_0].size, 1024);
         assert_eq!(stamps[&media_0].mtime_ns, 111_000_000_000);

@@ -193,6 +193,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         kind={t(
           mix.kind === 'custom'
             ? 'Custom mix'
+            : mix.kind === 'flow' ? 'Endless playback'
             : mix.kind === 'hour'
               ? 'For this hour'
               : mix.kind === 'artist'

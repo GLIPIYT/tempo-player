@@ -137,6 +137,7 @@ pub fn run() {
                 let state = handle.state::<commands::AppState>();
                 soundcloud_store::startup_maintenance(&state.db, &state.sc_cache_dir, &state.covers_dir);
                 commands::startup_rescan(handle.clone());
+                commands::start_periodic_rescan(handle.clone());
                 // Scan and fingerprint in sequence so startup does not compete with two library walks.
                 if let Err(error) = library_identity::start_background_indexer(
                     state.db.clone(),

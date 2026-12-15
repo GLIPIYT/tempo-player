@@ -15,7 +15,6 @@ import type { Playlist, ScTrack, TopTrackItem, Track } from '../types/models'
 import { useHomePageData } from '../features/home/useHomePageData'
 import { useFolders } from '../hooks/useFolders'
 import { useLibraryVersion } from '../hooks/useLibraryVersion'
-import { useScanProgress } from '../hooks/useScanProgress'
 import { useSettings } from '../state/settings'
 import { useT } from '../i18n'
 import { playerController } from '../player/controller'
@@ -24,7 +23,7 @@ import { bumpLibraryVersion } from '../utils/libraryVersion'
 import { toast } from '../components/common/Toast'
 import { scTrackToUnified, scTracksToUnified, trackToUnified } from '../utils/unified'
 import { transientSoundCloudTrack } from '../utils/transientTracks'
-import HomeToolbar, { useHomeView } from '../components/home/HomeToolbar'
+import HomeToolbar from '../components/home/HomeToolbar'
 import HomeMixFeature from '../components/home/HomeMixFeature'
 import { playHomeMix, selectMixTrack } from '../features/home/mixPlayback'
 import DeleteRuleDialog from '../components/common/DeleteRuleDialog'
@@ -57,15 +56,13 @@ const NO_PLAYLISTS: Playlist[] = []
 
 export default function HomePage() {
   const page = useRef<HTMLDivElement>(null)
-  const { view, update } = useHomeView()
   const [searching, setSearching] = useState(false)
-  const cardSize = useHomeRailCardSize(page, view.compact)
+  const cardSize = useHomeRailCardSize(page)
   const [deletingRule, setDeletingRule] = useState<CustomMixRule | null>(null)
   const t = useT()
   const { settings } = useSettings()
   const { navigate } = useNav()
   const foldersApi = useFolders()
-  const scan = useScanProgress()
   const version = useLibraryVersion()
   const [editingRule, setEditingRule] = useState<CustomMixRule | 'new' | null>(null)
   const mixPresentation = useMixPresentation()
@@ -158,8 +155,9 @@ export default function HomePage() {
 
   const hidden = (id: string) => isSectionHidden(id)
   const allMixes = applyMixOrder([...hourMixes, ...custom.mixes], mixPresentation.order)
-  const visibleMixes = allMixes.filter((mix) => !hidden(`home.mix:${mix.key}`)
+  const orderedMixes = allMixes.filter((mix) => !hidden(`home.mix:${mix.key}`)
     && !isMixGenerationHidden(mix, mixPresentation.hiddenGenerations))
+  const visibleMixes = home.flow ? [home.flow, ...orderedMixes] : orderedMixes
   const featuredPlaylists = home.data?.featuredPlaylists ?? NO_PLAYLISTS
   const hasPlaylistHistory = home.data?.hasPlaylistHistory ?? false
 
@@ -197,7 +195,7 @@ export default function HomePage() {
         onSave={custom.save} onDelete={editingRule !== 'new' && editingRule.id != null ? () => custom.remove(editingRule.id!) : undefined} onClose={() => setEditingRule(null)} /></Suspense> : null}
       {error ? <div className="error-line">{error}</div> : null}
       {custom.error ? <div className="error-line">{custom.error}</div> : null}
-      <HomeToolbar view={view} update={update} busy={foldersApi.busy} scanning={scan.active}
+      <HomeToolbar busy={foldersApi.busy}
         add={() => void foldersApi.addFolder()} onSearch={setSearching} onPlay={playSection} onTrackMenu={trackContext} />
       <ScanLine />
       <div hidden={searching}>
@@ -206,7 +204,7 @@ export default function HomePage() {
             mixes={visibleMixes}
             onReorder={keys => saveMixOrder(mergeMixOrder(allMixes.map(mix => mix.key), keys))}
             onCreateRule={() => setEditingRule('new')}
-            motion={view.motion}
+            motion
             loading={!home.foregroundReady}
             onTrackMenu={(event, track, tracks, index, mix) => {
               event.preventDefault()
@@ -216,6 +214,13 @@ export default function HomePage() {
             }}
             onOpen={(mix) => navigate({ name: 'hour-mix', mix })}
             onMixMenu={(event, mix) => {
+              if (mix.kind === 'flow') {
+                event.preventDefault()
+                openContextMenu({ x: event.clientX, y: event.clientY, title: mix.title, items: [
+                  { id: 'flow', label: t('Start My flow'), icon: <Play size={13} />, disabled: !mix.tracks.length, onSelect: () => playHomeMix(mix) },
+                ] })
+                return
+              }
               if (!mix.rule) return sectionMenu(event, { title: mix.title, id: 'home.mix:' + mix.key, tracks: mix.tracks, play: () => playHomeMix(mix) })
               event.preventDefault(); event.stopPropagation()
               const items: ContextMenuItem[] = [

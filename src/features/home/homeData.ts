@@ -6,7 +6,7 @@ interface HomeDataEntry {
   data: unknown
 }
 
-const MAX_HOME_CACHE_ENTRIES = 32
+const MAX_HOME_CACHE_ENTRIES = 5
 
 export interface HomeDataCache {
   peek<T>(key: string): HomeDataEntry & { data: T } | undefined

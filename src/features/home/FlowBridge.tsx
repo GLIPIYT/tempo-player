@@ -1,0 +1,83 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { api } from '../../api/client'
+import { playerController } from '../../player/controller'
+import { usePlayerField } from '../../player/usePlayer'
+import { mixTracksToUnified } from '../../utils/unified'
+import type { UnifiedTrack } from '../../types/models'
+import { libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
+import { useFlowMode } from './useMyFlow'
+import { recommendationService } from '../recommendations/service'
+import { shuffleMix } from './mixOrder'
+
+const LOOKAHEAD = 7
+
+async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean) {
+  const [data, hour] = await Promise.all([api.getHomePageData(), api.getHourPicks(30).catch(() => [])])
+  // Sample a different slice on large libraries. Do not fetch the full catalog.
+  if (mode !== 0 && data.total > data.mixLibrary.length) {
+    const offset = Math.floor(Math.random() * Math.max(1, data.total - 96))
+    const page = await api.libraryTracks('', 96, offset, 'added', 'all', 'all').catch(() => [])
+    data.mixLibrary = [...page, ...data.mixLibrary]
+  }
+  const pool = libraryPool(data, hour)
+  const fresh = mode === 0 ? [] : libraryBatch(pool, previous)
+  const base = shuffle ? shuffleMix(fresh) : fresh
+  // Small libraries should not cause seven consecutive database reads. Keep
+  // their rotation intact, including the spacing across the batch boundary.
+  if (mode !== 0 && base.length && base.length < LOOKAHEAD) {
+    const rotation = libraryBatch(pool)
+    if (rotation.length) {
+      let i = (rotation.indexOf(base.at(-1)!) + 1) % rotation.length
+      while (base.length < LOOKAHEAD + 1) {
+        base.push(rotation[i])
+        i = (i + 1) % rotation.length
+      }
+    }
+  }
+  const tracks = await makeFlowBatch(data, pool, base, mode, previous, true)
+  return mixTracksToUnified(tracks, 'mix')
+}
+
+// Independent of Home. Only queue edits, song changes and the actual flow
+// preferences can initiate work. Never subscribe to the position clock.
+export default function FlowBridge() {
+  const queue = usePlayerField('queue')
+  const index = usePlayerField('queueIndex')
+  const shuffle = usePlayerField('shuffle')
+  const mode = useFlowMode()
+  const [retry, setRetry] = useState(0)
+  const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
+    () => recommendationService.getSnapshot().tracks.length > 0)
+  useEffect(() => {
+    if (index < 0 || !queue.some(entry => entry.homeMixKey === 'mix')) return
+    const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
+    const changed = upcoming.some(entry => entry.flowSpacing !== mode)
+    // Home can be played before the first recommendation response arrives.
+    // Backfill the stream once picks are available, keeping the playing song.
+    const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(LOOKAHEAD, mode)
+      && !upcoming.some(entry => entry.flowPick)
+    const refresh = changed || enrich
+    if (!refresh && upcoming.length >= LOOKAHEAD) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stillCurrent = () => {
+      const now = playerController.getSnapshot()
+      return !cancelled && now.queue === queue && now.queueIndex === index
+    }
+    const later = () => { timer = setTimeout(() => setRetry(value => value + 1), 30_000) }
+    const refill = async () => {
+      const previous = (refresh ? queue.slice(0, index + 1) : queue).slice(-64)
+      const batch = await nextBatch(previous, mode, shuffle)
+      if (!stillCurrent()) return
+      if (enrich && !batch.some(entry => entry.flowPick)) return
+      if (batch.length || refresh) playerController.extendFlow(batch, refresh)
+      else later()
+    }
+    // Coalesce rapid wheel gestures and slider updates.
+    timer = setTimeout(() => {
+      void refill().catch(() => { if (stillCurrent()) later() })
+    }, refresh || upcoming.length === 0 ? 0 : 150)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [queue, index, mode, shuffle, retry, hasSuggestions])
+  return null
+}

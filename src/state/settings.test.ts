@@ -13,13 +13,14 @@ afterEach(() => {
 })
 
 describe('player layout and lyrics settings', () => {
-  it('only mixes SoundCloud into My flow after explicit opt-in and keeps existing profiles onboarded', () => {
+  it('enables SoundCloud by default, respects opt-out and keeps existing profiles onboarded', () => {
     for (const value of [undefined, 'true', false, true]) {
       vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
         profile: { onboarded: true, nickname: 'Юля' }, soundcloud: { mixSoundCloudIntoFlow: value },
       }) })
       const settings = loadSettings()
-      expect(settings.soundcloud.mixSoundCloudIntoFlow).toBe(value === true)
+      expect(settings.soundcloud.mixSoundCloudIntoFlow).toBe(value !== false)
+      expect(settings.soundcloud.flowLocalTracks).toBe(2)
       expect(settings.profile.onboarded).toBe(true)
     }
   })

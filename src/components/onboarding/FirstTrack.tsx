@@ -11,7 +11,6 @@ import { scTrackToUnified, trackToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
 import Cover from '../common/Cover'
 import { Segmented } from '../settings/SettingsControls'
-import FlowSwitch from '../settings/FlowSwitch'
 
 export default function FirstTrack({ onPlay }: { onPlay: (track: UnifiedTrack) => void }) {
   const t = useT()
@@ -89,6 +88,5 @@ export default function FirstTrack({ onPlay }: { onPlay: (track: UnifiedTrack) =
         </button>
       })}
     </div>
-    <FlowSwitch />
   </>
 }

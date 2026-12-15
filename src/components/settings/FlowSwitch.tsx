@@ -1,6 +1,6 @@
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
-import { SettingsSwitch } from './SettingsControls'
+import { CommitSlider, SettingsSwitch } from './SettingsControls'
 
 export default function FlowSwitch() {
   const { settings, update } = useSettings()
@@ -13,6 +13,10 @@ export default function FlowSwitch() {
       <SettingsSwitch label={label} checked={enabled}
         onClick={() => update({ soundcloud: { mixSoundCloudIntoFlow: !enabled } })} />
     </div>
-    <div className="set-note">{t('One pick after every 2–3 of your tracks when there’s a good match. Changes apply the next time you start the flow.')}</div>
+    {enabled && <CommitSlider label={t('Library tracks per SoundCloud pick')}
+      min={0} max={10} step={1} value={settings.soundcloud.flowLocalTracks}
+      format={value => String(value)}
+      onCommit={flowLocalTracks => update({ soundcloud: { flowLocalTracks } })} />}
+    <div className="set-note">{enabled && t('At zero, only SoundCloud tracks play.') + ' '}{t('Offline, My flow plays music saved on this computer.')}</div>
   </div>
 }

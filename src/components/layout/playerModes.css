@@ -93,11 +93,6 @@ html .app-shell > .qpanel {
 .app-shell[data-player-mode='vertical'] .app-content:has(.set-page) {
   padding-bottom: 0;
 }
-.app-shell[data-player-mode='vertical'] .set-page .set-side {
-  border-bottom: 0;
-  border-bottom-right-radius: 0;
-  border-bottom-left-radius: 0;
-}
 .app-shell .qpanel-list {
   scrollbar-width: auto;
   scrollbar-color: auto;

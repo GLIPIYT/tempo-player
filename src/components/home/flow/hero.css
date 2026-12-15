@@ -3,7 +3,9 @@
   isolation: isolate;
   container-type: size;
   height: clamp(370px, 26cqw, 528px);
-  overflow: hidden;
+  overflow: clip;
+  overflow-anchor: none;
+  contain: layout paint;
   border-radius: 22px;
   background-color: color-mix(in srgb, var(--tint) 5%, #07070b);
   transition: background-color 750ms ease;

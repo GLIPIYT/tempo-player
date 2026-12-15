@@ -16,7 +16,7 @@ const steps = [
   ['.pb-lyrics-btn', MicVocal, 'Lyrics', 'Open the lyrics for the current song. Click a synced line to jump to it.'],
   ['[data-guide="profile"]', UserRound, 'Profile', 'Open your listening history and see your top tracks and artists.'],
   ['[data-guide="settings"], .topbar > .icon-btn', Settings, 'Settings', 'Change the player layout, theme and sound here. My flow preferences are under SoundCloud.'],
-  ['.tempo-flow[data-mix-key="mix"] .transport .primary', Music2, 'My flow', 'Drag the covers to change songs. Start your flow with music from your library and listening history.'],
+  ['.tempo-flow[data-mix-key="mix"] .transport .primary', Music2, 'My flow', 'New songs join the queue as you listen. Drag the covers to change tracks.'],
 ] as const
 
 function target(selector: string) {
@@ -152,7 +152,7 @@ export default function PlayerTour({ finish, back, launch, ready, single, loadin
       </div>
       <div className="guide-buttons">
         <button className="icon-btn" aria-label={t('Back')} onClick={() => go(-1)}><ArrowLeft size={17} /></button>
-        <button className="btn btn-ghost" onClick={() => { leave(); finish() }}>{t('Skip')}</button>
+        {!last && <button className="btn btn-ghost" onClick={() => { leave(); finish() }}>{t('Skip')}</button>}
         <button className="btn btn-primary" disabled={last && loading} onClick={() => last ? launch() : go(1)}>
           {last && !loading && (ready ? <Play size={14} fill="currentColor" /> : <Heart size={14} />)}
           {t(last ? loading ? 'Loading…' : ready ? 'Start My flow' : 'Choose music' : 'Continue tour')}

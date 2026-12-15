@@ -62,7 +62,7 @@ function ScanWatcher() {
     let unlisten: (() => void) | undefined
     let cancelled = false
     void onScanProgress((p) => {
-      if (p.phase === 'completed') bumpLibraryVersion()
+      if (p.phase === 'completed' && (p.added || p.updated || p.removed)) bumpLibraryVersion()
     }).then((fn) => {
       if (cancelled) fn()
       else unlisten = fn
@@ -105,8 +105,7 @@ function FolderDropWatcher() {
         if (paths.length === 0) return
         void api
           .addLibraryFolder(paths[0])
-          .then(() => api.rescanLibrary())
-          .then(() => bumpLibraryVersion())
+          .then(folder => api.rescanFolder(folder.id))
           .catch(() => {})
       })
       .then((fn) => {

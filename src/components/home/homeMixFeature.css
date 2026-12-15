@@ -1,10 +1,10 @@
-.modal-overlay:is(.home-options-overlay, .home-mix-picker-overlay, .home-added-overlay) {
+.modal-overlay:is(.home-mix-picker-overlay, .home-added-overlay) {
   align-items: center;
   padding: 18px;
   background: #07060c9e;
   backdrop-filter: blur(7px);
 }
-.modal:is(.home-options, .home-mix-picker, .home-added) {
+.modal:is(.home-mix-picker, .home-added) {
   width: min(432px, 94vw);
   border-radius: 21px;
   color: var(--text);
@@ -14,8 +14,8 @@
   animation: home-sheet-in .2s ease-out;
 }
 @keyframes home-sheet-in { from { opacity: 0; transform: translateY(6px); } }
-:is(.home-options, .home-mix-picker, .home-added) .modal-title { font-size: 19px; font-weight: 680; letter-spacing: -.025em; }
-:is(.home-options, .home-mix-picker, .home-added) .modal-head { padding: 16px 16px 2px 20px; }
+:is(.home-mix-picker, .home-added) .modal-title { font-size: 19px; font-weight: 680; letter-spacing: -.025em; }
+:is(.home-mix-picker, .home-added) .modal-head { padding: 16px 16px 2px 20px; }
 .home-mix-items, .home-added .home-new-list {
   position: relative;
   max-height: min(62vh, 550px);
@@ -63,11 +63,10 @@
   transition: top .2s cubic-bezier(.2,.8,.2,1), opacity .12s;
 }
 :is(.home-mix-picker, .home-added) .home-mix-create { width: 100%; margin-top: 14px; padding: 12px; border-radius: 12px; justify-content: center; }
-.home-options .set-row { margin: 0; padding: 12px 4px; }
-.home-options .set-row + .set-row { border-top: 1px solid var(--border); }
-.home-folder-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.home-folder-actions .btn { flex: 1; justify-content: center; }
 @media (prefers-reduced-motion: reduce) {
-  .modal:is(.home-options, .home-mix-picker, .home-added) { animation: none; }
+  .modal:is(.home-mix-picker, .home-added) { animation: none; }
   .home-mix-drop-slot, .home-mix-items.is-reordering .home-mix-choice { transition: none; }
 }
+
+.home-flow-pin { padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.home-flow-pin + .home-mix-items { max-height: min(52vh, 470px); }

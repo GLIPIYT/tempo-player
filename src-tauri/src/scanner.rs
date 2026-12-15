@@ -26,12 +26,21 @@ pub struct ScanOutcome {
     pub scanned_files: u32,
 }
 
-pub fn collect_audio_files(root: &Path) -> Vec<PathBuf> {
+#[cfg(test)]
+fn collect_audio_files(root: &Path) -> Vec<PathBuf> {
+    let mut complete = true;
+    collect_readable_audio(root, &mut complete)
+}
+
+fn collect_readable_audio(root: &Path, complete: &mut bool) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = WalkDir::new(root)
         .follow_links(false)
         .sort_by_file_name()
         .into_iter()
-        .filter_map(Result::ok)
+        .filter_map(|entry| match entry {
+            Ok(entry) => Some(entry),
+            Err(_) => { *complete = false; None }
+        })
         .filter(|entry| entry.file_type().is_file())
         .map(walkdir::DirEntry::into_path)
         .filter(|path| has_audio_extension(path))
@@ -60,7 +69,8 @@ pub fn scan_incremental(
     };
     let mut seen: HashSet<String> = HashSet::new();
 
-    for path in collect_audio_files(root) {
+    let mut complete = true;
+    for path in collect_readable_audio(root, &mut complete) {
         let path_string = path.to_string_lossy().into_owned();
         // Blacklisted files are walked past entirely - not counted, not stamped, and
         // never handed to the metadata reader. `hidden_paths` is pre-lowercased
@@ -102,6 +112,12 @@ pub fn scan_incremental(
         }
     }
 
+    // A drive can vanish between counting and scanning. Incomplete walks
+    // are never evidence that previously indexed tracks were deleted.
+    if !complete || !root.is_dir() {
+        outcome.errors += 1;
+        return outcome;
+    }
     let mut removed: Vec<String> = known_stamps
         .keys()
         .filter(|key| !seen.contains(*key))

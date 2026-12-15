@@ -24,7 +24,7 @@ export function useHomePageData(version: number, unknownArtist: string) {
   const mixes = useMemo(() => buildHourMixes(
     hourPicksList,
     unknownArtist,
-    t('My flow'),
+    t('Music for this hour'),
     {
       tracks: [
         ...(snapshot.data?.mixLibrary ?? NO_TRACKS),
@@ -47,12 +47,11 @@ export function useHomePageData(version: number, unknownArtist: string) {
   const recommendations = useSoundCloudRecommendations(topTracks)
   const flow = useMyFlow(mixes.find(mix => mix.kind === 'hour'), hourPicksList, snapshot.data,
     recommendations.tracks, recommendations.loading, recommendations.flowRevision)
-  const hourMixes = useMemo(() => flow ? [flow, ...mixes.filter(mix => mix.kind !== 'hour')] : mixes, [flow, mixes])
 
   return {
     data: snapshot.data,
     error: snapshot.error,
-    hourMixes,
+    hourMixes: mixes,
     flow,
     recommendations,
     foregroundReady: !snapshot.loading && !hourPicks.loading,

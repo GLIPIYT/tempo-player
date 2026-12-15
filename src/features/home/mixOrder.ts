@@ -8,6 +8,7 @@ function identity(track: Track) {
 }
 
 export function mixQueueIndex(queue: readonly UnifiedTrack[], key: string, track: Track) {
+  if (track.flowEntry) return queue.findIndex(entry => entry.homeMixKey === key && entry.flowEntry === track.flowEntry)
   const id = identity(track)
   return queue.findIndex(entry => entry.homeMixKey === key && entry.source + ':' + entry.sourceId === id)
 }
@@ -32,7 +33,16 @@ export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: Un
   const idle = { tracks: mix.tracks, index: 0, active: false }
   if (!current || current.homeMixKey !== mix.key) return idle
   const bySource = new Map(mix.tracks.map(track => [identity(track), track]))
-  if (mix.kind === 'hour') {
+  if (mix.kind === 'flow' && current.flowEntry) {
+    // An endless queue can contain several instances of one recording.
+    const tracks = queue.filter(entry => entry.homeMixKey === mix.key).map(entry => ({
+      ...(bySource.get(entry.source + ':' + entry.sourceId) ?? fromQueue(entry)),
+      flowEntry: entry.flowEntry,
+    }))
+    const index = tracks.findIndex(track => track.flowEntry === current.flowEntry)
+    return index < 0 ? idle : { tracks, index, active: true }
+  }
+  if (mix.key === 'mix') {
     for (const entry of queue) {
       if (entry.homeMixKey !== mix.key || !entry.title) continue
       const key = entry.source + ':' + entry.sourceId
@@ -60,11 +70,11 @@ export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: Un
   return index < 0 ? idle : { tracks, index, active: true }
 }
 
-export function shuffleMix(tracks: Track[], flow = false) {
+export function shuffleMix(tracks: Track[], flow = false, spacing?: number) {
   const result = [...tracks]
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[result[i], result[j]] = [result[j], result[i]]
   }
-  return flow ? spaceFlowPicks(result, track => track.source === 'soundcloud' && track.id < 0) : result
+  return flow ? spaceFlowPicks(result, track => track.source === 'soundcloud' && (track.id < 0 || !!track.provenance?.recommendationId?.startsWith('flow:')), false, spacing) : result
 }

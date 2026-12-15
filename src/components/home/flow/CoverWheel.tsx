@@ -136,7 +136,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
           choose(index + (event.key === 'ArrowRight' ? 1 : -1))
         }
       }}>
-      {arcSlots(songs, centre).map(({ offset, song: item }) => {
+      {visible && arcSlots(songs, centre).map(({ offset, song: item }) => {
         const pose = arcPose(offset + centre - position, size)
         return <button type="button" className="arc-song" key={item.id} ref={offset === 0 ? art : undefined} data-slot={Math.abs(offset)}
           tabIndex={offset === 0 ? 0 : -1}

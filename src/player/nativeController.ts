@@ -21,7 +21,9 @@ const PLAYER_PREFS = {
   queue: 'tempo.queue.snapshot.v1',
 } as const
 
-interface NativePlayerSnapshot extends PlayerSnapshot {
+interface NativePlayerSnapshot extends Omit<PlayerSnapshot, 'queue'> {
+  queue?: UnifiedTrack[]
+  queueRevision?: number
   initialized: boolean
   error?: string | null
   buffering?: boolean
@@ -71,6 +73,7 @@ type NativeCommand =
   | { op: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'clear' }
   | { op: 'seek'; position: number }
   | ({ op: 'settings' } & NativeSettingsValues)
+  | { op: 'extendFlow'; tracks: UnifiedTrack[]; refresh: boolean; cursor: string }
   | { op: 'append'; track: UnifiedTrack; next?: boolean; requestId?: string }
   | { op: 'remove'; index: number }
   | { op: 'move'; from: number; to: number }
@@ -177,26 +180,21 @@ function legacySettings(): NativeSettingsValues {
   }
 }
 
-function queueSignature(queue: readonly UnifiedTrack[]): string {
-  return queue.map(track => [
-    track.source,
-    track.sourceId,
-    track.dbId ?? '',
-    track.homeMixKey ?? '',
-    track.listeningPlaylistId ?? '',
-    track.title,
-    track.artists.join(','),
-    track.album ?? '',
-    track.coverPath ?? '',
-  ].join('\u001f')).join('\u001e')
+// Native sends plain JSON. Reuse unchanged queue objects on clock, volume
+// and buffer updates instead of joining all metadata into a second huge string.
+function samePayload(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>
+  for (const key in left) if (!samePayload(left[key], right[key])) return false
+  for (const key in right) if (!(key in left)) return false
+  return true
 }
 
 function snapshotUiSignature(snapshot: PlayerSnapshot): string {
-  const track = snapshot.currentTrack
   const preferences = snapshot.trackPlaybackPreferences
   return [
-    track ? queueSignature([track]) : '',
-    queueSignature(snapshot.queue),
+    snapshot.flowCursor ?? '',
     snapshot.queueIndex,
     snapshot.isPlaying ? 1 : 0,
     snapshot.duration,
@@ -235,6 +233,8 @@ export class NativePlayerController {
   private attached = false
   private flushing = false
   private latestVersion = -1
+  private queueRevision?: number
+  private fetchingQueue = false
   private initialSnapshotReceived = false
   private lastTrackChangeId = 0
   private nativeInitialized = false
@@ -415,6 +415,11 @@ export class NativePlayerController {
       .catch(error => console.warn('[tempo native player] shuffle failed', error))
   }
 
+  extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
+    const cursor = this.snapshot.flowCursor
+    if (cursor) this.send({ op: 'extendFlow', cursor, tracks, refresh })
+  }
+
   addToQueue(track: UnifiedTrack): void {
     this.cancelContinuation()
     this.send({ op: 'append', track })
@@ -566,6 +571,20 @@ export class NativePlayerController {
   private applySnapshot(payload: NativePlayerSnapshot): void {
     if (!payload || !Number.isFinite(payload.version) || payload.version < this.latestVersion) return
     const previous = this.snapshot
+    // A listener can join between mutations, or miss a queue update while
+    // suspended. Request one complete snapshot before consuming a new revision.
+    if (!Array.isArray(payload.queue) && payload.queueRevision !== this.queueRevision) {
+      if (!this.fetchingQueue) {
+        this.fetchingQueue = true
+        void invoke<NativePlayerSnapshot>('native_audio_snapshot')
+          .then(snapshot => this.applySnapshot(snapshot))
+          .catch(error => console.warn('[tempo native player] queue refresh failed', error))
+          .finally(() => { this.fetchingQueue = false })
+      }
+      return
+    }
+    const reuseQueue = payload.queueRevision !== undefined && payload.queueRevision === this.queueRevision
+    this.queueRevision = payload.queueRevision
     const previousPosition = previous.position
     const now = performance.now()
     const position = Number.isFinite(payload.position) ? Math.max(0, payload.position) : 0
@@ -574,7 +593,8 @@ export class NativePlayerController {
     this.buffering = buffering
     const next: PlayerSnapshot = {
       currentTrack: payload.currentTrack ?? null,
-      queue: Array.isArray(payload.queue) ? payload.queue : [],
+      queue: reuseQueue ? previous.queue : payload.queue ?? previous.queue,
+      flowCursor: payload.flowCursor,
       queueIndex: Number.isFinite(payload.queueIndex) ? payload.queueIndex : -1,
       isPlaying: payload.isPlaying === true,
       position,
@@ -592,6 +612,10 @@ export class NativePlayerController {
         : buffering ? 0 : null,
       preparing: payload.preparing === true,
       version: payload.version,
+    }
+    if (samePayload(next.currentTrack, previous.currentTrack)) next.currentTrack = previous.currentTrack
+    if (next.queue !== previous.queue && next.queue.length === previous.queue.length && next.queue.every((entry, i) => samePayload(entry, previous.queue[i]))) {
+      next.queue = previous.queue
     }
     const currentTrackKey = previous.currentTrack ? queueKey(previous.currentTrack) : null
     const nextTrackKey = next.currentTrack ? queueKey(next.currentTrack) : null
@@ -638,7 +662,7 @@ export class NativePlayerController {
     this.reconcileReservations()
 
     const nextSignature = snapshotUiSignature(next)
-    if (nextSignature !== this.lastUiSignature || clockJumped) {
+    if (nextSignature !== this.lastUiSignature || next.currentTrack !== previous.currentTrack || next.queue !== previous.queue || clockJumped) {
       this.lastUiSignature = nextSignature
       this.emit()
     }

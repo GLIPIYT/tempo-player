@@ -36,7 +36,7 @@ export function HomeTrackRows({ tracks, limit, mixIndex, onPlay, onTrackMenu }: 
     <div className="home-new-list">
       {tracks.slice(0, limit ?? shown).map((track, index) => {
         const active = mixIndex == null ? current?.source === track.source && current.dbId === track.id : mixIndex === index
-        return <div key={track.id} className="home-new-row" onContextMenu={event => onTrackMenu(event, track, tracks, index)}>
+        return <div key={track.flowEntry ?? track.id} className="home-new-row" onContextMenu={event => onTrackMenu(event, track, tracks, index)}>
           <button type="button" className="home-new-track" aria-pressed={active && playing}
             onClick={() => {
               if (consumeDragClick()) return

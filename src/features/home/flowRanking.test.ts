@@ -45,12 +45,21 @@ describe('My flow', () => {
     expect(online.every(item => item.id < 0 && item.externalId)).toBe(true)
   })
 
+  it('allows a fixed interval, carries a partial gap over batches and can play only SoundCloud', () => {
+    const pool = Array.from({ length: 10 }, (_, i) => pick(100 + i))
+    const result = blendFlow(songs.slice(0, 7), songs, pool, likes, 3, 1)
+    expect(result.flatMap((track, i) => track.source === 'soundcloud' ? [i] : [])).toEqual([2, 6])
+    const online = blendFlow(songs, songs, pool, likes, 0)
+    expect(online).toHaveLength(10)
+    expect(online.every(track => track.source === 'soundcloud')).toBe(true)
+  })
+
   it('keeps recommendations apart on manual and player-wide shuffle and restores the original order', () => {
     const mix = blendFlow(songs.slice(0, 10), songs, Array.from({ length: 10 }, (_, i) => pick(100 + i)), likes)
     const slots = (tracks: { source: string }[]) => tracks.flatMap((track, i) => track.source === 'soundcloud' ? [i] : [])
     expect(slots(shuffleMix(mix, true))).toEqual([2, 6, 9, 13])
     const queue = new QueueController()
-    const original = mixTracksToUnified(mix, 'mix')
+    const original = mixTracksToUnified(mix, 'mix').map(track => ({ ...track, flowSpacing: undefined }))
     queue.setShuffled(true)
     queue.setQueue(original, 1)
     expect(slots(queue.getItems())).toEqual([2, 6, 9, 13])
@@ -111,7 +120,7 @@ describe('My flow', () => {
   it('keeps a playing suggestion in the wheel after toggling the setting or refreshing the feed', () => {
     const original = blendFlow(songs, songs, [pick(101)], likes)
     const queue = mixTracksToUnified(original, 'mix')
-    const view = playingMix({ key: 'mix', kind: 'hour', title: '', description: '', tracks: songs }, queue[2], queue)
+    const view = playingMix({ key: 'mix', kind: 'flow', title: '', description: '', tracks: songs }, queue[2], queue)
     expect(queue[2].provenance).toMatchObject({ origin: 'home', seedIds: ['local:1'], recordingGroup: 'sc:101' })
     expect(view.active).toBe(true)
     expect(view.index).toBe(2)
