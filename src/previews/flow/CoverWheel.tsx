@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Poin
 import { Pause, Play } from 'lucide-react'
 import { WheelGrab } from '../../components/library/wheelMotion'
 import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
+import { useCoverTint } from './coverTint'
 import { arcSlots, wrapped, type Mix } from './music'
 
 type Props = {
@@ -9,9 +10,10 @@ type Props = {
   index: number
   playing: boolean
   choose: (index: number) => void
+  onTint: (color: string | null) => void
 }
 
-export default function CoverWheel({ songs, index, playing, choose }: Props) {
+export default function CoverWheel({ songs, index, playing, choose, onTint }: Props) {
   const [position, paint] = useState(index)
   const cursor = useRef(index)
   const frame = useRef(0)
@@ -83,6 +85,7 @@ export default function CoverWheel({ songs, index, playing, choose }: Props) {
 
   const centre = Math.round(position)
   const song = songs[wrapped(centre, size)]
+  const art = useCoverTint(song.image, onTint)
   const playLabel = playing ? 'Пауза' : 'Слушать подборку'
   return <>
     <div className="arc" role="group" aria-label="Треки подборки"
@@ -115,7 +118,7 @@ export default function CoverWheel({ songs, index, playing, choose }: Props) {
           title={item.artist + ' — ' + item.title}
           aria-label={offset === 0 ? playLabel + ' · ' + item.title : item.title}
           onClick={event => { if (!dragged.current || !event.detail) choose(centre + offset) }}>
-          <img src={item.image} alt="" draggable={false} />
+          <img ref={offset === 0 ? art : undefined} src={item.image} alt="" draggable={false} />
           {!offset && (playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />)}
         </button>
       })}

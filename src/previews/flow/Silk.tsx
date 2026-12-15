@@ -6,9 +6,9 @@ export default function Silk() {
         <linearGradient id="satin" x1="0%" y1="20%" x2="95%" y2="62%">
           <stop stopColor="#0d0e13" />
           <stop offset=".18" stopColor="#14151b" />
-          <stop offset=".33" stopColor="#4f505b" />
-          <stop offset=".42" stopColor="#c1c0c9" />
-          <stop offset=".46" stopColor="#797985" />
+          <stop offset=".33" stopColor="color-mix(in srgb, currentColor 38%, #24242c)" />
+          <stop offset=".42" stopColor="color-mix(in srgb, currentColor 60%, #dddce6)" />
+          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 52%, #474750)" />
           <stop offset=".54" stopColor="#292a32" />
           <stop offset=".66" stopColor="#101015" />
           <stop offset=".85" stopColor="#373640" />
@@ -17,9 +17,9 @@ export default function Silk() {
         <linearGradient id="pearl" x1="20%" y1="92%" x2="76%" y2="14%">
           <stop stopColor="#09090c" />
           <stop offset=".3" stopColor="#121219" />
-          <stop offset=".46" stopColor="#666674" />
-          <stop offset=".52" stopColor="#dfdde7" />
-          <stop offset=".57" stopColor="#8c8a9b" />
+          <stop offset=".46" stopColor="color-mix(in srgb, currentColor 55%, #30303a)" />
+          <stop offset=".52" stopColor="color-mix(in srgb, currentColor 32%, #f8f6ff)" />
+          <stop offset=".57" stopColor="color-mix(in srgb, currentColor 60%, #62616a)" />
           <stop offset=".67" stopColor="#302f38" />
           <stop offset=".9" stopColor="#101015" />
           <stop offset="1" stopColor="#373640" />

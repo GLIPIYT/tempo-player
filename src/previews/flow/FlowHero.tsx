@@ -1,4 +1,4 @@
-import { type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { ChevronDown, Layers3, ListMusic, Pause, Play, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { Icon } from '../../components/library/CatalogControls'
 import { type Mix } from './music'
@@ -16,15 +16,16 @@ type Props = {
 }
 
 export default function FlowHero({ mix, index, motion, playing, choose, shuffle, open }: Props) {
+  const [coverTint, setCoverTint] = useState<string | null>(null)
   const playLabel = playing ? 'Пауза' : 'Слушать подборку'
   return (
     <section className="flow" aria-label="Подборки" data-motion={motion} data-playing={playing}
-      style={{ '--tint': mix.tint } as CSSProperties}
+      style={{ '--tint': coverTint ?? mix.tint } as CSSProperties}
       onPointerMove={event => {
         if (!motion || event.pointerType !== 'mouse') return
         const rect = event.currentTarget.getBoundingClientRect()
-        event.currentTarget.style.setProperty('--shift', (event.clientX - rect.left - rect.width / 2) * 0.074 + 'px')
-        event.currentTarget.style.setProperty('--lift', (event.clientY - rect.top - rect.height / 2) * 0.09 + 'px')
+        event.currentTarget.style.setProperty('--shift', (event.clientX - rect.left - rect.width / 2) * 0.043 + 'px')
+        event.currentTarget.style.setProperty('--lift', (event.clientY - rect.top - rect.height / 2) * 0.05 + 'px')
       }}
       onPointerLeave={event => {
         event.currentTarget.style.removeProperty('--shift')
@@ -36,7 +37,7 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
         <p>{mix.subtitle}</p>
       </header>
       <CoverWheel key={mix.songs.map(item => item.id).join(',')} songs={mix.songs}
-        index={index} playing={playing} choose={choose} />
+        index={index} playing={playing} choose={choose} onTint={setCoverTint} />
       <div className="flow-foot">
         <button type="button" className="mix-menu" onClick={() => open('mixes')} aria-label="Выбрать подборку">
           <Layers3 size={17} /><span>Подборки</span><ChevronDown size={14} />
