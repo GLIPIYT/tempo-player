@@ -1,7 +1,8 @@
-import { useRef, type CSSProperties } from 'react'
+import { type CSSProperties } from 'react'
 import { ChevronDown, Layers3, ListMusic, Pause, Play, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { Icon } from '../../components/library/CatalogControls'
-import { arcSlots, type Mix } from './music'
+import { type Mix } from './music'
+import CoverWheel from './CoverWheel'
 import Silk from './Silk'
 
 type Props = {
@@ -15,9 +16,6 @@ type Props = {
 }
 
 export default function FlowHero({ mix, index, motion, playing, choose, shuffle, open }: Props) {
-  const song = mix.songs[index]
-  const press = useRef<number | null>(null)
-  const dragged = useRef(false)
   const playLabel = playing ? 'Пауза' : 'Слушать подборку'
   return (
     <section className="flow" aria-label="Подборки" data-motion={motion} data-playing={playing}
@@ -25,60 +23,20 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
       onPointerMove={event => {
         if (!motion || event.pointerType !== 'mouse') return
         const rect = event.currentTarget.getBoundingClientRect()
-        event.currentTarget.style.setProperty('--shift', (event.clientX - rect.left - rect.width / 2) * 0.055 + 'px')
+        event.currentTarget.style.setProperty('--shift', (event.clientX - rect.left - rect.width / 2) * 0.074 + 'px')
+        event.currentTarget.style.setProperty('--lift', (event.clientY - rect.top - rect.height / 2) * 0.09 + 'px')
       }}
-      onPointerLeave={event => event.currentTarget.style.removeProperty('--shift')}>
+      onPointerLeave={event => {
+        event.currentTarget.style.removeProperty('--shift')
+        event.currentTarget.style.removeProperty('--lift')
+      }}>
       <div className="flow-light"><Silk /></div>
       <header className="flow-heading" key={mix.title}>
         <h1>{mix.title}</h1>
         <p>{mix.subtitle}</p>
       </header>
-      <div className="arc" role="group" aria-label="Треки подборки"
-        onPointerDown={event => {
-          if (event.button !== 0) return
-          press.current = event.clientX
-          dragged.current = false
-        }}
-        onPointerMove={event => {
-          if (press.current === null || Math.abs(event.clientX - press.current) < 7) return
-          dragged.current = true
-          event.currentTarget.setPointerCapture(event.pointerId)
-          event.currentTarget.style.setProperty('--drag', Math.max(-65, Math.min(65, (event.clientX - press.current) / 2)) + 'px')
-        }}
-        onPointerCancel={event => {
-          press.current = null
-          event.currentTarget.style.removeProperty('--drag')
-        }}
-        onPointerUp={event => {
-          if (press.current === null) return
-          const dx = press.current - event.clientX
-          press.current = null
-          event.currentTarget.style.removeProperty('--drag')
-          if (dragged.current && Math.abs(dx) > 25) choose(index + Math.sign(dx) * Math.min(3, Math.ceil(Math.abs(dx) / 145)))
-        }}
-        onPointerLeave={() => { if (!dragged.current) press.current = null }}
-        onKeyDown={event => {
-          if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-            event.preventDefault()
-            choose(index + (event.key === 'ArrowRight' ? 1 : -1))
-          }
-        }}>
-        {arcSlots(mix.songs, index).map(({ offset, song: item }) => {
-          const distance = Math.abs(offset)
-          return <button type="button" className="arc-song" key={item.id} data-slot={distance}
-            tabIndex={offset === 0 ? 0 : -1}
-            style={{ '--side': Math.sign(offset), zIndex: 6 - distance } as CSSProperties}
-            title={item.artist + ' — ' + item.title}
-            aria-label={offset === 0 ? playLabel + ' · ' + item.title : item.title}
-            onClick={event => { if (!dragged.current || !event.detail) choose(index + offset) }}>
-            <img src={item.image} alt="" draggable={false} />
-            {!offset && (playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />)}
-          </button>
-        })}
-      </div>
-      <div className="flow-caption" key={song.id} aria-live="polite">
-        <strong>{song.title}</strong><span>{song.artist}</span>
-      </div>
+      <CoverWheel key={mix.songs.map(item => item.id).join(',')} songs={mix.songs}
+        index={index} playing={playing} choose={choose} />
       <div className="flow-foot">
         <button type="button" className="mix-menu" onClick={() => open('mixes')} aria-label="Выбрать подборку">
           <Layers3 size={17} /><span>Подборки</span><ChevronDown size={14} />
