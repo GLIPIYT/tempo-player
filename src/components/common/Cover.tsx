@@ -19,6 +19,8 @@ interface CoverProps {
   /** Try the provider's original image first when the URL can be safely upgraded. */
   preferOriginal?: boolean
   youtubeVideoId?: string | null
+  /** Let the mix background sample the loaded thumbnail when its server permits it. */
+  readable?: boolean
 }
 
 function srcFor(path: string): string {
@@ -37,20 +39,21 @@ function hueFor(label: string): number {
   return h
 }
 
-export default function Cover({ path, label, size = 48, rounded = false, loading = 'lazy', fetchPriority = 'auto', thumbnailOnly = false, preferOriginal = false, youtubeVideoId }: CoverProps) {
+export default function Cover({ path, label, size = 48, rounded = false, loading = 'lazy', fetchPriority = 'auto', thumbnailOnly = false, preferOriginal = false, youtubeVideoId, readable }: CoverProps) {
   const displayPixels = size * (globalThis.devicePixelRatio || 1) * (getSettings().font.uiScalePct / 100)
   const sources = buildCoverSources(path, preferOriginal, displayPixels, youtubeVideoId)
   const radius = rounded ? '9999px' : 'var(--radius-sm)'
   const base: CSSProperties = { width: size, height: size, borderRadius: radius }
   const thumbnailSize = localArtworkSize(path, displayPixels, preferOriginal, thumbnailOnly)
   if (path && thumbnailSize) {
-    return <LocalArtwork key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
+    return <LocalArtwork readable={readable} key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
       label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base} />
   }
 
   if (sources.length > 0) {
     return (
       <CoverImage
+        readable={readable}
         key={JSON.stringify(sources)}
         sources={sources}
         label={label}
@@ -65,7 +68,8 @@ export default function Cover({ path, label, size = 48, rounded = false, loading
   return <CoverFallback label={label} size={size} base={base} />
 }
 
-function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base }: {
+function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base, readable }: {
+  readable?: boolean
   path: string; thumbnailSize: number; label: string; size: number; loading: 'eager' | 'lazy'; fetchPriority: CoverFetchPriority; base: CSSProperties
 }) {
   const placeholder = useRef<HTMLDivElement>(null)
@@ -84,11 +88,12 @@ function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority
 
   if (!source) return <CoverFallback label={label} size={size} base={base} elementRef={placeholder} />
   const sources = source === path ? [path] : [source, path]
-  return <CoverImage sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
+  return <CoverImage readable={readable} sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
     onSourceFailed={failed => forgetArtworkThumbnail(path, thumbnailSize, failed)} />
 }
 
-function CoverImage({ sources, label, size, loading, fetchPriority, base, onSourceFailed }: {
+function CoverImage({ sources, label, size, loading, fetchPriority, base, readable, onSourceFailed }: {
+  readable?: boolean
   sources: string[]
   label: string
   size: number
@@ -97,6 +102,7 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, onSour
   base: CSSProperties
   onSourceFailed?: (source: string) => void
 }) {
+  const [opaque, setOpaque] = useState(false)
   const [failedSources, setFailedSources] = useState<string[]>([])
   const [retry, setRetry] = useState<(CoverSourceRetry & { pending: boolean }) | null>(null)
   const [reload, setReload] = useState(0)
@@ -150,7 +156,8 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, onSour
     return (
       <img
         className="cover"
-        key={`${source}:${retryAttempt}`}
+        key={`${source}:${retryAttempt}:${opaque}`}
+        crossOrigin={readable && !opaque ? 'anonymous' : undefined}
         src={cacheRetry?.toString() ?? url}
         alt=""
         loading={loading}
@@ -158,6 +165,8 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, onSour
         decoding="async"
         draggable={false}
         onError={() => {
+          // A cross-origin image can still be displayed if sampling is denied.
+          if (readable && !opaque) { setOpaque(true); return }
           const advanceYoutube = youtube && sources.at(-1) !== source
           const nextRetry = advanceYoutube ? null : nextCoverSourceRetry(source, retry)
           if (nextRetry) setRetry({ ...nextRetry, pending: true })

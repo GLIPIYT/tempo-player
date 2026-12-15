@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ComponentType } from 'react'
 import { Pause, Play } from 'lucide-react'
-import { WheelGrab } from '../../components/library/wheelMotion'
+import { WheelGrab } from '../../library/wheelMotion'
 import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
 import { useCoverTint } from './coverTint'
-import { arcSlots, wrapped, type Mix } from './music'
+import { arcSlots, wrapped, type FlowSong } from './songs'
 
-type Props = {
-  songs: Mix['songs']
+export type ArtworkProps = { item: FlowSong; active: boolean }
+export type WheelOptions = {
+  t: (key: string) => string
+  Artwork?: ComponentType<ArtworkProps>
+  onTrackMenu?: (event: MouseEvent, index: number) => void
+}
+
+type Props = WheelOptions & {
+  songs: FlowSong[]
   index: number
+  visible: boolean
   playing: boolean
   choose: (index: number) => void
   onTint: (color: string | null) => void
 }
 
-export default function CoverWheel({ songs, index, playing, choose, onTint }: Props) {
+export default function CoverWheel({ songs, index, visible, playing, choose, onTint, t, Artwork, onTrackMenu }: Props) {
   const [position, paint] = useState(index)
   const cursor = useRef(index)
   const frame = useRef(0)
@@ -35,18 +43,18 @@ export default function CoverWheel({ songs, index, playing, choose, onTint }: Pr
       paint(cursor.current)
       if (t < 1) frame.current = requestAnimationFrame(draw)
     }
-    if (!distance || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!visible || !distance || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       cursor.current = end
       paint(end)
     } else frame.current = requestAnimationFrame(draw)
-  }, [])
+  }, [visible])
 
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
   useEffect(() => {
-    if (!grab.current && wrapped(target.current, size) !== index) {
+    if (!grab.current && (!visible || wrapped(target.current, size) !== index)) {
       settle(closestTurn(cursor.current, index, size))
     }
-  }, [index, size, settle])
+  }, [index, size, visible, settle])
 
   function move(event: PointerEvent<HTMLDivElement>) {
     if (grab.current?.pointer !== event.pointerId) return
@@ -85,10 +93,10 @@ export default function CoverWheel({ songs, index, playing, choose, onTint }: Pr
 
   const centre = Math.round(position)
   const song = songs[wrapped(centre, size)]
-  const art = useCoverTint(song.image, onTint)
-  const playLabel = playing ? 'Пауза' : 'Слушать подборку'
+  const art = useCoverTint(song, visible, onTint)
+  const playLabel = t(playing ? 'Pause' : 'Play mix')
   return <>
-    <div className="arc" role="group" aria-label="Треки подборки"
+    <div className="arc" role="group" aria-label={t('Mix tracks')}
       onPointerDown={event => {
         if (!event.isPrimary || event.button !== 0 || grab.current || size < 2) return
         const rect = event.currentTarget.getBoundingClientRect()
@@ -105,20 +113,22 @@ export default function CoverWheel({ songs, index, playing, choose, onTint }: Pr
       onLostPointerCapture={event => { if (event.target === event.currentTarget) finish(event) }}
       onPointerUp={finish}
       onKeyDown={event => {
-        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        if (size > 1 && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
           event.preventDefault()
+          event.stopPropagation()
           choose(index + (event.key === 'ArrowRight' ? 1 : -1))
         }
       }}>
       {arcSlots(songs, centre).map(({ offset, song: item }) => {
         const pose = arcPose(offset + centre - position, size)
-        return <button type="button" className="arc-song" key={item.id} data-slot={Math.abs(offset)}
+        return <button type="button" className="arc-song" key={item.id} ref={offset === 0 ? art : undefined} data-slot={Math.abs(offset)}
           tabIndex={offset === 0 ? 0 : -1}
           style={pose as CSSProperties}
           title={item.artist + ' — ' + item.title}
           aria-label={offset === 0 ? playLabel + ' · ' + item.title : item.title}
+          onContextMenu={event => onTrackMenu?.(event, wrapped(centre + offset, size))}
           onClick={event => { if (!dragged.current || !event.detail) choose(centre + offset) }}>
-          <img ref={offset === 0 ? art : undefined} src={item.image} alt="" draggable={false} />
+          <span className="arc-art">{Artwork ? <Artwork item={item} active={!offset} /> : <img src={item.image ?? undefined} alt="" draggable={false} />}</span>
           {!offset && (playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />)}
         </button>
       })}

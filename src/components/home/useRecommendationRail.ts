@@ -4,20 +4,20 @@ const DEFAULT_CARD_SIZE = 120
 export const HOME_RAIL_GAP = 12
 const OVERSCAN = 2
 
-export function useHomeRailCardSize(page: RefObject<HTMLDivElement>) {
+export function useHomeRailCardSize(page: RefObject<HTMLDivElement>, compact: boolean) {
   const [size, setSize] = useState(DEFAULT_CARD_SIZE)
   useLayoutEffect(() => {
     const element = page.current
     if (!element) return
     const measure = () => {
       const width = element.clientWidth
-      setSize(width >= 1700 ? 128 : width < 800 ? 104 : DEFAULT_CARD_SIZE)
+      setSize(Math.round(compact ? Math.max(108, Math.min(149, width * .08)) : Math.max(135, Math.min(199, width * .102))))
     }
     const observer = new ResizeObserver(measure)
     measure()
     observer.observe(element)
     return () => observer.disconnect()
-  }, [page])
+  }, [page, compact])
   return size
 }
 

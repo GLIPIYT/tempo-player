@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import type { Track, UnifiedTrack } from '../../../types/models'
+import type { HourMix } from '../../../utils/hourMixes'
+import { QueueController } from '../../../player/queue'
+import { arcSlots, wrapped } from './songs'
+import { arcPose, closestTurn, coastTarget } from './arcMotion'
+import { artworkTint } from './coverTint'
+import { playingMix, shuffleMix } from './mixOrder'
+
+describe('Home flow', () => {
+  it.each([0, 1, 2, 3, 4, 10, 11, 12, 50, 300])('only mounts nearby covers once for %i songs', length => {
+    const songs = Array.from({ length }, (_, id) => ({ id, title: String(id), artist: '', image: null }))
+    const slots = arcSlots(songs, -1)
+    expect(slots.length).toBeLessThanOrEqual(11)
+    expect(new Set(slots.map(slot => slot.song.id)).size).toBe(slots.length)
+    if (length) expect(slots.find(slot => !slot.offset)?.song).toBe(songs[length - 1])
+  })
+
+  it('moves smoothly through both ends of a mix and limits flick distance', () => {
+    expect(closestTurn(23, 0, 24)).toBe(24)
+    expect(closestTurn(0, 23, 24)).toBe(-1)
+    expect(wrapped(-25, 24)).toBe(23)
+    expect(coastTarget(3.2, 100, 24)).toBe(5)
+    expect(coastTarget(3.2, 0, 24)).toBe(3)
+    expect(arcPose(-.5, 24)['--scale']).toBe(arcPose(.5, 24)['--scale'])
+    expect(arcPose(1.5, 3).opacity).toBe(0)
+  })
+
+  it('ignores transparent pixels and uses neutral light for monochrome artwork', () => {
+    const blue = [0, 0, 255, 255]
+    expect(artworkTint(new Uint8ClampedArray([...blue, 255, 0, 0, 0]))).toBe('rgb(86 86 240)')
+    expect(artworkTint(new Uint8ClampedArray([80, 80, 80, 255]))).toBe('#c4c6cf')
+  })
+
+  const tracks = [
+    { id: 7, source: 'local' },
+    { id: -7, source: 'soundcloud', externalId: '7' },
+    { id: 42, source: 'youtube', externalId: 'video' },
+  ] as Track[]
+  const mix: HourMix = { key: 'mix', kind: 'hour', tracks, title: '', description: '' }
+  const queued = tracks.map(track => ({
+    source: track.source, sourceId: track.externalId ?? String(track.id), homeMixKey: mix.key,
+  })) as UnifiedTrack[]
+
+  it('does not pause another mix or a normal queue that contains the same song', () => {
+    for (const homeMixKey of ['other', undefined]) {
+      expect(playingMix(mix, { ...queued[1], homeMixKey }, queued).active).toBe(false)
+    }
+    expect(playingMix(mix, null, queued).active).toBe(false)
+    expect(playingMix({ ...mix, tracks: [] }, queued[0], queued).active).toBe(false)
+  })
+
+  it('respects source and actual play order, ignoring duplicates and unrelated queue additions', () => {
+    const current = queued[1]
+    const order = [{ ...queued[0], homeMixKey: undefined }, queued[2], queued[2], current]
+    expect(playingMix(mix, current, order)).toEqual({ active: true, tracks: [tracks[2], tracks[1], tracks[0]], index: 1 })
+  })
+
+  it('keeps the active cover in sync after global shuffle without rewriting the original mix', () => {
+    const original = [...tracks]
+    expect(shuffleMix(tracks)).not.toBe(tracks)
+    const queue = new QueueController()
+    queue.setShuffled(true)
+    queue.setQueue(queued, 1)
+    queue.next('off')
+    const view = playingMix(mix, queue.current(), queue.getItems())
+    expect(view.tracks[0]).toBe(tracks[1])
+    expect(view.index).toBe(1)
+    expect(view.tracks[view.index].source).toBe(queue.current()?.source)
+    expect(tracks).toEqual(original)
+  })
+})

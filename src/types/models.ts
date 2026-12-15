@@ -307,6 +307,8 @@ export interface UnifiedTrack {
   selectionReason?: ListeningStartReason
   /** Playlist that supplied this queue entry, independent of its library identity. */
   listeningPlaylistId?: number
+  /** Identifies the mix that started this queue, even when two mixes share a song. */
+  homeMixKey?: string
   source: SourceId
   sourceId: string
   dbId: number | null

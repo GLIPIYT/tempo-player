@@ -1,4 +1,11 @@
 export const ru: Record<string, string> = {
+  'My flow': 'Мой поток',
+  'Mixes': 'Подборки',
+  'Open mix page': 'Открыть страницу подборки',
+  'Mix tracks': 'Треки подборки',
+  'Home appearance': 'Вид главной',
+  'Background motion': 'Движение фона',
+  'Compact covers': 'Компактные обложки',
   'Arrangement': 'Расположение',
   'Customize controls': 'Настроить кнопки и блоки',
   'Actions hidden in Arrangement': 'Действия скрыты в разделе «Расположение»',

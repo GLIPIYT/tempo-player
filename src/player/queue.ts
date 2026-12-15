@@ -44,6 +44,7 @@ export class QueueController {
         provenance: track.provenance,
         selectionReason: track.selectionReason,
         listeningPlaylistId: track.listeningPlaylistId,
+        homeMixKey: track.homeMixKey,
       }
       replacements.set(track, replacement)
       changed = true

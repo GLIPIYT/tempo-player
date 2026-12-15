@@ -15,6 +15,10 @@ export function tracksToUnified(ts: Track[]): UnifiedTrack[] {
   return ts.map((t) => trackToUnified(t))
 }
 
+export function mixTracksToUnified(tracks: Track[], homeMixKey: string): UnifiedTrack[] {
+  return tracks.map(track => ({ ...trackToUnified(track), homeMixKey }))
+}
+
 export function scTracksToUnified(ts: ScTrack[]): UnifiedTrack[] {
   return ts.map((t) => scTrackToUnified(t))
 }

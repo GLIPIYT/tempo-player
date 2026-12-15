@@ -6,8 +6,10 @@ import {
 } from 'lucide-react'
 import { Icon, SearchBox } from '../../components/library/CatalogControls'
 import { count, findText, lengthOf, tracks, type Song } from '../collection/catalog'
-import { added, favorites, mixes, picks, recent, rock, time, wrapped, type Mix } from './music'
-import FlowHero from './FlowHero'
+import { added, favorites, mixes, picks, recent, rock, time, type Mix } from './music'
+import { ru } from '../../i18n/ru'
+import { wrapped } from '../../components/home/flow/songs'
+import FlowHero from '../../components/home/flow/FlowHero'
 import './flow.css'
 
 type Panel = 'mixes' | 'songs' | 'settings' | 'added' | 'create'
@@ -152,7 +154,7 @@ function Home() {
       <Icon label="Вид главной" onClick={() => open('settings')}><SlidersHorizontal size={17} /></Icon>
     </header>
     {results ? (results.length ? <List songs={results} actions={actions} /> : <p>Треки не найдены</p>) : <>
-      <FlowHero mix={mix} index={inMix ? session.index : 0} playing={inMix && session.playing}
+      <FlowHero t={key => ru[key] ?? key} mix={mix} index={inMix ? session.index : 0} playing={inMix && session.playing}
         motion={motion} choose={cursor => actions.select(mix.songs, cursor)} shuffle={shuffle} open={open} />
       <div className="browse">
         <Shelf title="Рекомендации для вас" icon={Sparkles} songs={picks} actions={actions} />

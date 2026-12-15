@@ -1,14 +1,12 @@
 import {
   lazy,
   Suspense,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from 'react'
-import { Eye, EyeOff, FolderPlus, Play, RefreshCw, UserRound, Pencil, Trash2 } from 'lucide-react'
-import { convertFileSrc } from '@tauri-apps/api/core'
+import { Eye, EyeOff, FolderPlus, Play, Pencil, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { Playlist, ScTrack, TopTrackItem, Track } from '../types/models'
 import { useHomePageData } from '../features/home/useHomePageData'
@@ -23,7 +21,8 @@ import { bumpLibraryVersion } from '../utils/libraryVersion'
 import { toast } from '../components/common/Toast'
 import { scTrackToUnified, scTracksToUnified, trackToUnified } from '../utils/unified'
 import { transientSoundCloudTrack } from '../utils/transientTracks'
-import HomeMixFeature from '../components/home/HomeMixFeature'
+import HomeToolbar, { useHomeView } from '../components/home/HomeToolbar'
+import HomeMixFeature, { playHomeMix } from '../components/home/HomeMixFeature'
 import DeleteRuleDialog from '../components/common/DeleteRuleDialog'
 import { useCustomMixes } from '../features/mixes/useCustomMixes'
 import { presetFromMix } from '../features/mixes/presets'
@@ -48,20 +47,15 @@ import {
 
 const CustomMixEditor = lazy(() => import('../components/home/CustomMixEditor'))
 
-function greetingForHour(h: number): string {
-  if (h >= 5 && h < 12) return 'Good morning'
-  if (h >= 12 && h < 18) return 'Good afternoon'
-  if (h >= 18 && h < 23) return 'Good evening'
-  return 'Good night'
-}
-
 const NO_TRACKS: Track[] = []
 const NO_TOP_TRACKS: TopTrackItem[] = []
 const NO_PLAYLISTS: Playlist[] = []
 
 export default function HomePage() {
   const page = useRef<HTMLDivElement>(null)
-  const cardSize = useHomeRailCardSize(page)
+  const { view, update } = useHomeView()
+  const [searching, setSearching] = useState(false)
+  const cardSize = useHomeRailCardSize(page, view.compact)
   const [deletingRule, setDeletingRule] = useState<CustomMixRule | null>(null)
   const t = useT()
   const { settings } = useSettings()
@@ -75,9 +69,6 @@ export default function HomePage() {
   const home = useHomePageData(version, unknownArtist)
   const { recommendations } = home
   const custom = useCustomMixes(version, editingRule !== null, home.foregroundReady)
-  const greeting = useMemo(() => greetingForHour(new Date().getHours()), [])
-  const nickname = settings.profile.nickname
-  const hourPicksList = home.hourPicksList
   const hourMixes = home.hourMixes
   // Reuse one track menu for cards across the home shelves.
   const [ctx, setCtx] = useState<TrackContextRequest | null>(null)
@@ -86,7 +77,7 @@ export default function HomePage() {
   const error = home.error ?? foldersApi.error
   const topTracks: TopTrackItem[] = home.data?.topTracks ?? NO_TOP_TRACKS
   const recentPlays = home.data?.played ?? NO_TRACKS
-  const recentAdded = home.recentAdded
+  const recentAdded = home.data?.mixLibrary ?? NO_TRACKS
   const likedTracks = home.data?.likedTracks ?? NO_TRACKS
 
   const playSection = (tracks: Track[], index: number, playlistId?: number) => {
@@ -113,7 +104,7 @@ export default function HomePage() {
    * Right-click menu for a section header or a generated mix: play the lot, or
    * hide it for the rest of the day.
    */
-  const sectionMenu = (e: ReactMouseEvent, opts: { title: string; id: string; tracks?: Track[]; playlistId?: number }) => {
+  const sectionMenu = (e: ReactMouseEvent, opts: { title: string; id: string; tracks?: Track[]; playlistId?: number; play?: () => void }) => {
     e.preventDefault()
     e.stopPropagation()
     const items: ContextMenuItem[] = []
@@ -123,7 +114,7 @@ export default function HomePage() {
         label: t('Play all'),
         icon: <Play size={13} />,
         disabled: sectionTracks.length === 0,
-        onSelect: () => playSection(sectionTracks, 0, opts.playlistId),
+        onSelect: opts.play ?? (() => playSection(sectionTracks, 0, opts.playlistId)),
       })
     items.push({
         id: 'hide',
@@ -197,143 +188,119 @@ export default function HomePage() {
         onSave={custom.save} onDelete={editingRule !== 'new' && editingRule.id != null ? () => custom.remove(editingRule.id!) : undefined} onClose={() => setEditingRule(null)} /></Suspense> : null}
       {error ? <div className="error-line">{error}</div> : null}
       {custom.error ? <div className="error-line">{custom.error}</div> : null}
-      <div className="hero">
-        <div className="hero-main">
-          <div className="home-greeting">
-            <span className="home-avatar" aria-hidden="true">
-              {settings.profile.avatarPath
-                ? <img src={convertFileSrc(settings.profile.avatarPath)} alt="" draggable={false} />
-                : <UserRound size={24} strokeWidth={1.7} />}
-            </span>
-            <h1 className="hero-title">
-              {t(greeting)}
-              {nickname ? `, ${nickname}` : ''}
-            </h1>
-          </div>
-          <div className="hero-sub">{t('Your music is here. Start with what fits this hour.')}</div>
-        </div>
-        <div className="page-actions">
-          <button
-            className="btn btn-ghost"
-            onClick={() => void foldersApi.addFolder()}
-            disabled={foldersApi.busy}
-          >
-            <FolderPlus size={15} />
-            {t('Add folder')}
-          </button>
-          <button
-            className="btn btn-ghost"
-            onClick={() => void api.rescanLibrary()}
-            disabled={foldersApi.busy || scan.active}
-          >
-            <RefreshCw size={15} className={scan.active ? 'spin' : undefined} />
-            {t('Rescan')}
-          </button>
-        </div>
-      </div>
-
+      <HomeToolbar view={view} update={update} busy={foldersApi.busy} scanning={scan.active}
+        add={() => void foldersApi.addFolder()} onSearch={setSearching} onPlay={playSection} onTrackMenu={trackContext} />
       <ScanLine />
-
-      {!hidden('home.hour') ? (
-        <HomeMixFeature
-          mixes={visibleMixes}
-          onReorder={keys => saveMixOrder(mergeMixOrder(allMixes.map(mix => mix.key), keys))}
-          onCreateRule={() => setEditingRule('new')}
-          onPlay={playSection}
-          onOpen={(mix) => navigate({ name: 'hour-mix', mix })}
-          onMixMenu={(event, mix) => {
-            if (!mix.rule) return sectionMenu(event, { title: mix.title, id: 'home.mix:' + mix.key, tracks: mix.tracks })
-            event.preventDefault(); event.stopPropagation()
-            const items: ContextMenuItem[] = [
-              { id: 'play', label: t('Play all'), icon: <Play size={13} />, disabled: !mix.tracks.length, onSelect: () => playSection(mix.tracks, 0) },
-              { id: 'edit', label: t('Edit rule'), icon: <Pencil size={13} />, onSelect: () => setEditingRule(mix.rule!) },
-            ]
-            if (mix.rule.refreshIntervalMinutes > 0 && mix.generatedAt != null) items.push({
-              id: 'hide', label: t('Hide until next generation'), icon: <EyeOff size={13} />,
-              onSelect: () => hideMixUntilNextGeneration(mix),
-            })
-            items.push({ id: 'delete', label: t('Delete rule'), icon: <Trash2 size={13} />, danger: true, onSelect: () => setDeletingRule(mix.rule!) })
-            openContextMenu({ x: event.clientX, y: event.clientY, title: mix.title, items })
-          }}
-          onSectionMenu={(event) =>
-            sectionMenu(event, { title: t('For this hour'), id: 'home.hour', tracks: hourPicksList })
-          }
-        />
-      ) : null}
-      {home.data?.total === 0 && custom.mixes.length === 0 ? (
-        <EmptyState
-          icon={<FolderPlus size={34} />}
-          title={t('Your library is empty')}
-          hint={t('Add a folder containing music files. Tempo scans it locally and builds your collection.')}
-          action={
-            <button
-              className="btn btn-primary"
-              onClick={() => void foldersApi.addFolder()}
-              disabled={foldersApi.busy}
-            >
-              <FolderPlus size={15} />
-              {t('Add folder')}
-            </button>
-          }
-        />
-      ) : (
-        <>
-          <HomeShelves
-            cardSize={cardSize}
-            topTracks={topTracks}
-            recentAdded={recentAdded}
-            recentPlays={recentPlays}
-            likedTracks={likedTracks}
-            likesPlaylist={home.data?.likesPlaylist ?? null}
-            featuredPlaylists={featuredPlaylists}
-            recommendations={!hidden('home.recommendations') ? (
-              <RecommendationsShelf
-                cardSize={cardSize}
-                tracks={recommendations.tracks}
-                favoriteGenre={recommendations.favoriteGenre}
-                loading={recommendations.loading}
-                error={recommendations.error}
-                persistenceError={recommendations.persistenceError}
-                hasLoaded={recommendations.hasLoaded}
-                hasMore={recommendations.hasMore}
-                cachedTrackIds={recommendations.cachedTrackIds}
-                exhausted={recommendations.exhausted}
-                retryAt={recommendations.retryAt}
-                onPlay={playRecommendations}
-                onPlayFavoriteGenre={playFavoriteGenre}
-                onTrackMenu={recommendationContext}
-                onCache={cacheRecommendation}
-                onDropToPlaylist={addRecommendationToPlaylist}
-                onRetry={recommendations.retry}
-                onLoadMore={recommendations.loadMore}
-                onNearViewport={recommendations.activate}
-                onImpression={recommendations.recordImpression}
-                onVisibleIds={recommendations.reportVisibleIds}
-                onTrimPassed={recommendations.trimPassed}
-                onSectionMenu={(event) => sectionMenu(event, { title: t('Recommended for you'), id: 'home.recommendations' })}
-              />
-            ) : null}
-            hasPlaylistHistory={hasPlaylistHistory}
-            unknownArtist={unknownArtist}
-            onPlay={playSection}
-            onPlayPlaylist={(playlist) => void playPlaylist(playlist)}
-            onOpenPlaylist={(playlist) => navigate({ name: 'playlist', id: playlist.id })}
-            onTrackMenu={trackContext}
-            onSectionMenu={sectionMenu}
+      <div hidden={searching}>
+        {!hidden('home.hour') ? (
+          <HomeMixFeature
+            mixes={visibleMixes}
+            onReorder={keys => saveMixOrder(mergeMixOrder(allMixes.map(mix => mix.key), keys))}
+            onCreateRule={() => setEditingRule('new')}
+            motion={view.motion}
+            loading={!home.foregroundReady}
+            onTrackMenu={(event, track, tracks, index, mix) => {
+              event.preventDefault()
+              event.stopPropagation()
+              setCtx({ x: event.clientX, y: event.clientY, track, tracks, index,
+                playback: { track: trackToUnified(track), playNow: () => playHomeMix(mix, tracks, index) } })
+            }}
+            onOpen={(mix) => navigate({ name: 'hour-mix', mix })}
+            onMixMenu={(event, mix) => {
+              if (!mix.rule) return sectionMenu(event, { title: mix.title, id: 'home.mix:' + mix.key, tracks: mix.tracks, play: () => playHomeMix(mix) })
+              event.preventDefault(); event.stopPropagation()
+              const items: ContextMenuItem[] = [
+                { id: 'play', label: t('Play all'), icon: <Play size={13} />, disabled: !mix.tracks.length, onSelect: () => playHomeMix(mix) },
+                { id: 'edit', label: t('Edit rule'), icon: <Pencil size={13} />, onSelect: () => setEditingRule(mix.rule!) },
+              ]
+              if (mix.rule.refreshIntervalMinutes > 0 && mix.generatedAt != null) items.push({
+                id: 'hide', label: t('Hide until next generation'), icon: <EyeOff size={13} />,
+                onSelect: () => hideMixUntilNextGeneration(mix),
+              })
+              items.push({ id: 'delete', label: t('Delete rule'), icon: <Trash2 size={13} />, danger: true, onSelect: () => setDeletingRule(mix.rule!) })
+              openContextMenu({ x: event.clientX, y: event.clientY, title: mix.title, items })
+            }}
+            onSectionMenu={(event, mix) => sectionMenu(event, {
+              title: t('Mixes'), id: 'home.hour', tracks: mix.tracks, play: () => playHomeMix(mix),
+            })}
           />
-
-          {/* without this, hiding every section would leave nothing to
-              right-click and no way back */}
-          {anySectionHidden() ? (
-            <div className="home-restore">
-              <button className="btn btn-ghost" onClick={() => unhideAllSections()}>
-                <Eye size={15} />
-                {t('Show hidden sections')}
+        ) : null}
+        {home.data?.total === 0 && custom.mixes.length === 0 ? (
+          <EmptyState
+            icon={<FolderPlus size={34} />}
+            title={t('Your library is empty')}
+            hint={t('Add a folder containing music files. Tempo scans it locally and builds your collection.')}
+            action={
+              <button
+                className="btn btn-primary"
+                onClick={() => void foldersApi.addFolder()}
+                disabled={foldersApi.busy}
+              >
+                <FolderPlus size={15} />
+                {t('Add folder')}
               </button>
-            </div>
-          ) : null}
-        </>
-      )}
+            }
+          />
+        ) : (
+          <>
+            <HomeShelves
+              cardSize={cardSize}
+              topTracks={topTracks}
+              recentAdded={recentAdded}
+              recentPlays={recentPlays}
+              likedTracks={likedTracks}
+              likesPlaylist={home.data?.likesPlaylist ?? null}
+              featuredPlaylists={featuredPlaylists}
+              recommendations={!hidden('home.recommendations') ? recent => (
+                <RecommendationsShelf
+                  recent={recent}
+                  cardSize={cardSize}
+                  tracks={recommendations.tracks}
+                  favoriteGenre={recommendations.favoriteGenre}
+                  loading={recommendations.loading}
+                  error={recommendations.error}
+                  persistenceError={recommendations.persistenceError}
+                  hasLoaded={recommendations.hasLoaded}
+                  hasMore={recommendations.hasMore}
+                  cachedTrackIds={recommendations.cachedTrackIds}
+                  exhausted={recommendations.exhausted}
+                  retryAt={recommendations.retryAt}
+                  onPlay={playRecommendations}
+                  onPlayFavoriteGenre={playFavoriteGenre}
+                  onTrackMenu={recommendationContext}
+                  onCache={cacheRecommendation}
+                  onDropToPlaylist={addRecommendationToPlaylist}
+                  onRetry={recommendations.retry}
+                  onLoadMore={recommendations.loadMore}
+                  onNearViewport={recommendations.activate}
+                  onImpression={recommendations.recordImpression}
+                  onVisibleIds={recommendations.reportVisibleIds}
+                  onTrimPassed={recommendations.trimPassed}
+                  onSectionMenu={(event) => sectionMenu(event, { title: t('Recommended for you'), id: 'home.recommendations' })}
+                />
+              ) : undefined}
+              hasPlaylistHistory={hasPlaylistHistory}
+              unknownArtist={unknownArtist}
+              onPlay={playSection}
+              onPlayPlaylist={(playlist) => void playPlaylist(playlist)}
+              onOpenPlaylist={(playlist) => navigate({ name: 'playlist', id: playlist.id })}
+              onTrackMenu={trackContext}
+              onSectionMenu={sectionMenu}
+            />
+
+            {/* without this, hiding every section would leave nothing to
+                right-click and no way back */}
+            {anySectionHidden() ? (
+              <div className="home-restore">
+                <button className="btn btn-ghost" onClick={() => unhideAllSections()}>
+                  <Eye size={15} />
+                  {t('Show hidden sections')}
+                </button>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
       <TrackContextMenu req={ctx} onClose={() => setCtx(null)} />
     </div>
   )

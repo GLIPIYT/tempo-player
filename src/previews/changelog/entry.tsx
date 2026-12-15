@@ -118,7 +118,8 @@ const fixtureMixes: HourMix[] = [
 function HomeMixFixture() {
   return <main className="app-content changelog-content"><HomeMixFeature
     mixes={fixtureMixes}
-    onPlay={() => undefined}
+    motion={false}
+    onTrackMenu={event => event.preventDefault()}
     onOpen={() => undefined}
     onMixMenu={event => event.preventDefault()}
     onSectionMenu={event => event.preventDefault()}

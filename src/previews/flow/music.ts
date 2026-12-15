@@ -21,16 +21,3 @@ export const favorites = ordered(85, 471, 222, 8219, 251, 89, 93, 407, 8362, 104
 export function time(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }
-
-export function wrapped(value: number, length: number) {
-  return ((value % length) + length) % length
-}
-
-// The art crosses the centre in either direction, including the last → first transition.
-export function arcSlots(songs: Song[], cursor: number) {
-  const edge = Math.min(5, Math.floor((songs.length - 1) / 2))
-  return Array.from({ length: edge * 2 + 1 }, (_, slot) => {
-    const offset = slot - edge
-    return { offset, song: songs[wrapped(cursor + offset, songs.length)] }
-  })
-}

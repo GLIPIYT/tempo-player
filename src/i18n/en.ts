@@ -1,4 +1,11 @@
 export const en: Record<string, string> = {
+  'My flow': 'My flow',
+  'Mixes': 'Mixes',
+  'Open mix page': 'Open mix page',
+  'Mix tracks': 'Mix tracks',
+  'Home appearance': 'Home appearance',
+  'Background motion': 'Background motion',
+  'Compact covers': 'Compact covers',
   'Arrangement': 'Arrangement',
   'Customize controls': 'Customize controls',
   'Actions hidden in Arrangement': 'Actions hidden in Arrangement',

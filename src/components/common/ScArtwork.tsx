@@ -75,7 +75,7 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
         alt=""
         draggable={false}
         loading={loading}
-        fetchPriority={fetchPriority}
+        {...{ fetchpriority: fetchPriority }}
         decoding="async"
         ref={attachImage}
         onLoad={() => setLoadedSource(source)}

@@ -1,317 +1,161 @@
-import { useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react'
-import { ChevronLeft, ChevronRight, Clock3, ListMusic, Play, Plus } from 'lucide-react'
+import { memo, useMemo, useState, type MouseEvent } from 'react'
+import { ArrowUpRight, Check, Plus } from 'lucide-react'
+import { createPortal } from 'react-dom'
 import type { Track } from '../../types/models'
 import { resolveLang, useT } from '../../i18n'
 import { formatCount } from '../../i18n/count'
+import { fmtTime } from '../../utils/format'
+import { HomeTrackRows } from './HomeTrackRows'
 import { useSettings } from '../../state/settings'
 import type { HourMix } from '../../utils/hourMixes'
+import { playerController } from '../../player/controller'
+import { usePlayerField } from '../../player/usePlayer'
+import { mixTracksToUnified } from '../../utils/unified'
 import Cover from '../common/Cover'
+import Modal from '../common/Modal'
 import { useMixReorder } from './useMixReorder'
+import FlowHero from './flow/FlowHero'
+import { wrapped } from './flow/songs'
+import type { ArtworkProps } from './flow/CoverWheel'
+import { playingMix, shuffleMix } from './flow/mixOrder'
 import './homeMixFeature.css'
 
 interface HomeMixFeatureProps {
   mixes: HourMix[]
-  onPlay: (tracks: Track[], index: number) => void
+  motion: boolean
+  loading?: boolean
   onOpen: (mix: HourMix) => void
   onMixMenu: (event: MouseEvent, mix: HourMix) => void
-  onSectionMenu: (event: MouseEvent) => void
+  onTrackMenu: (event: MouseEvent, track: Track, tracks: Track[], index: number, mix: HourMix) => void
+  onSectionMenu: (event: MouseEvent, mix: HourMix) => void
   onCreateRule: () => void
   onReorder: (keys: string[]) => void
 }
 
-function mixCover(mix: HourMix): string | null {
-  return mix.tracks.find((track) => track.coverPath)?.coverPath ?? null
+export function playHomeMix(mix: HourMix, tracks = mix.tracks, index = 0) {
+  if (!tracks.length) return
+  playerController.playTracks(mixTracksToUnified(tracks, mix.key), index)
 }
 
-export default function HomeMixFeature({
-  mixes,
-  onPlay,
-  onOpen,
-  onMixMenu,
-  onSectionMenu,
-  onCreateRule,
-  onReorder,
-}: HomeMixFeatureProps) {
+const MixArtwork = memo(function MixArtwork({ item, active }: ArtworkProps) {
+  return <Cover path={item.image} label={item.title} youtubeVideoId={item.videoId} size={172}
+    loading={active ? 'eager' : 'lazy'} fetchPriority={active ? 'high' : 'low'} thumbnailOnly readable />
+})
+
+function heading(mix: HourMix, t: (key: string) => string) {
+  return mix.kind === 'hour' ? t('My flow') : mix.title
+}
+
+function mixTime(mix: HourMix) {
+  const seconds = mix.tracks.reduce((total, track) => total + (track.durationSec ?? 0), 0)
+  return seconds ? ' · ' + fmtTime(seconds) : ''
+}
+
+function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select, close }: Pick<HomeMixFeatureProps,
+  'mixes' | 'onReorder' | 'onMixMenu' | 'onCreateRule'> & {
+    selected: string
+    select: (key: string) => void
+    close: () => void
+  }) {
   const t = useT()
   const { settings } = useSettings()
   const lang = resolveLang(settings.lang)
-  const sectionRef = useRef<HTMLElement>(null)
-  const dockToggleRef = useRef<HTMLButtonElement>(null)
-  const heroPlayRef = useRef<HTMLButtonElement>(null)
-  const pointerInput = useRef(false)
-  const [slide, setSlide] = useState<{ selected: string | null; previous: string | null }>({ selected: null, previous: null })
-  const [dockOpen, setDockOpen] = useState(false)
-  const [dockFocused, setDockFocused] = useState(false)
-  const [dockHovered, setDockHovered] = useState(false)
-  const [dockHoverDismissed, setDockHoverDismissed] = useState(false)
-  const [hovered, setHovered] = useState(false)
-  const [focused, setFocused] = useState(false)
-  const [visible, setVisible] = useState(!document.hidden)
-  const [inViewport, setInViewport] = useState(true)
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  const [manualUntil, setManualUntil] = useState(0)
-  const reorder = useMixReorder(mixes.map(mix => mix.key), onReorder, reducedMotion)
-
-  const activeIndex = Math.max(0, mixes.findIndex((mix) => mix.key === slide.selected))
-  const activeMix = mixes[activeIndex]
-  const nextMix = mixes[(activeIndex + 1) % mixes.length]
-  const mixKeys = mixes.map((mix) => mix.key).join('\u0001')
-  const dockExpanded = dockOpen || dockFocused || reorder.draggingKey !== null || (dockHovered && !dockHoverDismissed)
-
-  useEffect(() => {
-    const onVisibility = () => setVisible(!document.hidden)
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onMotion = () => setReducedMotion(motionQuery.matches)
-    const onPointerInput = () => { pointerInput.current = true }
-    const onKeyInput = () => { pointerInput.current = false }
-    document.addEventListener('visibilitychange', onVisibility)
-    document.addEventListener('pointerdown', onPointerInput)
-    document.addEventListener('keydown', onKeyInput)
-    motionQuery.addEventListener('change', onMotion)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility)
-      document.removeEventListener('pointerdown', onPointerInput)
-      document.removeEventListener('keydown', onKeyInput)
-      motionQuery.removeEventListener('change', onMotion)
-    }
-  }, [])
-
-  useEffect(() => {
-    const target = sectionRef.current
-    if (!target || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(([entry]) => setInViewport(entry?.isIntersecting ?? false), { threshold: 0.1 })
-    observer.observe(target)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    const keys = mixKeys ? mixKeys.split('\u0001') : []
-    if (keys.length < 2 || hovered || focused || !visible || !inViewport || reducedMotion) return
-    const delay = Math.max(3000, manualUntil - Date.now())
-    const timer = window.setTimeout(() => {
-      setSlide((current) => {
-        const index = Math.max(0, keys.indexOf(current.selected ?? keys[0]))
-        return { selected: keys[(index + 1) % keys.length], previous: keys[index] }
-      })
-      setManualUntil(0)
-    }, delay)
-    return () => window.clearTimeout(timer)
-  }, [mixKeys, slide.selected, hovered, focused, visible, inViewport, reducedMotion, manualUntil])
-
-  useEffect(() => {
-    if (!slide.previous) return
-    const timer = window.setTimeout(() => setSlide(current => ({ ...current, previous: null })), reducedMotion ? 0 : 620)
-    return () => window.clearTimeout(timer)
-  }, [slide.previous, slide.selected, reducedMotion])
-
-  if (!activeMix) return <section ref={sectionRef} className="home-mix-feature home-mix-feature--b"><button className="btn" onClick={onCreateRule}><Plus size={16} />{t('Your rule')}</button></section>
-
-  const chooseMix = (index: number) => {
-    const selected = mixes[(index + mixes.length) % mixes.length].key
-    if (selected !== activeMix.key) setSlide({ selected, previous: activeMix.key })
-    setManualUntil(Date.now() + 9000)
-  }
-
-  const onBlur = (event: FocusEvent<HTMLElement>) => {
-    const relatedTarget = event.relatedTarget as Node | null
-    if (!event.currentTarget.contains(relatedTarget)) setFocused(false)
-  }
-
-  const focusAfterDockClose = () => {
-    if (heroPlayRef.current?.disabled) dockToggleRef.current?.focus()
-    else heroPlayRef.current?.focus()
-  }
-
-  return (
-    <section
-      ref={sectionRef}
-      className="home-mix-feature home-mix-feature--b"
-      aria-label={t('All mixes')}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocusCapture={() => setFocused(!pointerInput.current)}
-      onBlurCapture={onBlur}
-      onPointerDownCapture={() => {
-        setFocused(false)
-        setDockFocused(false)
-      }}
-      onKeyDown={(event) => {
-        setFocused(true)
-        if (event.key === 'Escape' && dockExpanded) {
-          event.preventDefault()
-          event.stopPropagation()
-          setDockOpen(false)
-          setDockFocused(false)
-          setDockHoverDismissed(true)
-          focusAfterDockClose()
-        }
-      }}
-    >
-      <div className={`home-mix-layout${dockExpanded ? ' is-dock-expanded' : ''}`}>
-        <div className="home-mix-stage home-mix-stage--b" onContextMenu={onSectionMenu}>
-          {mixes.map((mix, index) => {
-            const current = index === activeIndex
-            const leaving = !current && mix.key === slide.previous
-            if (!current && mix !== nextMix && !leaving) return null
-            const art = mixCover(mix)
-            const covers = mix.tracks.slice(0, 3)
-            return (
-              <article
-                key={mix.key}
-                className={`home-mix-slide${current ? ' is-active' : ''}${leaving ? ' is-leaving' : ''}`}
-                aria-hidden={!current}
-                onContextMenu={(event) => onMixMenu(event, mix)}
-              >
-                <div className="home-mix-copy">
-                  <span className="home-mix-kicker">
-                    <Clock3 size={14} />
-                    {mix.kind === 'custom' ? t('Custom mix') : mix.kind === 'hour' ? t('For this hour') : mix.kind === 'artist' ? t('Artist mix') : t('From your library')}
-                  </span>
-                  <h2 title={mix.kind === 'hour' ? t('Music for this hour') : mix.title}>
-                    {mix.kind === 'hour' ? t('Music for this hour') : mix.title}
-                  </h2>
-                  {mix.description ? <p>{mix.kind === 'custom' ? mix.description : t(mix.description)}</p> : null}
-                  <div className="home-mix-actions">
-                    <button ref={current ? heroPlayRef : undefined} type="button" className="home-mix-play" disabled={!mix.tracks.length} tabIndex={current ? 0 : -1} onClick={() => onPlay(mix.tracks, 0)}>
-                      <Play size={15} fill="currentColor" />
-                      {t('Play mix')}
-                    </button>
-                    <button
-                      type="button"
-                      className="home-mix-view"
-                      tabIndex={current ? 0 : -1}
-                      onClick={() => onOpen(mix)}
-                    >
-                      <ListMusic size={15} />
-                      {t('View tracks')}
-                    </button>
-                  </div>
-                  <span className="home-mix-meta">{formatCount(mix.tracks.length, 'track', t, lang)}{mix.kind !== 'custom' ? ` · ${t('From your library')}` : ''}</span>
-                </div>
-                <div className="home-mix-art" aria-hidden="true">
-                  <div className="home-mix-art-back"><Cover path={art} label={mix.title} size={128} loading={current ? 'eager' : 'lazy'} thumbnailOnly /></div>
-                  {covers.map((track, coverIndex) => (
-                    <span key={`${track.id}:${coverIndex}`} className={`home-mix-art-card is-card-${coverIndex}`}>
-                      <Cover path={track.coverPath} label={track.title} size={228} loading={current ? 'eager' : 'lazy'} fetchPriority={current && coverIndex === 0 ? 'high' : 'auto'} />
-                    </span>
-                  ))}
-                </div>
-              </article>
-            )
-          })}
-          {mixes.length > 1 ? (
-            <div className="home-mix-controls">
-              <div className="home-mix-navigation" aria-label={t('Choose a mix')}>
-                <button type="button" aria-label={t('Previous mix')} onClick={() => chooseMix(activeIndex - 1)}><ChevronLeft size={17} /></button>
-                <div className="home-mix-dots">
-                  {mixes.map((mix, index) => (
-                    <button
-                      key={mix.key}
-                      type="button"
-                      aria-label={`${t('Show mix')}: ${mix.title}`}
-                      aria-pressed={index === activeIndex}
-                      onClick={() => chooseMix(index)}
-                    />
-                  ))}
-                </div>
-                <button type="button" aria-label={t('Next mix')} onClick={() => chooseMix(activeIndex + 1)}><ChevronRight size={17} /></button>
-              </div>
-            </div>
-          ) : null}
-        </div>
-        <div className="home-mix-dock-slot">
-          <div
-            className={`home-mix-dock${dockExpanded ? ' is-expanded' : ''}`}
-            onFocusCapture={() => {
-              if (!pointerInput.current) setDockFocused(true)
-            }}
-            onBlurCapture={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDockFocused(false)
-            }}
-            onPointerEnter={(event) => {
-              if (event.pointerType === 'mouse') {
-                setDockHovered(true)
-                setDockHoverDismissed(false)
-              }
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType === 'mouse') {
-                setDockHovered(false)
-                setDockHoverDismissed(false)
-              }
-            }}
-          >
-            <button
-              ref={dockToggleRef}
-              type="button"
-              className="home-mix-dock-toggle"
-              aria-label={dockExpanded ? t('Collapse mix list') : t('Expand mix list')}
-              aria-expanded={dockExpanded}
-              aria-controls="home-mix-dock-list"
-              onClick={() => {
-                setDockOpen(!dockExpanded)
-                if (dockExpanded) {
-                  setDockFocused(false)
-                  setDockHoverDismissed(true)
-                }
-              }}
-            >
-              {dockExpanded ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-            </button>
-            <div
-              ref={reorder.railRef}
-              {...reorder.railHandlers}
-              className={`home-mix-dock-list${reorder.draggingKey ? ' is-reordering' : ''}`}
-              id="home-mix-dock-list"
-              role="group"
-              aria-label={t('Choose a mix')}
-            >
-              <span ref={reorder.slotRef} className="home-mix-drop-slot" aria-hidden="true" />
-              {mixes.map((mix, index) => {
-                const title = mix.kind === 'hour' ? t('Music for this hour') : mix.title
-                const kind = mix.kind === 'custom' ? t('Custom mix') : mix.kind === 'hour' ? t('For this hour') : mix.kind === 'artist' ? t('Artist mix') : t('From your library')
-                const description = mix.kind === 'custom' ? mix.description : t(mix.description)
-                return (
-                  <button
-                    key={mix.key}
-                    type="button"
-                    className={`home-mix-dock-choice${reorder.draggingKey === mix.key ? ' is-dragging' : ''}`}
-                    data-mix-key={mix.key}
-                    aria-label={`${title}, ${kind}, ${formatCount(mix.tracks.length, 'track', t, lang)}`}
-                    aria-pressed={index === activeIndex}
-                    title={dockExpanded ? t('Drag to reorder. Alt + arrow keys also move the mix.') : title}
-                    onPointerDown={(event) => {
-                      if (dockExpanded) reorder.onPointerDown(event, mix.key)
-                    }}
-                    onDragStart={(event) => event.preventDefault()}
-                    onClick={() => chooseMix(index)}
-                    onContextMenu={(event) => {
-                      if (reorder.draggingKey) {
-                        event.preventDefault()
-                        return
-                      }
-                      onMixMenu(event, mix)
-                    }}
-                  >
-                    <span className="home-mix-dock-art"><Cover path={mixCover(mix)} label={title} size={38} loading={index === activeIndex ? 'eager' : 'lazy'} fetchPriority={index === activeIndex ? 'auto' : 'low'} thumbnailOnly /></span>
-                    <span className="home-mix-dock-copy">
-                      <strong>{title}</strong>
-                      <small>{kind} · {formatCount(mix.tracks.length, 'track', t, lang)}</small>
-                      <span>{description}</span>
-                    </span>
-                    <ChevronRight size={15} className="home-mix-dock-arrow" aria-hidden="true" />
-                  </button>
-                )
-              })}
-            </div>
-            <button type="button" className="home-mix-dock-create" onClick={onCreateRule}>
-              <Plus size={16} />
-              <span>{t('Your rule')}</span>
-            </button>
-          </div>
-        </div>
+  const reorder = useMixReorder(mixes.map(mix => mix.key), onReorder, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  return createPortal(
+    <Modal open onClose={close} title={t('Mixes')} className="home-mix-picker">
+      <div ref={reorder.railRef} {...reorder.railHandlers} role="group" aria-label={t('Choose a mix')}
+        className={`home-mix-items${reorder.draggingKey ? ' is-reordering' : ''}`}>
+        <span ref={reorder.slotRef} className="home-mix-drop-slot" aria-hidden="true" />
+        {mixes.map(mix => (
+          <button type="button" className={`home-mix-choice${reorder.draggingKey === mix.key ? ' is-dragging' : ''}`}
+            key={mix.key} data-mix-key={mix.key} aria-pressed={selected === mix.key}
+            title={t('Drag to reorder. Alt + arrow keys also move the mix.')}
+            onPointerDown={event => reorder.onPointerDown(event, mix.key)}
+            onDragStart={event => event.preventDefault()} onClick={() => select(mix.key)}
+            onContextMenu={event => {
+              if (reorder.draggingKey) return event.preventDefault()
+              close()
+              onMixMenu(event, mix)
+            }}>
+            <Cover path={mix.tracks.find(track => track.coverPath)?.coverPath} label={mix.title} size={42} thumbnailOnly />
+            <span>
+              <strong>{heading(mix, t)}</strong>
+              <small>{formatCount(mix.tracks.length, 'track', t, lang)}{mixTime(mix)}</small>
+            </span>
+            {selected === mix.key && <Check size={18} />}
+          </button>
+        ))}
       </div>
+      <button type="button" className="btn btn-ghost home-mix-create" onClick={() => { close(); onCreateRule() }}>
+        <Plus size={16} />{t('Your rule')}
+      </button>
+    </Modal>, document.body)
+}
 
-    </section>
-  )
+export default function HomeMixFeature(props: HomeMixFeatureProps) {
+  const { mixes, motion, onCreateRule, onOpen, onTrackMenu, onMixMenu, onSectionMenu } = props
+  const t = useT()
+  const current = usePlayerField('currentTrack')
+  const playing = usePlayerField('isPlaying')
+  const shuffle = usePlayerField('shuffle')
+  const [selected, select] = useState<string | null>(null)
+  const [panel, open] = useState<'mixes' | 'songs' | null>(null)
+  const mix = mixes.find(item => item.key === (selected ?? current?.homeMixKey)) ?? mixes[0]
+  // Subscribe to changes of song and shuffle only, never the playback clock.
+  const view = useMemo(() => {
+    if (!mix) return null
+    const session = playingMix(mix, current, playerController.getSnapshot().queue)
+    return {
+      ...session,
+      shuffle,
+      title: heading(mix, t),
+      subtitle: mix.kind === 'hour' ? t('Music for this hour') : mix.kind === 'artist' ? t('Artist mix')
+        : mix.kind === 'custom' ? mix.description || t('Custom mix') : t(mix.description),
+      tint: '#b7acff',
+      songs: session.tracks.map(track => ({
+        id: track.source + ':' + track.id, artist: track.artistName || t('Unknown artist'),
+        image: track.coverPath, title: track.title, videoId: track.source === 'youtube' ? track.externalId : null,
+      })),
+    }
+  }, [mix, current, t, shuffle])
+
+  if (!view && props.loading) return <div className="tempo-flow home-flow-loading" aria-busy="true" aria-label={t('Loading…')} />
+  if (!view || !mix) return <button type="button" className="btn" onClick={onCreateRule}>
+    <Plus size={16} />{t('Your rule')}
+  </button>
+
+  function close() { open(null) }
+  const choose = (cursor: number) => {
+    const index = wrapped(cursor, view.tracks.length)
+    if (view.active && index === view.index) void playerController.toggle()
+    else playHomeMix(mix, view.tracks, index)
+  }
+  const context = (event: MouseEvent, index: number) => onTrackMenu(event, view.tracks[index], view.tracks, index, mix)
+
+  return <>
+    <FlowHero mix={view} index={view.index} motion={motion} playing={view.active && playing}
+      t={t} Artwork={MixArtwork}
+      choose={choose}
+      shuffle={() => {
+        if (view.shuffle) playHomeMix(mix, mix.tracks, Math.floor(Math.random() * mix.tracks.length))
+        else playHomeMix(mix, shuffleMix(view.tracks))
+      }}
+      open={open}
+      onMixMenu={event => onMixMenu(event, mix)}
+      onSectionMenu={event => onSectionMenu(event, mix)}
+      onTrackMenu={context}
+    />
+    {panel === 'mixes' && <MixPicker {...props} selected={mix.key}
+      select={key => { select(key); close() }} close={close} />}
+    {panel === 'songs' && createPortal(
+      <Modal open onClose={close} title={view.title} className="home-added">
+        <HomeTrackRows tracks={view.tracks} mixIndex={view.active ? view.index : -1}
+          onPlay={(_, index) => { choose(index); close() }}
+          onTrackMenu={(event, _track, _tracks, index) => context(event, index)} />
+        <button type="button" className="btn btn-ghost home-mix-create"
+          onClick={() => { close(); onOpen({ ...mix, tracks: view.tracks }) }}>
+          {t('Open mix page')}<ArrowUpRight size={16} />
+        </button>
+      </Modal>, document.body)}
+  </>
 }

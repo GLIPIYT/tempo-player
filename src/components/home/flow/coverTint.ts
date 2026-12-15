@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import type { FlowSong } from './songs'
 
 const colors = new Map<string, string>()
 
@@ -38,33 +39,38 @@ function sample(image: HTMLImageElement) {
   return artworkTint(ctx.getImageData(0, 0, 24, 24).data)
 }
 
-export function useCoverTint(url: string, onTint: (color: string | null) => void) {
-  const ref = useRef<HTMLImageElement>(null)
+// The player may first render a placeholder while resolving a thumbnail.
+// Capture the eventual load on the stable button, including provider retries.
+export function useCoverTint(song: FlowSong, visible: boolean, onTint: (color: string | null) => void) {
+  const ref = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    const image = ref.current
-    if (!image) return
+    const button = ref.current
+    if (!visible || !button) return
     const apply = () => {
+      const image = button.querySelector('img')
+      if (!image?.complete || !image.naturalWidth) return onTint(null)
+      const key = image.currentSrc || image.src
       try {
-        const color = colors.get(url) ?? sample(image)
-        if (color) colors.set(url, color)
+        const color = colors.get(key) ?? sample(image)
+        if (color && !colors.has(key)) {
+          colors.set(key, color)
+          if (colors.size > 128) colors.delete(colors.keys().next().value!)
+        }
         onTint(color)
       } catch {
         onTint(null)
       }
     }
-    // Skip covers that just pass through the centre during a fast spin.
     const timer = window.setTimeout(() => {
-      if (image.complete) apply()
-      else {
-        image.addEventListener('load', apply)
-        image.addEventListener('error', apply)
-      }
+      button.addEventListener('load', apply, true)
+      button.addEventListener('error', apply, true)
+      apply()
     }, 85)
     return () => {
       window.clearTimeout(timer)
-      image.removeEventListener('load', apply)
-      image.removeEventListener('error', apply)
+      button.removeEventListener('load', apply, true)
+      button.removeEventListener('error', apply, true)
     }
-  }, [url, onTint])
+  }, [song.id, song.image, song.videoId, visible, onTint])
   return ref
 }
