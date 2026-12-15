@@ -163,6 +163,9 @@
 .set-disclosure-panel:is([data-moving='true'], [data-expanded='false']) > .set-disclosure-clip { overflow: clip; }
 .set-disclosure-body { padding: 4px 13px 10px; border-top: 1px solid var(--border); }
 .set-disclosure-body > .set-card-desc { margin: 7px 0; }
+.set-disclosure-body > .set-disclosure { background: transparent; }
+.set-disclosure-body > .set-disclosure + .set-disclosure { margin-top: 6px; }
+.set-disclosure-body > .set-disclosure > .set-disclosure-summary { min-height: 38px; padding: 7px 10px; }
 .set-disclosure-body > .set-row {
   min-height: 43px;
   margin-top: 0;

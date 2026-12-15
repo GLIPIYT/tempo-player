@@ -51,6 +51,8 @@ export function createMiniLyricsFeed() {
         position: prefs.miniLyricsPosition,
         size: prefs.miniLyricsSize,
         opacity: prefs.miniLyricsOpacity,
+        textColor: prefs.miniLyricsTextColor,
+        glow: prefs.miniLyricsGlow,
         motion: prefs.miniLyricsMotion,
         fill: prefs.miniLyricsFillEnabled ? {
           position, rate, atMs: now,

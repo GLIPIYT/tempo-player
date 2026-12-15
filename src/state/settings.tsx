@@ -141,6 +141,8 @@ export interface AppSettings {
     miniLyricsPosition: number
     miniLyricsSize: number
     miniLyricsOpacity: number
+    miniLyricsTextColor: string
+    miniLyricsGlow: number
     miniLyricsMotion: LyricMotionStyle
     miniLyricsFillEnabled: boolean
     miniLyricsFillMode: LyricTextFillMode
@@ -232,6 +234,8 @@ export const defaultSettings: AppSettings = {
     miniLyricsPosition: 1,
     miniLyricsSize: 23,
     miniLyricsOpacity: 95,
+    miniLyricsTextColor: '#ffffff',
+    miniLyricsGlow: 65,
     miniLyricsMotion: 'smooth',
     miniLyricsFillEnabled: false,
     miniLyricsFillMode: 'continuous',
@@ -404,7 +408,9 @@ function normalizeMini(value: AppSettings['miniPlayer']): AppSettings['miniPlaye
     miniLyricsEnabled: value.miniLyricsEnabled === true,
     miniLyricsPosition: clampInt(value.miniLyricsPosition, [0, 8], base.miniLyricsPosition),
     miniLyricsSize: clampInt(value.miniLyricsSize, [14, 36], base.miniLyricsSize),
-    miniLyricsOpacity: clampInt(value.miniLyricsOpacity, [15, 100], base.miniLyricsOpacity),
+    miniLyricsOpacity: clampInt(value.miniLyricsOpacity, [0, 100], base.miniLyricsOpacity),
+    miniLyricsTextColor: normalizeLyricColor(value.miniLyricsTextColor, base.miniLyricsTextColor),
+    miniLyricsGlow: clampInt(value.miniLyricsGlow, [0, 100], base.miniLyricsGlow),
     miniLyricsMotion: value.miniLyricsMotion === 'accelerated' ? 'accelerated' : 'smooth',
     miniLyricsFillEnabled: value.miniLyricsFillEnabled === true,
     miniLyricsFillMode: value.miniLyricsFillMode === 'words' ? 'words' : 'continuous',

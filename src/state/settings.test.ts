@@ -41,6 +41,20 @@ describe('player layout and lyrics settings', () => {
         miniLyricsFillOpacity: 100, miniLyricsFillMode: 'continuous' })
   })
 
+  it('persists and validates mini lyrics text color, glow, and opacity independently', () => {
+    const loadMini = (miniPlayer: unknown) => {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ miniPlayer }) })
+      return loadSettings().miniPlayer
+    }
+    expect(defaultSettings.miniPlayer).toMatchObject({ miniLyricsTextColor: '#ffffff', miniLyricsGlow: 65 })
+    expect(loadMini({ miniLyricsTextColor: '#AbC', miniLyricsGlow: 0, miniLyricsOpacity: 0 }))
+      .toMatchObject({ miniLyricsTextColor: '#aabbcc', miniLyricsGlow: 0, miniLyricsOpacity: 0 })
+    expect(loadMini({ miniLyricsTextColor: 'bad', miniLyricsGlow: 150, miniLyricsOpacity: 150 }))
+      .toMatchObject({ miniLyricsTextColor: '#ffffff', miniLyricsGlow: 100, miniLyricsOpacity: 100 })
+    expect(loadMini({ miniLyricsGlow: -1, miniLyricsOpacity: -1 }))
+      .toMatchObject({ miniLyricsGlow: 0, miniLyricsOpacity: 0 })
+  })
+
   it('restores a vertical player and vinyl without accepting invalid dimensions or colors', () => {
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
       player: { mode: 'vertical', width: 999 },

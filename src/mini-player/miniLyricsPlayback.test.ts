@@ -53,6 +53,15 @@ describe('on-screen lyrics', () => {
     expect(lyricClockAt(buffering.fill!, 8000)).toBe(5)
   })
 
+  it('updates text appearance settings on a paused line', () => {
+    const feed = createMiniLyricsFeed()
+    const paused = { ...playback, isPlaying: false }
+    const first = feed.next(prefs, paused, lyrics, 3, 0)!
+    const next = feed.next({ ...prefs, miniLyricsTextColor: '#123456', miniLyricsGlow: 0 }, paused, lyrics, 3, 100)!
+    expect(next.lineId).toBe(first.lineId)
+    expect(next).toMatchObject({ textColor: '#123456', glow: 0 })
+  })
+
   it('honors the lyrics speed independently of playback rate and applies edits live', () => {
     const getItem = vi.fn().mockReturnValueOnce('1.5').mockReturnValue('1')
     vi.stubGlobal('window', { localStorage: { getItem } })
@@ -83,11 +92,11 @@ describe('on-screen lyrics', () => {
     const feed = createMiniLyricsFeed()
     const paused = { ...playback, isPlaying: false }
     const themed = { ...prefs, miniLyricsFillMode: mode, miniLyricsFillColorMode: 'theme' as const,
-      miniLyricsOpacity: 20, miniLyricsFillOpacity: 90 }
+      miniLyricsOpacity: 0, miniLyricsFillOpacity: 90 }
     const solid = { kind: 'preset' as const, presetId: 'tempo-light' }
     const gradient = { kind: 'preset' as const, presetId: 'nebula-gradient' }
     const first = feed.next(themed, paused, lyrics, 3, 0, solid)!
-    expect(first).toMatchObject({ opacity: 20, fill: { color: '#405caa', opacity: 90 } })
+    expect(first).toMatchObject({ opacity: 0, fill: { color: '#405caa', opacity: 90 } })
     expect(first.fill?.colorEnd).toBeUndefined()
     const next = feed.next(themed, paused, lyrics, 3, 100, gradient)!
     expect(next.lineId).toBe(first.lineId)

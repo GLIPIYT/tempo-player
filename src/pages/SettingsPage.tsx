@@ -41,7 +41,6 @@ import { useAsync } from '../hooks/useAsync'
 import { useFolders } from '../hooks/useFolders'
 import { useScanProgress } from '../hooks/useScanProgress'
 import {
-  clampMiniShowMs,
   getSettings,
   useSettings,
   type StartupPage,
@@ -70,7 +69,8 @@ import BackgroundSearchPanel from '../components/settings/BackgroundSearchPanel'
 import FontSettings from '../components/settings/FontSettings'
 import BackgroundImageLibrary from '../components/settings/BackgroundImageLibrary'
 import Arrangement from '../features/arrangement/Arrangement'
-import { DesktopLyricsSettings, PlayerMode, VinylSettings } from '../components/settings/PlayerAppearance'
+import MiniPlayerSettings from '../components/settings/MiniPlayerSettings'
+import { PlayerMode, VinylSettings } from '../components/settings/PlayerAppearance'
 import LyricsAnalysisCard from '../components/settings/LyricsAnalysisCard'
 import LyricsProgressColorPicker from '../components/settings/LyricsProgressColorPicker'
 import { CommitSlider, Segmented, SettingsSwitch, SliderRow } from '../components/settings/SettingsControls'
@@ -1205,61 +1205,7 @@ export default function SettingsPage() {
               </>
             ) : null}
           </Card>
-          <Card
-            title={t('Mini player')}
-            desc={t('Always-on-top playback controls.')}
-          >
-            <div className="set-row">
-              <span className="set-row-label">{t('Floating mini player')}</span>
-              <SettingsSwitch checked={settings.miniPlayer.enabled} label={t('Floating mini player')}
-                onClick={() => update({ miniPlayer: { enabled: !settings.miniPlayer.enabled } })} />
-            </div>
-            {settings.miniPlayer.enabled ? (
-              <>
-                <DesktopLyricsSettings />
-                <div className="set-row">
-                  <span className="set-row-label">{t('Always show the expand button')}</span>
-                  <SettingsSwitch checked={settings.miniPlayer.alwaysShowButton} label={t('Always show the expand button')}
-                    onClick={() =>
-                      update({
-                        miniPlayer: { alwaysShowButton: !settings.miniPlayer.alwaysShowButton },
-                      })
-                    } />
-                </div>
-                <div className="set-row">
-                  <span className="set-row-label">{t('Show it when the track changes')}</span>
-                  <SettingsSwitch checked={settings.miniPlayer.autoShowOnTrackChange} label={t('Show it when the track changes')}
-                    onClick={() =>
-                      update({
-                        miniPlayer: { autoShowOnTrackChange: !settings.miniPlayer.autoShowOnTrackChange },
-                      })
-                    } />
-                </div>
-                {settings.miniPlayer.autoShowOnTrackChange ? (
-                  <>
-                    <CommitSlider
-                      label={t('Stay open for')}
-                      min={1}
-                      max={15}
-                      step={1}
-                      value={Math.round(settings.miniPlayer.autoShowDurationMs / 1000)}
-                      format={(v) => `${v}s`}
-                      onCommit={(v) => update({ miniPlayer: { autoShowDurationMs: clampMiniShowMs(v * 1000) } })}
-                    />
-                    <div className="set-row">
-                      <span className="set-row-label">{t('Show "Now playing" when it opens')}</span>
-                      <SettingsSwitch checked={settings.miniPlayer.showNowPlaying} label={t('Show "Now playing" when it opens')}
-                        onClick={() =>
-                          update({
-                            miniPlayer: { showNowPlaying: !settings.miniPlayer.showNowPlaying },
-                          })
-                        } />
-                    </div>
-                  </>
-                ) : null}
-              </>
-            ) : null}
-          </Card>
+          <MiniPlayerSettings />
         </>
       )
       case 'soundcloud': return (

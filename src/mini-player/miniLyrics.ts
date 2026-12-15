@@ -13,6 +13,8 @@ export type MiniLyricsPayload = {
   text: string
   size: number
   opacity: number
+  textColor: string
+  glow: number
   lineId: string
   position: number
   motion: LyricMotionStyle

@@ -24,7 +24,9 @@ body,
   position: absolute;
   width: calc(100% - 24px);
   /* Shadow the visible glyphs outside the two-line clamp. */
-  filter: drop-shadow(0 0 1px #000b) drop-shadow(0 2px 4px #000d);
+  filter:
+    drop-shadow(0 0 calc(1.5px * var(--glow)) rgb(0 0 0 / calc(1.12 * var(--glow))))
+    drop-shadow(0 2px calc(2px + 3px * var(--glow)) rgb(0 0 0 / calc(1.33 * var(--glow))));
   --motion-time: 320ms;
   --motion-curve: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
@@ -33,7 +35,7 @@ body,
   --motion-curve: cubic-bezier(0.45, 0, 0.2, 1);
 }
 .mini-lyric-text {
-  color: rgb(255 255 255 / var(--text-opacity));
+  color: color-mix(in srgb, var(--text-color) var(--text-opacity), transparent);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

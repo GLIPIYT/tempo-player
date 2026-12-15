@@ -62,7 +62,10 @@ function LyricLine({ line, leaving, onExit }: {
       data-motion={line.motion}
       data-gradient={fill?.colorEnd ? true : undefined}
       style={{
-        '--text-opacity': line.opacity / 100,
+        '--text-color': line.textColor,
+        '--text-opacity': `${line.opacity}%`,
+        '--glow': line.glow / 100,
+        filter: line.glow === 0 ? 'none' : undefined,
         '--fill-color': fill?.color,
         '--fill-end': fill?.colorEnd,
         '--fill-opacity': fill && fill.opacity / 100,

@@ -42,7 +42,7 @@ import { finishMiniLyricsExit, setMiniLyricsExpanded, setMiniLyricsReady, syncMi
 
 it('waits for the transparent view, forwards only the latest line, hides in gaps and releases it on disable', async () => {
   const prefs = { enabled: true, position: 1, size: 23, opacity: 88 }
-  const line = { ...prefs, lineId: 'a|1', text: 'line', motion: 'smooth' as const }
+  const line = { ...prefs, lineId: 'a|1', text: 'line', motion: 'smooth' as const, textColor: '#ffffff', glow: 65 }
   await syncMiniLyrics(prefs, null)
   await syncMiniLyrics(prefs, { ...line, lineId: 'a|0', text: 'old' })
   await syncMiniLyrics(prefs, line)
