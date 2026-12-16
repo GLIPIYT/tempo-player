@@ -1,5 +1,6 @@
 import { useFormatCount } from '../i18n/count'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useFlowTaste } from '../features/home/flowFeedback'
 import { save } from '@tauri-apps/plugin-dialog'
 import { Clock3, FileDown, ListMusic, Play, Pencil, RefreshCw, Shuffle } from 'lucide-react'
 import { api } from '../api/client'
@@ -37,7 +38,11 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
   const [editing, setEditing] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [resolvedMix, setResolvedMix] = useState<HourMix | null>(null)
-  const mix = resolvedMix?.key === initialMix.key ? resolvedMix : initialMix
+  const feedback = useFlowTaste()
+  const sourceMix = resolvedMix?.key === initialMix.key ? resolvedMix : initialMix
+  const mix = useMemo(() => sourceMix.kind === 'flow'
+    ? { ...sourceMix, tracks: sourceMix.tracks.filter(track => !feedback.isBlocked(track)) }
+    : sourceMix, [sourceMix, feedback])
   const currentMix = useRef(mix)
   currentMix.current = mix
   const inputMix = useRef(initialMix)
@@ -263,7 +268,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         ))}
         {!mix.tracks.length ? (
           <p className="muted">
-            {t('No tracks match this rule. Try widening the filters.')}
+            {t(mix.kind === 'flow' ? 'No flow tracks yet. Add music or change your flow settings.' : 'No tracks match this rule. Try widening the filters.')}
           </p>
         ) : null}
         <CollectionTrackHeading count={shownTracks.length} query={query} onQuery={setQuery} />

@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use sha2::{Digest, Sha256};
@@ -23,6 +23,7 @@ const CACHE_FILE_PREFIX: &str = "tempo-artwork-";
 // Decoding can allocate tens of MiB for large covers. Keep only one decode in
 // progress; concurrent commands wait asynchronously for the bounded worker.
 static THUMBNAIL_SLOT: OnceLock<Arc<Semaphore>> = OnceLock::new();
+static YOUTUBE_SLOTS: Semaphore = Semaphore::const_new(3);
 static CACHE_USAGE: OnceLock<Mutex<HashMap<PathBuf, CacheUsage>>> = OnceLock::new();
 
 pub(crate) fn reset_cache_usage(directory: &Path) {
@@ -156,7 +157,13 @@ fn generate_thumbnail(
         return None;
     }
 
-    let mut reader = ImageReader::new(Cursor::new(&bytes))
+    let thumbnail = decode_thumbnail(&bytes, size)?;
+    write_thumbnail_atomically(thumbnail, &thumbnail_path, covers_dir, reservation)?;
+    cached_thumbnail_is_ready(&thumbnail_path).then_some(thumbnail_path)
+}
+
+fn decode_thumbnail(bytes: &[u8], size: u32) -> Option<DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut limits = Limits::default();
@@ -166,9 +173,97 @@ fn generate_thumbnail(
     reader.limits(limits);
 
     let image = reader.decode().ok()?;
-    let thumbnail = image.thumbnail(size, size);
-    write_thumbnail_atomically(thumbnail, &thumbnail_path, covers_dir, reservation)?;
-    cached_thumbnail_is_ready(&thumbnail_path).then_some(thumbnail_path)
+    Some(image.thumbnail(size, size))
+}
+
+// Keep the provider URL in the library for full-size views. A local derivative
+// shares the disk budget and clear-cache action with other Tempo thumbnails.
+#[tauri::command]
+pub async fn youtube_artwork(
+    state: State<'_, crate::commands::AppState>,
+    video_id: String,
+    online: bool,
+) -> Result<Option<String>, String> {
+    let dir = state.covers_dir.clone();
+    let db = state.db.clone();
+    Ok(youtube_artwork_path(dir, db, video_id, online).await)
+}
+
+async fn youtube_artwork_path(
+    dir: PathBuf,
+    db: Arc<crate::database::Db>,
+    video_id: String,
+    online: bool,
+) -> Option<String> {
+    if video_id.len() != 11 || !video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return None;
+    }
+    let hash = Sha256::digest(video_id.as_bytes());
+    let path = dir.join(format!("{CACHE_PREFIX}yt-{hash:x}.png"));
+    let lookup = path.clone();
+    let id = video_id.clone();
+    let (cached, original) = tauri::async_runtime::spawn_blocking(move || {
+        if cached_thumbnail_is_ready(&lookup) { return (true, None); }
+        if !online { return (false, None); }
+        // Only saved tracks are cached. Never accept arbitrary URLs from a webview.
+        let url = db.with_conn(|conn| {
+            conn.query_row(
+                "SELECT COALESCE(cover_path, '') FROM tracks WHERE source = 'youtube' AND external_id = ?1 LIMIT 1",
+                [id], |row| row.get::<_, String>(0),
+            ).map_err(|e| e.to_string())
+        }).ok();
+        (false, url)
+    }).await.ok()?;
+    if cached { return Some(path.to_string_lossy().into_owned()); }
+    let original = original?;
+    // Drop stale misses after a fast scroll instead of queuing an entire
+    // library behind a slow CDN. The webview has its own fallback sources.
+    let network = tokio::time::timeout(Duration::from_millis(750), YOUTUBE_SLOTS.acquire())
+        .await.ok()?.ok()?;
+    let reserve_dir = dir.clone();
+    let reservation = tauri::async_runtime::spawn_blocking(move ||
+        reserve_cache_entry(&reserve_dir, MAX_THUMBNAIL_BYTES as u64)
+    ).await.ok()??;
+    let fallback = format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg");
+    let music = reqwest::Url::parse(&original).ok().filter(|url| {
+        url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+            && url.port().is_none() && matches!(url.host_str(),
+                Some("lh3.googleusercontent.com" | "lh4.googleusercontent.com" | "lh5.googleusercontent.com" | "lh6.googleusercontent.com"))
+    });
+    let bytes = match music {
+        Some(url) => match fetch_youtube_image(url.as_str()).await {
+            Some(bytes) => bytes,
+            None => fetch_youtube_image(&fallback).await?,
+        },
+        None => fetch_youtube_image(&fallback).await?,
+    };
+    let permit = THUMBNAIL_SLOT.get_or_init(|| Arc::new(Semaphore::new(1))).clone().acquire_owned().await.ok()?;
+    drop(network);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        if !cached_thumbnail_is_ready(&path) {
+            let image = decode_thumbnail(&bytes, 512)?;
+            write_thumbnail_atomically(image, &path, &dir, reservation)?;
+        }
+        Some(path.to_string_lossy().into_owned())
+    }).await.ok()?
+}
+
+async fn fetch_youtube_image(url: &str) -> Option<Vec<u8>> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3)).build().ok()).as_ref()?;
+    let mut response = client.get(url).send().await.ok()?;
+    if !response.status().is_success() || response.content_length().unwrap_or(0) > MAX_THUMBNAIL_BYTES as u64 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_THUMBNAIL_BYTES { return None; }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
 }
 
 fn canonical_source(

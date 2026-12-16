@@ -1,6 +1,15 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 const MAX_RESULTS = 1024
+const youtubePending = new Map<string, Promise<string | null>>()
+export function youtubeArtwork(videoId: string): Promise<string | null> {
+  const pending = youtubePending.get(videoId)
+  if (pending) return pending
+  const result = invoke<string | null>('youtube_artwork', { videoId, online: navigator.onLine })
+    .catch(() => null).finally(() => youtubePending.delete(videoId))
+  youtubePending.set(videoId, result)
+  return result
+}
 const results = new Map<string, string>()
 type ArtworkPriority = 'high' | 'low' | 'auto'
 interface QueuedArtworkRequest {

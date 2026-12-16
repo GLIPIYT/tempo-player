@@ -2,6 +2,7 @@ import type { ScTrack, Track } from '../../types/models'
 import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
+import { flowKey, type FlowTaste } from './flowTaste'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -13,7 +14,7 @@ export interface FlowCandidate {
 
 const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
 const compact = (value: string) => norm(value).replace(/[^\p{L}\p{N}]/gu, '')
-export const sourceKey = (track: Track) => track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
+export const sourceKey = flowKey
 const weight = (track: Track, liked: ReadonlySet<number>) => {
   const plays = Math.max(0, track.playCount)
   // Saturation stops old broken counters and long repeat sessions dominating.
@@ -23,11 +24,11 @@ const weight = (track: Track, liked: ReadonlySet<number>) => {
 
 // Prioritize the hour's songs and fill sparse histories from the user's own
 // library. Prefer a local copy to another upload of the same recording.
-export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>) {
+export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
-    if (seen.has(key) || (track.durationSec != null && track.durationSec < 20)) return false
+    if (seen.has(key) || (track.durationSec != null && track.durationSec < 20) || feedback?.isBlocked(track)) return false
     seen.add(key)
     return true
   })
@@ -39,7 +40,7 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     const title = norm(song.title)
     const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
     const key = artist + '\n' + name
-    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000
+    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000 + (feedback?.score(song) ?? 0)
     const other = copies.get(key)
     if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
       ranked[other].score = Math.max(ranked[other].score, score)
@@ -47,7 +48,7 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
       return
     }
     copies.set(key, ranked.length)
-    ranked.push({ song, artist, score })
+    ranked.push({ song, artist: feedback?.artistKey(song) ?? artist, score })
   })
   const counts = new Map<string, number>()
   const result: Track[] = []
@@ -92,21 +93,23 @@ function sameLength(a: number | null, b: number | null) {
 }
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
-  spacing?: number, preceding = 0) {
+  spacing?: number, preceding = 0, feedback?: FlowTaste) {
   const pure = spacing === 0
   if (pure) base = []
+  else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
   if (!candidates.length || (!pure && !base.length)) return base
   const byId = new Map<string, Track>()
   const byRecording = new Map<string, Track[]>()
   const artists = new Set<string>()
   const artistTaste = new Map<string, number>()
   const genreTaste = new Map<string, number>()
+  const artistKey = (track: Track | undefined) => track ? feedback?.artistKey(track) ?? norm(track.artistName) : ''
   const taste = new Map<string, number>()
   const inFlow = new Set(base.map(sourceKey))
   const baseRecordings = new Set<string>()
   for (const track of [...base, ...library]) {
     const id = sourceKey(track)
-    if (byId.has(id)) continue
+    if (byId.has(id) || feedback?.isBlocked(track)) continue
     byId.set(id, track)
     const artist = norm(track.artistName)
     const genre = norm(track.genre)
@@ -114,8 +117,9 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     taste.set(id, strength)
     if (artist) {
       artists.add(artist)
-      artistTaste.set(artist, Math.max(artistTaste.get(artist) ?? 0, strength))
     }
+    const credit = artistKey(track)
+    if (credit) artistTaste.set(credit, Math.max(artistTaste.get(credit) ?? 0, strength))
     if (genre) genreTaste.set(genre, Math.max(genreTaste.get(genre) ?? 0, strength))
   }
   // Restrict expensive version parsing to titles present in this batch.
@@ -136,6 +140,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const groups = new Set<string>()
   candidates.forEach((item, index) => {
     const sc = item.track
+    if (feedback?.isBlocked(sc, item.group)) return
     if (!canPlaySoundCloudTrack(sc) || sc.durationMs < 20_000 || !sc.title.trim()) return
     const { key, artist, seconds } = identities[index]
     if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || groups.has(item.group)) return
@@ -144,17 +149,19 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)) return
 
     const confirmations = new Set(item.origins).size
-    const seed = Math.max(0, ...item.seeds.map(id => taste.get(id) ?? 0))
-    const familiarArtist = artistTaste.get(artist) ?? 0
+    const seed = Math.max(0, ...item.seeds.map(id => feedback?.blocked.has(id) ? 0 : taste.get(id) ?? 0))
+    const credit = feedback?.artistKey(sc) ?? artist
+    const familiarArtist = artistTaste.get(credit) ?? 0
     const genre = genreTaste.get(norm(sc.genre)) ?? 0
     // Existing taste affinity includes completion, language, tempo and audio
     // evidence when available. Bound it so a second independent seed matters.
     const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
+      + (feedback?.score(sc) ?? 0)
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
     if (!pure && score < .78) return
     groups.add(item.group)
-    if ((pool.get(key)?.score ?? -1) >= score) return
+    if ((pool.get(key)?.score ?? -Infinity) >= score) return
     // An owned copy is useful evidence in every mode. In streaming-only
     // mode an exact match must still point to the SoundCloud recording.
     const copy = spacing == null ? local : byId.get('soundcloud:' + sc.id)
@@ -166,7 +173,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
         seedTrackKey: item.seeds[0], seedIds: item.seeds,
       }
     }
-    pool.set(key, { artist, key, score, track, origin: item.origins[0] })
+    pool.set(key, { artist: credit, key, score, track, origin: item.origins[0] })
   })
 
   const result: Track[] = []
@@ -180,7 +187,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       if (!pure) result.push(...base.slice(i))
       break
     }
-    const neighbours = [norm(result.at(-1)?.artistName), norm(base[i]?.artistName)]
+    const neighbours = [artistKey(result.at(-1)), artistKey(base[i])]
     let best: Pick | undefined, top = -Infinity
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue

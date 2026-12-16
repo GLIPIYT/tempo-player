@@ -1,4 +1,5 @@
 import { api } from '../api/client'
+import { syncFlowLikes, updateFlowLike } from '../features/home/flowFeedback'
 import { scheduleTrackCacheForSource } from '../soundcloud/cacheJobs'
 import type { Track, UnifiedTrack } from '../types/models'
 import { bumpLibraryVersion } from './libraryVersion'
@@ -24,6 +25,7 @@ async function fetchIds(): Promise<void> {
     for (const id of list) ids.add(id)
     loaded = true
     emit()
+    void syncFlowLikes(ids)
   } catch {
     // keep previous state; next bump retries
   } finally {
@@ -65,6 +67,7 @@ export const likesStore = {
     const request = liked ? api.unlikeTrack(trackId) : api.likeTrack(trackId)
     void request
       .then(() => {
+        if (ids.has(trackId) === !liked) updateFlowLike(trackId, !liked, sourceTrack, ids)
         // keep track counts on the likes playlist fresh
         bumpLibraryVersion()
         if (!liked && sourceTrack?.source === 'soundcloud') {

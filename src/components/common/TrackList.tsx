@@ -47,7 +47,7 @@ export default function TrackList({ tracks, showAlbum = true, showIndex = true, 
         const playing = player.currentTrack?.source === t.source && player.currentTrack?.sourceId === (t.source === 'local' ? String(t.id) : t.externalId)
         return (
           <div
-            key={t.id}
+            key={t.flowEntry ?? t.id}
             className={'tl-row' + (playing ? ' is-playing' : '')}
             onPointerDown={(e) => {
               if (e.button !== 0) return
@@ -61,7 +61,7 @@ export default function TrackList({ tracks, showAlbum = true, showIndex = true, 
             }}
             onDoubleClick={() => playAt(i)}
             onContextMenu={(e) => {
-              const handle = menus.current.get(t.id)
+              const handle = menus.current.get(i)
               if (!handle) return
               e.preventDefault()
               handle.openAt(e.clientX, e.clientY)
@@ -99,12 +99,13 @@ export default function TrackList({ tracks, showAlbum = true, showIndex = true, 
             <div className="tl-duration">{fmtTime(t.durationSec)}</div>
             <TrackMenu
               ref={(h) => {
-                if (h) menus.current.set(t.id, h)
-                else menus.current.delete(t.id)
+                if (h) menus.current.set(i, h)
+                else menus.current.delete(i)
               }}
               track={t}
               tracks={tracks}
               index={i}
+              playback={onPlayAt ? { track: trackToUnified(t), playNow: () => onPlayAt(i) } : undefined}
             />
           </div>
         )

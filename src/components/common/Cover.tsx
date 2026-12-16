@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
-import { convertFileSrc } from '@tauri-apps/api/core'
+import { convertFileSrc, isTauri } from '@tauri-apps/api/core'
 import { useArtworkWindow } from './useArtworkWindow'
 import { cropYoutubeCover } from './youtubeCrop'
 import { getSettings } from '../../state/settings'
 import { buildCoverSources, coverSourceRetryDelay, isYoutubeArtworkSource, nextCoverSourceRetry, type CoverSourceRetry } from './coverSources'
 import { firstAvailableArtwork } from './artworkFallback'
-import { forgetArtworkThumbnail, localArtworkSize, requestArtworkThumbnail, whenArtworkNear } from './artworkThumbnails'
+import { forgetArtworkThumbnail, localArtworkSize, requestArtworkThumbnail, whenArtworkNear, youtubeArtwork } from './artworkThumbnails'
 
 export type CoverFetchPriority = 'high' | 'low' | 'auto'
 
@@ -49,11 +49,16 @@ export default function Cover({ path, label, size = 48, rounded = false, loading
   const radius = rounded ? '9999px' : 'var(--radius-sm)'
   const base: CSSProperties = { width: size, height: size, borderRadius: radius }
   if (path && thumbnailSize) {
-    return <LocalArtwork youtube={!!youtubeVideoId} readable={readable} key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
+    return <LocalArtwork videoId={youtubeVideoId} readable={readable} key={`${thumbnailSize}:${path}`} path={path} thumbnailSize={thumbnailSize}
       label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base} />
   }
 
   if (sources.length > 0) {
+    if (youtubeVideoId && isTauri() && sources.some(isYoutubeArtworkSource) && (!path || /^https:\/\//i.test(path))) {
+      return <YoutubeArtwork key={JSON.stringify(sources)} videoId={youtubeVideoId} sources={sources}
+        label={label} size={size} pixels={displayPixels} original={preferOriginal}
+        loading={loading} fetchPriority={fetchPriority} base={base} readable={readable} />
+    }
     return (
       <CoverImage
         readable={readable}
@@ -71,28 +76,68 @@ export default function Cover({ path, label, size = 48, rounded = false, loading
   return <CoverFallback label={label} size={size} base={base} />
 }
 
-function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base, readable, youtube }: {
-  youtube: boolean
+type ArtworkProps = {
+  label: string; size: number; loading: 'eager' | 'lazy'; fetchPriority: CoverFetchPriority; base: CSSProperties
   readable?: boolean
-  path: string; thumbnailSize: number; label: string; size: number; loading: 'eager' | 'lazy'; fetchPriority: CoverFetchPriority; base: CSSProperties
+}
+
+function YoutubeArtwork({ videoId, sources, original, pixels, ...props }: ArtworkProps & {
+  videoId: string; sources: string[]; original: boolean; pixels: number
+}) {
+  const placeholder = useRef<HTMLDivElement>(null)
+  const [cached, setCached] = useState<string | null | undefined>()
+  const { loading, fetchPriority } = props
+  useEffect(() => {
+    let cancelled = false
+    let timeout: number | undefined
+    const load = () => {
+      // A slow cache miss mustn't block WebView's independent CDN fallbacks.
+      timeout = window.setTimeout(() => setCached(null), original || fetchPriority === 'high' ? 100 : 350)
+      void youtubeArtwork(videoId).then(async path => {
+        if (cancelled) return
+        if (path && !original && pixels <= 128) {
+          path = await requestArtworkThumbnail(path, 128, fetchPriority) ?? path
+        }
+        window.clearTimeout(timeout)
+        if (!cancelled) setCached(path)
+      })
+    }
+    // Let fast library scrolling pass before queuing new network work.
+    let settle: number | undefined
+    const stop = loading === 'lazy' && placeholder.current ? whenArtworkNear(placeholder.current, () => {
+      settle = window.setTimeout(load, 65)
+    }) : undefined
+    if (!stop) load()
+    return () => { cancelled = true; stop?.(); window.clearTimeout(settle); window.clearTimeout(timeout) }
+  }, [videoId, original, pixels, loading, fetchPriority])
+  if (cached === undefined) return <CoverFallback label={props.label} size={props.size} base={props.base} elementRef={placeholder} />
+  const order = cached ? original && pixels > 512 && navigator.onLine
+    ? [sources[0], cached, ...sources.slice(1)] : [cached, ...sources] : sources
+  return <CoverImage {...props} sources={order} youtubeHint />
+}
+
+function LocalArtwork({ path, thumbnailSize, label, size, loading, fetchPriority, base, readable, videoId }: ArtworkProps & {
+  videoId?: string | null; path: string; thumbnailSize: number
 }) {
   const placeholder = useRef<HTMLDivElement>(null)
   const [source, setSource] = useState<string | null>(null)
+  const artworkPriority = fetchPriority === 'auto' && loading === 'eager' ? 'high' : fetchPriority
   useEffect(() => {
     let cancelled = false
     const load = () => {
-      void requestArtworkThumbnail(path, thumbnailSize, fetchPriority).then(thumbnail => {
+      void requestArtworkThumbnail(path, thumbnailSize, artworkPriority).then(thumbnail => {
         if (!cancelled) setSource(thumbnail ?? path)
       })
     }
     const stop = loading === 'lazy' && placeholder.current ? whenArtworkNear(placeholder.current, load) : undefined
     if (!stop) load()
     return () => { cancelled = true; stop?.() }
-  }, [fetchPriority, loading, path, thumbnailSize])
+  }, [artworkPriority, loading, path, thumbnailSize])
 
   if (!source) return <CoverFallback label={label} size={size} base={base} elementRef={placeholder} />
-  const sources = source === path ? [path] : [source, path]
-  return <CoverImage youtubeHint={youtube} readable={readable} sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
+  const originals = buildCoverSources(path, false, size, videoId)
+  const sources = source === path ? originals : [source, ...originals]
+  return <CoverImage youtubeHint={!!videoId} readable={readable} sources={sources} label={label} size={size} loading={loading} fetchPriority={fetchPriority} base={base}
     onSourceFailed={failed => forgetArtworkThumbnail(path, thumbnailSize, failed)} />
 }
 
@@ -157,15 +202,29 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, readab
     ? new URL(url) : null
   cacheRetry?.searchParams.set('_tempo_retry', String(reload) + '.' + retryAttempt)
   const image = useArtworkWindow(cacheRetry?.toString() ?? url, loading === 'lazy' && fetchPriority !== 'high')
+  const urlRef = image.element
+  const lastSource = sources.at(-1)
+  useEffect(() => {
+    const node = urlRef.current
+    if (!node || !source || !youtube || !isYoutubeArtworkSource(source)) return
+    let timer: number | undefined
+    const stop = whenArtworkNear(node, () => {
+      timer = window.setTimeout(() => {
+        if (node.hasAttribute('src') && !node.complete) setFailedSources(failed => [...failed, source])
+      }, lastSource === source ? 6500 : 2400)
+    })
+    return () => { stop(); window.clearTimeout(timer) }
+  }, [source, youtube, lastSource, opaque, reload, retryAttempt, urlRef])
   if (source) {
     const crop = youtube || youtubeHint
-    const sample = readable || (crop && isYoutubeArtworkSource(source))
+    const sample = readable || crop
     const content = (
       <img
         className={crop ? undefined : "cover"}
         key={`${source}:${retryAttempt}:${opaque}`}
         crossOrigin={sample && !opaque ? 'anonymous' : undefined}
-        {...image}
+        ref={image.ref}
+        src={image.src}
         onLoad={crop ? event => cropYoutubeCover(event.currentTarget) : undefined}
         alt=""
         loading={loading}
@@ -176,7 +235,7 @@ function CoverImage({ sources, label, size, loading, fetchPriority, base, readab
           if (!event.currentTarget.hasAttribute('src')) return
           // A cross-origin image can still be displayed if sampling is denied.
           if (sample && !opaque) { setOpaque(true); return }
-          const advanceYoutube = youtube && sources.at(-1) !== source
+          const advanceYoutube = youtube && lastSource !== source
           const nextRetry = advanceYoutube ? null : nextCoverSourceRetry(source, retry)
           if (nextRetry) setRetry({ ...nextRetry, pending: true })
           else {

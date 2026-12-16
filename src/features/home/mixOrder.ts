@@ -15,7 +15,7 @@ export function mixQueueIndex(queue: readonly UnifiedTrack[], key: string, track
 
 // A refreshed SoundCloud batch, a new hour or a preference change should
 // only affect the next flow. Keep the playing entries navigable on return.
-function fromQueue(entry: UnifiedTrack): Track {
+export function fromQueue(entry: UnifiedTrack): Track {
   return {
     id: entry.dbId ?? onlineTrackId(entry.sourceId),
     path: entry.localPath ?? entry.source + '://' + entry.sourceId,

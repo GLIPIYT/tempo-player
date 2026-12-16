@@ -496,11 +496,6 @@ function metadataLanguage(title: string, tags: readonly string[], profile: Taste
   return null
 }
 
-export function favoriteGenre(profile: TasteProfile): { key: string; label: string } | null {
-  const key = Object.keys(profile.genres).sort((left, right) => profile.genres[right] - profile.genres[left])[0]
-  return key ? { key, label: profile.genreLabels?.[key] ?? key } : null
-}
-
 function interleaveLanguages(ordered: FeedCandidate[], profile: TasteProfile): FeedCandidate[] {
   if (profile.languageConfidence < 0.05 && !profile.languagePreference) return ordered
   const languageWeights = effectiveLanguageWeights(profile)

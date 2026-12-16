@@ -1077,11 +1077,18 @@ impl Actor {
                     Ok(())
                 }
                 "remove" => {
-                    self.invalidate_continuation();
                     let index = command
                         .get("index")
                         .and_then(Value::as_u64)
                         .ok_or("remove index is missing")? as usize;
+                    // A queued dislike may arrive after a shuffle or a tab switch.
+                    if let Some(expected) = command.get("flowEntry").and_then(Value::as_str) {
+                        let entry = self.persisted.queue.items().get(index);
+                        if entry.and_then(|row| row.track["flowEntry"].as_str()) != Some(expected) {
+                            return Ok(());
+                        }
+                    }
+                    self.invalidate_continuation();
                     let was_playing = self.playing_intent;
                     self.invalidate_preload();
                     let removed = self

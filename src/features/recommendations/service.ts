@@ -9,7 +9,7 @@ import { compactScTrack, FEED_CACHE_TTL_MS, FEED_LIMITS, MAX_PENDING_RECOMMENDAT
   type FeedCandidate, type SeedFrontier, type StoredRecommendationState } from './storage'
 import type { RecordingIdentity, RecommendationContext, RecommendationFeature, RecommendationImpression, RecommendationSeed } from './types'
 import { RecommendationReceipts } from './receipts'
-import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, favoriteGenre as getFavoriteGenre, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
+import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
 import { seedSchedulingPool, selectRecommendationBatch } from './scheduling'
 import { detectLyricLanguages, type LyricEvidenceSource } from './language'
 import { analyzeCachedRecommendationTrack } from './audio'
@@ -65,7 +65,6 @@ function cursorKey(seed: SeedFrontier): string {
 }
 export interface RecommendationSnapshot {
   tracks: ScTrack[]
-  favoriteGenre: { key: string; label: string } | null
   loading: boolean
   error: string | null
   persistenceError: string | null
@@ -97,7 +96,7 @@ interface LanguageLookupRequest {
 
 class RecommendationService {
   private listeners = new Set<() => void>()
-  private snapshot: RecommendationSnapshot = { tracks: [], favoriteGenre: null, loading: false, error: null, persistenceError: null, hasLoaded: false,
+  private snapshot: RecommendationSnapshot = { tracks: [], loading: false, error: null, persistenceError: null, hasLoaded: false,
     hasMore: true, exhausted: false, retryAt: null, revision: 0, cachedTrackIds: new Set() }
   private candidates: FeedCandidate[] = []
   private published: FeedCandidate[] = []
@@ -260,7 +259,7 @@ class RecommendationService {
       // detector still belongs to its track/text sequence after feedback resets.
       this.featuresFailed = false
       this.impressionsFailed = false
-      this.emit({ favoriteGenre: null, error: null, hasMore: true, exhausted: false })
+      this.emit({ error: null, hasMore: true, exhausted: false })
       if (this.active) void this.activate()
     })
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.flush().catch(() => undefined) })
@@ -399,7 +398,7 @@ class RecommendationService {
     }
     for (const item of [...this.published, ...this.candidates]) item.groupKey = this.group(keyOf(item.track))
     this.setSeedPlan(this.profile.seeds)
-    this.emit({ favoriteGenre: getFavoriteGenre(this.profile), flowRevision: (this.snapshot.flowRevision ?? 0) + 1 })
+    this.emit({ flowRevision: (this.snapshot.flowRevision ?? 0) + 1 })
     if (!this.initialized && this.published.length > 1) {
       // The stored home rail may have been generated before language balancing.
       // Reorder that first batch in place so the fix takes effect after an app update.
@@ -822,7 +821,6 @@ class RecommendationService {
             this.context.features = [...this.features.values()]
             this.profile = buildTasteProfile({ ...this.context, sessionStartedAt: this.sessionStartedAt }, Date.now())
             if (!this.closing) {
-              this.emit({ favoriteGenre: getFavoriteGenre(this.profile) })
               this.setSeedPlan(this.profile.seeds)
               if (entries.some(([, update]) => update.section === 'language'
                 && (update.data as unknown as LanguageEvidence).evidence.source === 'recommendation-lookup')) {
@@ -1414,7 +1412,7 @@ class RecommendationService {
   }
   // Read only. Flow never consumes the shelf, advances its cursors or
   // records impressions for tracks the user has not seen.
-  getFlowCandidates = () => {
+  getFlowCandidates = (feedback?: import('../home/flowTaste').FlowTaste) => {
     const now = Date.now()
     const profile = this.profile
     if (!profile || !this.initialized) return []
@@ -1425,18 +1423,19 @@ class RecommendationService {
       [seed.seed.track.trackKey, seed.seedId ? 'soundcloud:' + seed.seedId : this.group(seed.seed.track.trackKey)]))
     const pool = [...this.published, ...this.candidates].filter(item => {
       const group = this.group(item.groupKey)
-      return playable(item.track) && !recent.has(group) && !this.isReserved(group) && this.skipCooldownUntil(group) <= now
+      return !feedback?.isBlocked(item.track, group) && playable(item.track) && !recent.has(group) && !this.isReserved(group) && this.skipCooldownUntil(group) <= now
         && this.skipCooldownUntil(keyOf(item.track)) <= now && !this.radioSeen.has(group)
     })
     return pool.map(item => {
       const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
+        .filter(key => !feedback?.blocked.has(key) && !feedback?.blocked.has(origins.get(key) ?? key))
       return {
         track: item.track, group: this.group(item.groupKey), seeds,
         origins: [...new Set(seeds.map(key => origins.get(key) ?? this.group(key)))],
         affinity: candidateScore(item, profile),
       }
-    }).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
-      || b.affinity - a.affinity).slice(0, 144)
+    }).filter(item => item.seeds.length).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
+      || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0))).slice(0, 144)
   }
 
   toUnified = (track: ScTrack, origin: 'home' | 'radio' = 'home'): UnifiedTrack => {

@@ -45,7 +45,7 @@ export function HomeTrackRows({ tracks, limit, mixIndex, onPlay, onTrackMenu }: 
             }}
             onPointerDown={event => beginTrackDrag({ e: event, title: track.title, coverPath: track.coverPath,
               trackId: track.id, sourceTrack: track, allowButtons: true })}>
-            <Cover path={track.coverPath} label={track.title} size={40} thumbnailOnly />
+            <Cover path={track.coverPath} youtubeVideoId={track.source === 'youtube' ? track.externalId : undefined} label={track.title} size={40} thumbnailOnly />
             <span><strong>{track.title}</strong><small>{track.artistName ?? t('Unknown artist')}</small></span>
             <small className="home-new-track-duration">{fmtTime(track.durationSec)}</small>
             <span className="home-row-action" aria-hidden="true">

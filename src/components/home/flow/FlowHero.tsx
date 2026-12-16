@@ -89,7 +89,7 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
       {size > 0 ? <CoverWheel key={`wheel:${mix.key ?? mix.title}`} songs={mix.songs}
         index={index} visible={visible} playing={playing} choose={choose} onTint={setCoverTint} t={t}
         Artwork={Artwork} onTrackMenu={onTrackMenu} />
-        : <p className="flow-empty">{t(mix.key === 'mix' ? 'No SoundCloud picks yet. Play a few songs or change the mix in Settings.' : 'No tracks match this rule. Try widening the filters.')}</p>}
+        : <p className="flow-empty">{t(mix.key === 'mix' ? 'No flow tracks yet. Add music or change your flow settings.' : 'No tracks match this rule. Try widening the filters.')}</p>}
       <div className="flow-foot">
         <button type="button" className="mix-menu" onClick={() => open('mixes')} aria-label={t('Choose a mix')}
           onContextMenu={onSectionMenu}>

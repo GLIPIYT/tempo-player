@@ -17,6 +17,7 @@ export const actionLabels = {
   next: 'Next track',
   repeat: 'Repeat',
   heart: 'Like',
+  dislike: 'Dislike in My flow',
   speed: 'Playback speed and equalizer',
   volume: 'Volume',
   radio: 'Radio',
@@ -80,6 +81,7 @@ export const defaultLayout: Layout = {
   personal: entries('account', 'settings', 'collapse'),
   song: entries(
     'heart',
+    'dislike',
     'up',
     'down',
     'remove',
@@ -122,7 +124,16 @@ export function normalizeLayout(value: unknown): Layout {
         }
       }
     }
-    for (const group of family) next[group].push(...defaultLayout[group].filter((row) => missing.has(row.key)))
+    for (const group of family) {
+      if (group === 'song' && missing.has('dislike')) {
+        const heart = next.song.findIndex(row => row.key === 'heart')
+        if (heart >= 0) {
+          next.song.splice(heart + 1, 0, { key: 'dislike', hidden: false })
+          missing.delete('dislike')
+        }
+      }
+      next[group].push(...defaultLayout[group].filter((row) => missing.has(row.key)))
+    }
   }
   return next
 }

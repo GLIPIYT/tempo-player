@@ -75,7 +75,7 @@ type NativeCommand =
   | ({ op: 'settings' } & NativeSettingsValues)
   | { op: 'extendFlow'; tracks: UnifiedTrack[]; refresh: boolean; cursor: string }
   | { op: 'append'; track: UnifiedTrack; next?: boolean; requestId?: string }
-  | { op: 'remove'; index: number }
+  | { op: 'remove'; index: number; flowEntry?: string }
   | { op: 'move'; from: number; to: number }
   | { op: 'updateTrack'; track: UnifiedTrack }
   | { op: 'visibility'; visible: boolean }
@@ -436,9 +436,9 @@ export class NativePlayerController {
     this.send({ op: 'updateTrack', track: updated })
   }
 
-  removeFromQueue(index: number): void {
+  removeFromQueue(index: number, flowEntry?: string): void {
     this.cancelContinuation()
-    this.send({ op: 'remove', index })
+    this.send({ op: 'remove', index, flowEntry })
   }
 
   moveInQueue(from: number, to: number): void {

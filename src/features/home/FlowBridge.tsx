@@ -8,6 +8,7 @@ import { libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
+import { getFlowTaste, useFlowTaste } from './flowFeedback'
 
 const LOOKAHEAD = 7
 
@@ -45,11 +46,24 @@ export default function FlowBridge() {
   const index = usePlayerField('queueIndex')
   const shuffle = usePlayerField('shuffle')
   const mode = useFlowMode()
+  const feedback = useFlowTaste()
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
   useEffect(() => {
     if (index < 0 || !queue.some(entry => entry.homeMixKey === 'mix')) return
+    // A parked queue can be restored long after a vote. Prune only generated
+    // entries, never a song the listener explicitly queued or a playlist.
+    if (feedback.blocked.size) {
+      let pruned = false
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const entry = queue[i]
+        if (entry.homeMixKey !== 'mix' || !entry.flowEntry || !feedback.isBlocked(entry)) continue
+        playerController.removeFromQueue(i, entry.flowEntry)
+        pruned = true
+      }
+      if (pruned) return
+    }
     const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
     const changed = upcoming.some(entry => entry.flowSpacing !== mode)
     // Home can be played before the first recommendation response arrives.
@@ -62,7 +76,7 @@ export default function FlowBridge() {
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {
       const now = playerController.getSnapshot()
-      return !cancelled && now.queue === queue && now.queueIndex === index
+      return !cancelled && now.queue === queue && now.queueIndex === index && feedback === getFlowTaste()
     }
     const later = () => { timer = setTimeout(() => setRetry(value => value + 1), 30_000) }
     const refill = async () => {
@@ -78,6 +92,6 @@ export default function FlowBridge() {
       void refill().catch(() => { if (stillCurrent()) later() })
     }, refresh || upcoming.length === 0 ? 0 : 150)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [queue, index, mode, shuffle, retry, hasSuggestions])
+  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback])
   return null
 }

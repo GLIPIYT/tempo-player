@@ -3,6 +3,7 @@ import type { HomePageData, Track, UnifiedTrack } from '../../types/models'
 import { rememberSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import { recommendationService } from '../recommendations/service'
 import { blendFlow, flowBase, sourceKey, type FlowCandidate } from './flowRanking'
+import { getFlowTaste } from './flowFeedback'
 
 const none: Track[] = []
 let lastLookup: { key: string; time: number; result: Promise<Track[]> } | null = null
@@ -31,12 +32,16 @@ export function flowMode(enabled: boolean, localCount: number, online = navigato
   return enabled && online ? localCount : -1
 }
 
-export function libraryPool(data: HomePageData, picks: Track[]) {
+export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste()) {
   const liked = new Set(data.likedTracks.map(track => track.id))
-  const stored = new Set(data.mixLibrary.map(track => track.id))
+  const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
+  const stored = new Set(library.map(track => track.id))
   const history = [...data.topTracks.map(item => item.track), ...data.likedTracks, ...data.played, ...picks]
+    .filter(track => !feedback.isBlocked(track))
+  for (const track of [...library, ...history]) if (feedback.liked.has(sourceKey(track))) liked.add(track.id)
   const available = (track: Track) => track.source === 'local' || stored.has(track.id) || track.fileSize > 0
-  return { liked, history, local: [...history.filter(available), ...data.mixLibrary], hour: picks.filter(available) }
+  return { liked, history, feedback, local: [...history.filter(available), ...library],
+    hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
 export function queueKey(track: UnifiedTrack) {
@@ -61,7 +66,7 @@ export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: Uni
   const last = previous.at(-1)
   const local = fresh(pool.local, recent, last && queueKey(last))
   const hour = pool.hour.filter(track => !recent.has(sourceKey(track)))
-  return flowBase(hour, local, pool.liked)
+  return flowBase(hour, local, pool.liked, pool.feedback)
 }
 
 let relatedCache: { key: string; time: number; result: Promise<FlowCandidate[]> } | null = null
@@ -95,17 +100,19 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   mode: number, previous: UnifiedTrack[] = [], refresh = false) {
   if (mode < 0) return base
   const recent = recentlyQueued(previous)
+  const { feedback } = pool
   const groups = new Set(previous.map(entry => entry.provenance?.recordingGroup))
   const allowed = (item: FlowCandidate) => !recent.has('soundcloud:' + item.track.id) && !groups.has(item.group)
+    && !feedback.isBlocked(item.track, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
-  let candidates = recommendationService.getFlowCandidates().filter(allowed)
+  let candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
   if (refresh && candidates.length < 12) {
     await recommendationService.activate()
-    candidates = recommendationService.getFlowCandidates().filter(allowed)
+    candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
   }
   const seeds = new Set<string>()
   for (const track of [...previous].reverse()) {
-    if (track.source === 'soundcloud') seeds.add(track.sourceId)
+    if (track.source === 'soundcloud' && !feedback.isBlocked(track)) seeds.add(track.sourceId)
   }
   for (const track of pool.history) {
     if (track.source === 'soundcloud' && track.externalId) seeds.add(track.externalId)
@@ -123,12 +130,12 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     preceding++
   }
   const spacing = !base.length ? 0 : mode
-  const result = blendFlow(base, [...pool.local, ...pool.history, ...matches], candidates, pool.liked, spacing, preceding)
+  const result = blendFlow(base, [...pool.local, ...pool.history, ...matches], candidates, pool.liked, spacing, preceding, feedback)
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
   for (const item of candidates) if (chosen.has(item.track.id)) rememberSoundCloudTrack(item.track)
   if (result.length) return result
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
   const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
   const last = previous.at(-1)
-  return flowBase([], fresh(known, recent, last && queueKey(last)), pool.liked)
+  return flowBase([], fresh(known, recent, last && queueKey(last)), pool.liked, feedback)
 }

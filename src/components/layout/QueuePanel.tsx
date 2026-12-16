@@ -4,6 +4,9 @@ import { usePlayerActions, usePlayerField } from '../../player'
 import { useT } from '../../i18n'
 import { fmtTime } from '../../utils/format'
 import Cover from '../common/Cover'
+import { fromQueue } from '../../features/home/mixOrder'
+import { trackToUnified } from '../../utils/unified'
+import TrackContextMenu, { type TrackContextRequest } from '../common/TrackContextMenu'
 import { useQueueWorkspace } from '../../player/queueWorkspace'
 import './QueuePanel.css'
 
@@ -34,6 +37,16 @@ export default memo(function QueuePanel({
   const listRef = useRef<HTMLDivElement>(null)
   const [offset, setOffset] = useState(0)
   const [capacity, setCapacity] = useState(24)
+  const [context, setContext] = useState<TrackContextRequest | null>(null)
+  const flowContext = (event: React.MouseEvent, index: number) => {
+    const entry = queue[index]
+    if (entry?.homeMixKey !== 'mix') return
+    event.preventDefault()
+    event.stopPropagation()
+    const track = fromQueue(entry)
+    setContext({ x: event.clientX, y: event.clientY, track, tracks: [track], index: 0,
+      playback: { track: trackToUnified(track), fromFlow: true, playNow: () => p.playQueueIndex(index) } })
+  }
   const hasRows = queue.length > 0
 
   useLayoutEffect(() => {
@@ -121,7 +134,7 @@ export default memo(function QueuePanel({
         }}
       >
         {current && (
-          <div className="qrow qrow-current">
+          <div className="qrow qrow-current" onContextMenu={event => flowContext(event, queueIndex)}>
             <span className="qrow-num">{queueIndex + 1}</span>
             <Cover
               path={current.coverPath}
@@ -149,6 +162,7 @@ export default memo(function QueuePanel({
                 (dragOver === index && dragFrom !== index ? ' qrow-drop' : '')
               }
               draggable
+              onContextMenu={event => flowContext(event, index)}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = 'move'
                 event.dataTransfer.setData('text/plain', String(index))
@@ -327,6 +341,7 @@ export default memo(function QueuePanel({
         </div>
       )}
       {rows}
+      {context && (open || embedded) && <TrackContextMenu req={context} onClose={() => setContext(null)} />}
     </aside>
   )
 })

@@ -5,6 +5,7 @@ import type { HomePageData, ScTrack, Track } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
 import { recommendationService } from '../recommendations/service'
 import { flowMode, libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
+import { useFlowTaste } from './flowFeedback'
 
 const subscribeNetwork = (notify: () => void) => {
   window.addEventListener('online', notify)
@@ -25,7 +26,8 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   published: ScTrack[], loading: boolean, profileRevision = 0): HourMix | null {
   const mode = useFlowMode()
   const t = useT()
-  const pool = useMemo(() => data && libraryPool(data, hour?.tracks ?? picks), [data, hour, picks])
+  const feedback = useFlowTaste()
+  const pool = useMemo(() => data && libraryPool(data, hour?.tracks ?? picks, feedback), [data, hour, picks, feedback])
   const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool) : [], [pool, mode])
   const [batch, setBatch] = useState<{ base: Track[]; mode: number; tracks: Track[] }>()
   useEffect(() => {
@@ -43,11 +45,13 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
 
   return useMemo(() => {
     const tracks = batch?.mode === mode && batch.base === base ? batch.tracks : mode === 0 ? [] : base
-    if (!tracks.length && !(mode === 0 && data && (data.total || data.played.length))) return null
+    // Keep Flow selected when the last eligible recording is excluded.
+    // Falling back to the hourly mix here would show the same song again.
+    if (!tracks.length && !((mode === 0 || feedback.blocked.size) && data && (data.total || data.played.length))) return null
     return {
       key: 'mix', kind: 'flow', title: t('My flow'),
-      description: mode < 0 ? 'Music from your library' : mode === 0 || !base.length ? 'Only SoundCloud' : 'Your music with SoundCloud picks',
+      description: mode < 0 ? 'Music from your library' : mode === 0 || (!base.length && tracks.length > 0) ? 'Only SoundCloud' : 'Your music with SoundCloud picks',
       tracks,
     }
-  }, [mode, base, batch, data, t])
+  }, [mode, base, batch, data, t, feedback])
 }

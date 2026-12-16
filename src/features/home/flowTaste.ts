@@ -1,0 +1,192 @@
+import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
+import { normalizeRecordingText } from '../recommendations/identity'
+
+// Only these fields are needed from a liked library row. Never retain artwork,
+// paths, audio or the player's queue in the taste profile.
+export type FlowMetadata = Pick<Track, 'id' | 'source' | 'externalId' | 'artistName' | 'title' | 'genre' | 'durationSec' | 'provenance'>
+export type FlowInput = FlowMetadata | UnifiedTrack | ScTrack
+export type FlowVote = {
+  key: string
+  title: string
+  artist: string
+  genre: string | null
+  seconds: number | null
+  group?: string
+  aliases?: string[]
+}
+
+export function flowKey(track: FlowInput) {
+  if ('durationMs' in track) return 'soundcloud:' + track.id
+  if ('sourceId' in track) return track.source + ':' + track.sourceId
+  return track.source + ':' + (track.source === 'local' ? track.id : track.externalId ?? track.id)
+}
+
+export function flowVote(track: FlowInput): FlowVote {
+  const key = flowKey(track)
+  if ('durationMs' in track) return {
+    key, title: track.title, artist: track.metadataArtist || track.artist, seconds: track.durationMs / 1000,
+    genre: track.genre ?? null, aliases: [track.artist, track.uploaderName ?? ''],
+  }
+  const unified = 'sourceId' in track
+  return {
+    key, title: track.title, artist: unified ? track.artists.join(', ') : track.artistName ?? '',
+    genre: unified ? track.traits?.genre ?? null : track.genre, seconds: track.durationSec,
+    group: track.provenance?.recordingGroup,
+  }
+}
+
+const norm = (value: string) => normalizeRecordingText(value).replace(/ё/g, 'е')
+const token = (value: string) => norm(value).replace(/[^\p{L}\p{N}]+/gu, '')
+const unknown = new Set(['unknown', 'unknownartist', 'неизвестныйисполнитель', 'неизвестныйартист', 'variousartists'])
+const markers: [string, RegExp][] = [
+  ['mashup', /^(?:mash[ ._-]*up|м[аэе]ш[ ._-]*ап)(?:ы)?$/u],
+  ['fast', /^(?:(?:sped|speed)[ ._-]*up|nightcore|спид[ ._-]*ап|ускоренн(?:ая|ый|ое)|ускорение)$/u],
+  ['slow', /^(?:slow(?:ed)?|замедленн(?:ая|ый|ое)|замедление|слоу(?:д)?)$/u],
+  ['reverb', /^(?:reverb(?:ed)?|реверб)$/u],
+  ['remix', /^(?:re[ ._-]*mix|rmx|bootleg|ремикс)$/u],
+  ['cover', /^(?:cover|кавер)$/u],
+  ['live', /^(?:live|лайв)$/u],
+  ['instrumental', /^(?:instrumental|инструментал|минус)$/u],
+  ['edit', /^(?:edit|эдит)$/u],
+]
+
+// Version labels are meaningful in brackets and at the end of titles.
+// Avoid interpreting a song like "Live Forever" as a live recording.
+const versionWords = (text: string) => text
+  .replace(/(sped|speed|спид|м[аэе]ш|mash|re)[ ._-]+(up|ап|mix)/gu, '$1$2')
+  .split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+const markerFor = (word: string) => markers.find(([, pattern]) => pattern.test(word))?.[0]
+const connectors = new Set(['version', 'ver', 'audio', 'версия', 'and', 'plus', 'with'])
+function onlyVersion(text: string) {
+  const words = versionWords(text)
+  return words.some(markerFor) && words.every(word => connectors.has(word) || markerFor(word))
+}
+function versionTags(name: string) {
+  const tags = new Set<string>()
+  const bare = name.replace(/[([{]([^()[\]{}]+)[)\]}]/gu, (_, info: string) => {
+    for (const word of versionWords(info)) {
+      const tag = markerFor(word)
+      if (tag) tags.add(tag)
+    }
+    return ' '
+  })
+  for (const word of versionWords(bare).slice(1).reverse()) {
+    if (connectors.has(word)) continue
+    const tag = markerFor(word)
+    if (!tag) break
+    tags.add(tag)
+  }
+  return [...tags].sort()
+}
+
+function describe(row: FlowVote) {
+  // A typographic dash is also used without spaces. Keep ordinary hyphens
+  // inside band names and titles such as "Anti-Hero".
+  const title = norm(row.title.replace(/[–—]/gu, ' - ')).replace(/\s*[([]\s*(?:official (?:audio|video|music video)|lyrics?(?: video)?|hq|hd|free download)\s*[)\]]/gu, '').trim()
+  const split = title.match(/^(.{1,90}?)\s+-\s+(.+)$/u)
+  const prefix = split && !onlyVersion(split[2]) ? split[1] : undefined
+  const name = prefix && split ? split[2] : title
+  const artists = new Set<string>()
+  for (const credit of [prefix, row.artist, ...(row.aliases ?? [])]) {
+    if (!credit) continue
+    for (const part of norm(credit).replace(/\s*-\s*topic$/u, '').split(/\s*(?:,|;|\s+(?:&|x|feat\.?|ft\.?|featuring|и)\s+)\s*/u)) {
+      const key = token(part)
+      if (key && !unknown.has(key)) artists.add(key)
+      if (artists.size >= 6) break
+    }
+  }
+  const genres = [...new Set((row.genre ?? '').split(/[,;|/]/u).map(token)
+    .map(name => name === 'hiphoprap' ? 'hiphop' : name === 'drumbass' || name === 'drumandbass' ? 'dnb' : name)
+    .filter(Boolean))].slice(0, 4)
+  const duration = row.seconds && row.seconds > 0 ? Math.min(12, Math.round(row.seconds / 30)) : null
+  const versions = versionTags(name)
+  const song = token(name.replace(/(?:sped|speed)[ ._-]*up/gu, 'speedup'))
+  const credits = [...artists]
+  const recording = credits.length && song ? JSON.stringify([credits[0], song, versions]) : null
+  return { artists: credits, genres, duration, versions, recording }
+}
+
+type Traits = ReturnType<typeof describe>
+const voteFeatures = new WeakMap<FlowVote, Traits>()
+export function voteTraits(row: FlowVote) {
+  let info = voteFeatures.get(row)
+  if (!info) { info = describe(row); voteFeatures.set(row, info) }
+  return info
+}
+type Counts = Map<string, number>
+const bump = (map: Counts, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value)
+const affinity = (map: Counts, key: string, prior: number) => {
+  const value = map.get(key) ?? 0
+  return value / (Math.abs(value) + prior)
+}
+
+export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[]) {
+  const blocked = new Set<string>()
+  const groups = new Map<string, string>()
+  const recordings = new Map<string, FlowVote[]>()
+  const liked = new Set<string>()
+  const artists: Counts = new Map(), genres: Counts = new Map(), durations: Counts = new Map(), versions: Counts = new Map()
+  const cache = new WeakMap<FlowInput, Traits>()
+  const scores = new WeakMap<FlowInput, number>()
+  function traits(track: FlowInput) {
+    let result = cache.get(track)
+    if (!result) { result = describe(flowVote(track)); cache.set(track, result) }
+    return result
+  }
+  function match(recording: string | null, seconds: number | null) {
+    return recording ? recordings.get(recording)?.find(row => !row.seconds || !seconds || Math.abs(row.seconds - seconds) <= Math.max(3, seconds * .018))?.key : undefined
+  }
+  function learn(item: Traits, value: number) {
+    item.artists.forEach((name, i) => bump(artists, name, value * (i === 0 ? 1 : .55)))
+    for (const genre of item.genres) bump(genres, genre, value / Math.sqrt(item.genres.length))
+    for (const version of item.versions) bump(versions, version, value)
+    if (item.duration != null) {
+      for (const i of [-1, 0, 1]) bump(durations, String(item.duration + i), value * (i === 0 ? 1 : .4))
+    }
+  }
+  for (const row of dislikes) {
+    blocked.add(row.key)
+    if (row.group) groups.set(row.group, row.key)
+    const info = voteTraits(row)
+    if (info.recording) {
+      const votes = recordings.get(info.recording) ?? []
+      votes.push(row)
+      recordings.set(info.recording, votes)
+    }
+    learn(info, -1.6)
+  }
+  for (const row of likes) {
+    if (blocked.has(row.key) || liked.has(row.key)) continue
+    const info = voteTraits(row)
+    if (match(info.recording, row.seconds)) continue
+    liked.add(row.key)
+    learn(info, 1)
+  }
+  function blockingKey(track: FlowInput, group?: string) {
+    if (!blocked.size) return undefined
+    const key = flowKey(track)
+    if (blocked.has(key)) return key
+    const id = group ?? ('provenance' in track ? track.provenance?.recordingGroup : undefined)
+    if (id && groups.has(id)) return groups.get(id)
+    return match(traits(track).recording, 'durationMs' in track ? track.durationMs / 1000 : track.durationSec)
+  }
+  const isBlocked = (track: FlowInput, group?: string) => !!blockingKey(track, group)
+  function score(track: FlowInput) {
+    if (!blocked.size && !liked.size) return 0
+    const cached = scores.get(track)
+    if (cached != null) return cached
+    const info = traits(track)
+    const artist = info.artists.reduce((total, name, i) => total + affinity(artists, name, 2) * (i === 0 ? 1 : .45), 0)
+    const genre = info.genres.reduce((sum, name) => sum + affinity(genres, name, 6), 0) / Math.max(1, info.genres.length)
+    const variant = info.versions.reduce((sum, name) => sum + affinity(versions, name, 3), 0) / Math.max(1, info.versions.length)
+    const length = info.duration == null ? 0 : affinity(durations, String(info.duration), 10)
+    // No single artist, duration or edit style can take over the whole feed.
+    const result = Math.max(-1.9, Math.min(1.45, artist * 1.05 + genre * .56 + variant * .9 + length * .25))
+    scores.set(track, result)
+    return result
+  }
+  const artistKey = (track: FlowInput) => traits(track).artists[0] ?? ''
+  return { isBlocked, blockingKey, score, artistKey, liked, blocked }
+}
+
+export type FlowTaste = ReturnType<typeof buildFlowTaste>

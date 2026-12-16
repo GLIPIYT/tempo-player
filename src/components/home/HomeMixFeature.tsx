@@ -63,7 +63,8 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
       {flow && <div className="home-flow-pin">
         <button type="button" className="home-mix-choice" aria-pressed={selected === flow.key} onClick={() => select(flow.key)}
           onContextMenu={event => { close(); onMixMenu(event, flow) }}>
-          <Cover path={flow.tracks[0]?.coverPath} label={flow.title} size={42} thumbnailOnly />
+          <Cover path={flow.tracks[0]?.coverPath} label={flow.title} size={42} thumbnailOnly
+            youtubeVideoId={flow.tracks[0]?.source === 'youtube' ? flow.tracks[0].externalId : null} />
           <span><strong>{flow.title}</strong><small>{t(flow.description)}</small></span>
           {selected === flow.key && <Check size={18} />}
         </button>
@@ -71,7 +72,9 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
       <div ref={reorder.railRef} {...reorder.railHandlers} role="group" aria-label={t('Choose a mix')}
         className={`home-mix-items${reorder.draggingKey ? ' is-reordering' : ''}`}>
         <span ref={reorder.slotRef} className="home-mix-drop-slot" aria-hidden="true" />
-        {movable.map(mix => (
+        {movable.map(mix => {
+          const art = mix.tracks.find(track => track.coverPath || track.source === 'youtube')
+          return (
           <button type="button" className={`home-mix-choice${reorder.draggingKey === mix.key ? ' is-dragging' : ''}`}
             key={mix.key} data-mix-key={mix.key} aria-pressed={selected === mix.key}
             title={t('Drag to reorder. Alt + arrow keys also move the mix.')}
@@ -82,14 +85,16 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
               close()
               onMixMenu(event, mix)
             }}>
-            <Cover path={mix.tracks.find(track => track.coverPath)?.coverPath} label={mix.title} size={42} thumbnailOnly />
+            <Cover path={art?.coverPath} label={mix.title} size={42} thumbnailOnly
+              youtubeVideoId={art?.source === 'youtube' ? art.externalId : null} />
             <span>
               <strong>{heading(mix, t)}</strong>
               <small>{formatCount(mix.tracks.length, 'track', t, lang)}{mixTime(mix)}</small>
             </span>
             {selected === mix.key && <Check size={18} />}
           </button>
-        ))}
+          )
+        })}
       </div>
       <button type="button" className="btn btn-ghost home-mix-create" onClick={() => { close(); onCreateRule() }}>
         <Plus size={16} />{t('Your rule')}

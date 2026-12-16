@@ -21,7 +21,7 @@ import { playerController } from '../player/controller'
 import { useNav } from '../state/nav'
 import { bumpLibraryVersion } from '../utils/libraryVersion'
 import { toast } from '../components/common/Toast'
-import { scTrackToUnified, scTracksToUnified, trackToUnified } from '../utils/unified'
+import { trackToUnified } from '../utils/unified'
 import { transientSoundCloudTrack } from '../utils/transientTracks'
 import HomeToolbar from '../components/home/HomeToolbar'
 import HomeMixFeature from '../components/home/HomeMixFeature'
@@ -93,9 +93,6 @@ export default function HomePage() {
   const playRecommendations = (index: number) => {
     playerController.playTracks(recommendations.tracks.map(track => recommendationService.toUnified(track)), index)
   }
-  const playFavoriteGenre = (tracks: ScTrack[], index: number) => {
-    playerController.playTracks(scTracksToUnified(tracks), index)
-  }
 
   const cacheRecommendation = (track: ScTrack) => {
     void requestTrackCache(track)
@@ -145,11 +142,11 @@ export default function HomePage() {
     setCtx({ x: e.clientX, y: e.clientY, track, tracks, index, playlistId })
   }
 
-  const recommendationContext = (event: ReactMouseEvent, source: ScTrack, playNow: () => void, isGenre: boolean) => {
+  const recommendationContext = (event: ReactMouseEvent, source: ScTrack, playNow: () => void) => {
     event.preventDefault()
     event.stopPropagation()
     const track = transientSoundCloudTrack(source)
-    const unified = isGenre ? scTrackToUnified(source) : recommendationService.toUnified(source)
+    const unified = recommendationService.toUnified(source)
     setCtx({ x: event.clientX, y: event.clientY, track, tracks: [track], index: 0, playback: { track: unified, playNow } })
   }
 
@@ -210,7 +207,7 @@ export default function HomePage() {
               event.preventDefault()
               event.stopPropagation()
               setCtx({ x: event.clientX, y: event.clientY, track, tracks, index,
-                playback: { track: trackToUnified(track), playNow: () => selectMixTrack(mix, tracks, index) } })
+                playback: { track: trackToUnified(track), playNow: () => selectMixTrack(mix, tracks, index), fromFlow: mix.kind === 'flow' } })
             }}
             onOpen={(mix) => navigate({ name: 'hour-mix', mix })}
             onMixMenu={(event, mix) => {
@@ -270,7 +267,6 @@ export default function HomePage() {
                   recent={recent}
                   cardSize={cardSize}
                   tracks={recommendations.tracks}
-                  favoriteGenre={recommendations.favoriteGenre}
                   loading={recommendations.loading}
                   error={recommendations.error}
                   persistenceError={recommendations.persistenceError}
@@ -280,7 +276,6 @@ export default function HomePage() {
                   exhausted={recommendations.exhausted}
                   retryAt={recommendations.retryAt}
                   onPlay={playRecommendations}
-                  onPlayFavoriteGenre={playFavoriteGenre}
                   onTrackMenu={recommendationContext}
                   onCache={cacheRecommendation}
                   onDropToPlaylist={addRecommendationToPlaylist}

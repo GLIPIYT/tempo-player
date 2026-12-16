@@ -46,5 +46,5 @@ export function useArtworkWindow(source: string | null, lazy: boolean) {
     ref.current = node
     if (node && source && deferred) observe(node, source)
   }, [source, deferred])
-  return { ref: attach, src: deferred ? undefined : source ?? undefined }
+  return { ref: attach, element: ref, src: deferred ? undefined : source ?? undefined }
 }

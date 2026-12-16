@@ -8,7 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, Disc3, FolderOpen, Heart, MoreHorizontal, PencilLine, Plus, Trash2, User } from 'lucide-react'
+import { ArrowDown, ArrowUp, Disc3, FolderOpen, Heart, MoreHorizontal, PencilLine, Plus, ThumbsDown, Trash2, User } from 'lucide-react'
+import { dislikeFlowTrack, restoreFlowTrack } from '../../features/home/flowFeedback'
 import { api } from '../../api/client'
 import type { Playlist, Track, UnifiedTrack } from '../../types/models'
 import { usePlayer } from '../../player'
@@ -43,6 +44,7 @@ interface TrackMenuProps {
 export interface TrackMenuPlayback {
   track: UnifiedTrack
   playNow: () => void
+  fromFlow?: boolean
 }
 
 /** Lets a row open its own menu on right-click without owning the open state. */
@@ -206,6 +208,19 @@ const TrackMenu = forwardRef<TrackMenuHandle, TrackMenuProps>(function TrackMenu
     close()
   }
 
+  const dislike = () => {
+    close()
+    try {
+      const key = dislikeFlowTrack(track)
+      toast.show(t('Hidden from My flow'), 'info', 5000, {
+        label: t('Undo'),
+        run: () => {
+          try { restoreFlowTrack(key) } catch { flash(t('Could not save your rating'), true) }
+        },
+      })
+    } catch { flash(t('Could not save your rating'), true) }
+  }
+
   // "Gone from the library" is a deleted row plus a blacklisted path - the file on
   // disk is never touched. Undo re-reads that one file rather than rescanning.
   const hideTrack = async () => {
@@ -296,6 +311,11 @@ const TrackMenu = forwardRef<TrackMenuHandle, TrackMenuProps>(function TrackMenu
                     <button className="menu-item" role="menuitem" onClick={toggleLike}>
                       <Heart size={13} fill={likes.isLiked(track.id) ? 'currentColor' : 'none'} />
                       {likes.isLiked(track.id) ? t('Remove from Likes') : t('Add to Likes')}
+                    </button>
+                  ),
+                  dislike: (playback?.fromFlow || !!track.flowEntry || (view.name === 'hour-mix' && view.mix.kind === 'flow')) && (
+                    <button className="menu-item" role="menuitem" onClick={dislike}>
+                      <ThumbsDown size={13} />{t('Dislike')}
                     </button>
                   ),
                   up: playlistMode && (

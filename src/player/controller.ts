@@ -689,9 +689,11 @@ export class PlayerController {
     this.emit()
   }
 
-  removeFromQueue(index: number): void {
+  removeFromQueue(index: number, flowEntry?: string): void {
+    if (flowEntry && this.queueCtl.getItems()[index]?.flowEntry !== flowEntry) return
     this.cancelRadio()
     if (index === this.queueCtl.getIndex()) {
+      const keepPaused = flowEntry && !this.isPlaying && !this.preparing
       // A removal changes queue.current immediately; terminate the actual media
       // identity first, then start the replacement at the resulting index.
       this.finishListening('remove')
@@ -701,7 +703,7 @@ export class PlayerController {
       this.loadedSourceId = null
       this.queueCtl.removeAt(index)
       this.nextStartReason = 'queue'
-      if (this.queueCtl.current()) void this.startPlayableFromCurrent()
+      if (this.queueCtl.current() && !keepPaused) void this.startPlayableFromCurrent()
       else this.stop()
       return
     }

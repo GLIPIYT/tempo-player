@@ -1,3 +1,9 @@
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ThumbsDown, Undo2 } from 'lucide-react'
+import { restoreFlowTrack, useFlowDislikes } from '../../features/home/flowFeedback'
+import Modal from '../common/Modal'
+import { toast } from '../common/Toast'
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import { CommitSlider, SettingsSwitch } from './SettingsControls'
@@ -6,6 +12,8 @@ export default function FlowSwitch() {
   const { settings, update } = useSettings()
   const t = useT()
   const enabled = settings.soundcloud.mixSoundCloudIntoFlow
+  const excluded = useFlowDislikes()
+  const [managing, setManaging] = useState(false)
   const label = t('Mix SoundCloud recommendations into My flow')
   return <div className="flow-preference">
     <div className="set-row">
@@ -18,5 +26,21 @@ export default function FlowSwitch() {
       format={value => String(value)}
       onCommit={flowLocalTracks => update({ soundcloud: { flowLocalTracks } })} />}
     <div className="set-note">{enabled && t('At zero, only SoundCloud tracks play.') + ' '}{t('Offline, My flow plays music saved on this computer.')}</div>
+    {excluded.length > 0 && <button type="button" className="btn btn-ghost flow-excluded-open" onClick={() => setManaging(true)}>
+      <ThumbsDown size={14} />{t('Excluded from My flow')} · {excluded.length}
+    </button>}
+    {managing && excluded.length > 0 && createPortal(
+      <Modal open onClose={() => setManaging(false)} title={t('Excluded from My flow')} className="flow-excluded">
+        {excluded.map(row => <div key={row.key} className="flow-excluded-row">
+          <div><strong>{row.title}</strong><small>{row.artist}</small></div>
+          <button type="button" className="icon-btn" title={t('Restore to My flow')}
+            aria-label={t('Restore to My flow') + ' · ' + row.title} onClick={() => {
+              try {
+                restoreFlowTrack(row.key)
+                if (excluded.length === 1) setManaging(false)
+              } catch { toast.show(t('Could not save your rating'), 'error') }
+            }}><Undo2 size={16} /></button>
+        </div>)}
+      </Modal>, document.body)}
   </div>
 }

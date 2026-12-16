@@ -88,7 +88,7 @@ function TrackRail({ cardSize, title, icon, id, tracks, playlistId, unknownArtis
                   onPointerDown={(event) => startDrag(event, track, ref.current)}
                   onContextMenu={(event) => onTrackMenu(event, track, tracks, index, playlistId)}
                 >
-                  <span className="home-thumb"><Cover path={track.coverPath} label={track.title} size={cardSize} thumbnailOnly />
+                  <span className="home-thumb"><Cover path={track.coverPath} youtubeVideoId={track.source === 'youtube' ? track.externalId : undefined} label={track.title} size={cardSize} thumbnailOnly />
                     <Play size={22} fill="currentColor" aria-hidden="true" /></span>
                   <strong title={track.title}>{track.title}</strong>
                   <small title={subtitle}>{subtitle}</small>

@@ -2562,6 +2562,40 @@ pub fn list_liked_track_ids(state: State<'_, AppState>) -> Result<Vec<i64>, Stri
     state.db.list_liked_track_ids()
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowLike {
+    id: i64,
+    source: String,
+    external_id: Option<String>,
+    title: String,
+    artist_name: Option<String>,
+    genre: Option<String>,
+    duration_sec: Option<f64>,
+}
+
+// Fetch only missing likes. A home snapshot intentionally has just one
+// shelf's worth, and loading entire playlists also brings in paths and art.
+#[tauri::command]
+pub async fn flow_like_details(state: State<'_, AppState>, ids: Vec<i64>) -> Result<Vec<FlowLike>, String> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    if ids.len() > 400 { return Err("Too many track IDs".into()); }
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.with_conn(|conn| {
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.id, t.source, t.external_id, t.title, COALESCE(a.name, t.artist_name), t.genre, t.duration_sec
+             FROM tracks t LEFT JOIN artists a ON a.id = t.artist_id
+             WHERE t.id IN ({placeholders})"
+        )).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids), |row| Ok(FlowLike {
+            id: row.get(0)?, source: row.get(1)?, external_id: row.get(2)?, title: row.get(3)?,
+            artist_name: row.get(4)?, genre: row.get(5)?, duration_sec: row.get(6)?,
+        })).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn get_top_tracks(state: State<'_, AppState>, limit: i64) -> Result<Vec<crate::models::TopTrackItem>, String> {
     state.db.get_top_tracks(limit)

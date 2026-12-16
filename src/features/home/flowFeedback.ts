@@ -1,0 +1,120 @@
+import { invoke } from '@tauri-apps/api/core'
+import { useSyncExternalStore } from 'react'
+import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
+import { buildFlowTaste, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
+
+const STORAGE = 'tempo.flow.feedback.v1'
+type MetadataHint = Pick<FlowVote, 'genre' | 'aliases'>
+type Saved = { dislikes: FlowVote[]; hints: [string, MetadataHint][] }
+function validHint(row: MetadataHint) {
+  return !!row && (row.genre == null || typeof row.genre === 'string')
+    && (row.aliases == null || (Array.isArray(row.aliases) && row.aliases.every(v => typeof v === 'string')))
+}
+function read(): Saved {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE) ?? 'null') as Saved | null
+    if (saved && Array.isArray(saved.dislikes)) return {
+      dislikes: saved.dislikes.filter(row => typeof row?.key === 'string' && typeof row.title === 'string'
+        && typeof row.artist === 'string' && validHint(row)),
+      hints: Array.isArray(saved.hints)
+        ? saved.hints.filter(pair => Array.isArray(pair) && typeof pair[0] === 'string' && validHint(pair[1])) : [],
+    }
+  } catch { /* A damaged preference should never prevent playback. */ }
+  return { dislikes: [], hints: [] }
+}
+
+const saved = read()
+// Likes themselves always belong to the library. SC streaming metadata can
+// carry a genre that isn't present in the downloaded file's tags.
+const hints = new Map(saved.hints)
+const likes = new Map<number, FlowVote>()
+let dislikes = saved.dislikes
+let taste = buildFlowTaste(likes.values(), dislikes)
+const listeners = new Set<() => void>()
+function subscribe(notify: () => void) {
+  listeners.add(notify)
+  return () => { listeners.delete(notify) }
+}
+export const getFlowTaste = () => taste
+export const useFlowTaste = () => useSyncExternalStore(subscribe, getFlowTaste)
+export const useFlowDislikes = () => useSyncExternalStore(subscribe, () => dislikes)
+
+function publish() {
+  taste = buildFlowTaste(likes.values(), dislikes)
+  for (const listener of listeners) listener()
+}
+function save(next: FlowVote[]) {
+  localStorage.setItem(STORAGE, JSON.stringify({ dislikes: next, hints: [...hints] }))
+  dislikes = next
+  publish()
+}
+
+function evidence(track: FlowInput) {
+  const row = flowVote(track)
+  if (!row.key.startsWith('soundcloud:')) return row
+  const sc = getKnownSoundCloudTrack(row.key.slice('soundcloud:'.length))
+  const hint = hints.get(row.key)
+  row.genre ||= sc?.genre || hint?.genre || null
+  const credits = [sc?.metadataArtist, sc?.artist, sc?.uploaderName, ...(hint?.aliases ?? [])]
+  row.aliases = [...new Set(credits.filter((v): v is string => !!v && v !== row.artist))].slice(0, 4)
+  return row
+}
+
+export function dislikeFlowTrack(track: FlowInput) {
+  const previous = taste.blockingKey(track)
+  if (previous) return previous
+  const row = evidence(track)
+  save([row, ...dislikes])
+  return row.key
+}
+
+export function restoreFlowTrack(key: string) {
+  if (taste.blocked.has(key)) save(dislikes.filter(row => row.key !== key))
+}
+
+let syncGeneration = 0
+export async function syncFlowLikes(ids: ReadonlySet<number>) {
+  const generation = ++syncGeneration
+  let changed = false
+  for (const id of likes.keys()) if (!ids.has(id)) { likes.delete(id); changed = true }
+  const missing = [...ids].filter(id => !likes.has(id))
+  try {
+    for (let start = 0; start < missing.length; start += 400) {
+      const tracks = await invoke<FlowMetadata[]>('flow_like_details', { ids: missing.slice(start, start + 400) })
+      if (generation !== syncGeneration) return
+      for (const track of tracks) {
+        if (!ids.has(track.id) || likes.has(track.id)) continue
+        const row = evidence(track)
+        // Spread normalization over small IPC batches, not one large render.
+        voteTraits(row)
+        likes.set(track.id, row)
+        changed = true
+      }
+    }
+  } catch { /* The next library update will request any remaining IDs. */ }
+  if (changed) publish()
+}
+
+// Called only after a successful library operation, never on an optimistic
+// button press. Repeated toggles replace the same vote rather than adding up.
+export function updateFlowLike(id: number, liked: boolean, source: FlowInput | undefined, ids: ReadonlySet<number>) {
+  if (liked && !source) {
+    void invoke<FlowMetadata[]>('flow_like_details', { ids: [id] }).then(([track]) => {
+      if (track && ids.has(id)) updateFlowLike(id, true, track, ids)
+    }).catch(() => undefined)
+    return
+  }
+  const row = source ? evidence(source) : likes.get(id)
+  if (liked && row) likes.set(id, row)
+  else likes.delete(id)
+  if (!row) { publish(); return }
+  const blockedKey = liked && source ? taste.blockingKey(source) : undefined
+  const next = blockedKey ? dislikes.filter(item => item.key !== blockedKey) : dislikes
+  if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length)) {
+    hints.set(row.key, { genre: row.genre, aliases: row.aliases })
+  } else if (!liked) hints.delete(row.key)
+  if (next !== dislikes || row.key.startsWith('soundcloud:')) {
+    try { save(next); return } catch { /* The library like itself has already succeeded. */ }
+  }
+  publish()
+}
