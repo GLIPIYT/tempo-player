@@ -35,6 +35,8 @@ export function flowMode(enabled: boolean, localCount: number, online = navigato
   return enabled && online ? localCount : -1
 }
 
+const MIN_STREAM_LIBRARY = 12
+
 export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste()) {
   const liked = new Set(data.likedTracks.map(track => track.id))
   const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
@@ -43,7 +45,17 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
     .filter(track => !feedback.isBlocked(track))
   for (const track of [...library, ...history]) if (feedback.liked.has(sourceKey(track))) liked.add(track.id)
   const available = (track: Track) => track.source === 'local' || stored.has(track.id) || track.fileSize > 0
-  return { liked, history, feedback, local: [...history.filter(available), ...library],
+  const saved = new Set(recommendationService.manualFlowKeys())
+  const kept = (track: Track) => track.source !== 'soundcloud' || liked.has(track.id)
+    || saved.has(sourceKey(track)) || feedback.seedStrength(track) > 0
+    || (track.playCount > 0 && track.playCount >= track.skipCount)
+  // SoundCloud caches even momentary previews. They are useful offline,
+  // but must not bootstrap a loop of songs that the user skipped.
+  const offline = [...history.filter(available), ...library]
+  const local = offline.filter(kept)
+  const sparse = local.every(track => track.source === 'soundcloud')
+    && new Set(local.map(sourceKey)).size < MIN_STREAM_LIBRARY
+  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse,
     hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
@@ -64,17 +76,14 @@ function fresh(tracks: Track[], recent: Set<string>, last?: string) {
   return rest.length ? rest : tracks
 }
 
-const MIN_STREAM_LIBRARY = 12
-
 export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: UnifiedTrack[] = [], mode = -1) {
   // The first saved SoundCloud tracks on a fresh install are seeds, not a
   // library to loop. Use the same rule for the idle wheel and queue refills.
-  if (mode >= 0 && pool.local.every(track => track.source === 'soundcloud')
-    && new Set(pool.local.map(sourceKey)).size < MIN_STREAM_LIBRARY) return []
+  if (mode >= 0 && pool.sparse) return []
   const recent = recentlyQueued(previous)
   const last = previous.at(-1)
-  const local = fresh(pool.local, recent, last && queueKey(last))
-  const hour = pool.hour.filter(track => !recent.has(sourceKey(track)))
+  const local = fresh(mode < 0 ? pool.offline : pool.local, recent, last && queueKey(last))
+  const hour = pool.hour.filter(track => (mode < 0 || pool.kept(track)) && !recent.has(sourceKey(track)))
   return flowBase(hour, local, pool.liked, pool.feedback)
 }
 
@@ -164,7 +173,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // Don't reintroduce a just-played recording via a different SC upload.
   let candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
   const starting = !base.length && flowSourceIds.length > 0
-    && ((feedback.observations < 20 && data.total < MIN_STREAM_LIBRARY) || candidates.length < 6)
+    && ((feedback.positiveCount < 20 && pool.sparse) || candidates.length < 6)
   if (refresh && candidates.length < 12) {
     const active = recommendationService.activate()
     if (starting) void active.catch(() => undefined)
@@ -219,7 +228,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     preceding++
   }
   const spacing = !base.length ? 0 : mode
-  const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches], candidates, pool.liked, spacing, preceding, feedback, starter?.plan)
+  const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked, spacing, preceding, feedback, starter?.plan)
   // A short first batch lets the next refill react after just a few songs.
   const result = coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))

@@ -1414,6 +1414,9 @@ class RecommendationService {
     this.pruneMetadata()
     this.save()
   }
+  // Cached streams are not necessarily tracks the listener chose to keep.
+  manualFlowKeys = () => this.context?.manuallySavedTrackKeys ?? []
+
   // Read only. Flow never consumes the shelf, advances its cursors or
   // records impressions for tracks the user has not seen.
   getFlowCandidates = (feedback?: import('../home/flowTaste').FlowTaste) => {

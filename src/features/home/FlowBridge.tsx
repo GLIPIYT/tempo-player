@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../../api/client'
 import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
@@ -12,7 +12,7 @@ import { getFlowTaste, useFlowTaste } from './flowFeedback'
 
 const LOOKAHEAD = 7
 
-async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean) {
+async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean) {
   const [data, hour] = await Promise.all([api.getHomePageData(), api.getHourPicks(30).catch(() => [])])
   // Sample a different slice on large libraries. Do not fetch the full catalog.
   if (mode !== 0 && data.total > data.mixLibrary.length) {
@@ -21,12 +21,13 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
     data.mixLibrary = [...page, ...data.mixLibrary]
   }
   const pool = libraryPool(data, hour)
+  if (starterOnly && (!pool.sparse || pool.feedback.positiveCount >= 20)) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
   const base = shuffle ? shuffleMix(fresh) : fresh
   // Small libraries should not cause seven consecutive database reads. Keep
   // their rotation intact, including the spacing across the batch boundary.
   if (mode !== 0 && base.length && base.length < LOOKAHEAD) {
-    const rotation = libraryBatch(pool)
+    const rotation = libraryBatch(pool, [], mode)
     if (rotation.length) {
       let i = (rotation.indexOf(base.at(-1)!) + 1) % rotation.length
       while (base.length < LOOKAHEAD + 1) {
@@ -47,6 +48,7 @@ export default function FlowBridge() {
   const shuffle = usePlayerField('shuffle')
   const mode = useFlowMode()
   const feedback = useFlowTaste()
+  const checkedLegacy = useRef(false)
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
@@ -70,7 +72,15 @@ export default function FlowBridge() {
     // Backfill the stream once picks are available, keeping the playing song.
     const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(LOOKAHEAD, mode)
       && !upcoming.some(entry => entry.flowPick)
-    const refresh = changed || enrich
+    // Older builds filled the library slots from auto-cached SoundCloud
+    // previews. Reconsider that tail once, never the active item or a queue
+    // with manual additions. Leave it intact until a starter batch is ready.
+    const legacy = !checkedLegacy.current && !changed && mode > 0 && queue[index]?.homeMixKey === 'mix'
+      && upcoming.length >= LOOKAHEAD && upcoming.length === queue.length - index - 1
+      && upcoming.some(entry => entry.flowPick === false)
+      && upcoming.every(entry => entry.source === 'soundcloud' && entry.flowEntry
+        && !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
+    const refresh = changed || enrich || legacy
     // Keep a smaller reserve while learning, without replacing covers the
     // listener can already see or reordering their manual queue additions.
     const learning = (upcoming[0] ?? queue[index])?.provenance?.recommendationId?.startsWith('flow:starter:')
@@ -85,10 +95,18 @@ export default function FlowBridge() {
     const refill = async () => {
       // Keep all upcoming covers already visible on the arc when a slow
       // provider fills in an initially local-only stream.
-      const keep = enrich ? upcoming.slice(0, 5) : []
+      const keep = enrich && !legacy ? upcoming.slice(0, 5) : []
       const previous = (refresh ? [...queue.slice(0, index + 1), ...keep] : queue).slice(-64)
-      const batch = await nextBatch(previous, mode, shuffle)
+      const batch = await nextBatch(previous, mode, shuffle, legacy)
       if (!stillCurrent()) return
+      if (legacy) {
+        checkedLegacy.current = true
+        if (!batch?.some(entry => entry.provenance?.recommendationId?.startsWith('flow:starter:'))) {
+          if (enrich) setRetry(value => value + 1)
+          return
+        }
+      }
+      if (!batch) return
       if (enrich && !batch.some(entry => entry.flowPick)) return
       if (batch.length || refresh) playerController.extendFlow([...keep, ...batch], refresh)
       else later()

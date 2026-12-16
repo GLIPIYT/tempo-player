@@ -217,8 +217,10 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (liked.has(key)) return 1
     return (engagement.get(key) ?? 0) + Math.max(-.5, Math.min(.5, seedVotes.get(key) ?? 0))
   }
-  const observations = liked.size + blocked.size + engagement.size
-  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked, channelVote, observations }
+  // Skips can narrow the choices, but cannot by themselves establish what
+  // the user likes. Keep the starter mix until there is positive evidence.
+  const positiveCount = liked.size + [...engagement.values()].filter(value => value > 0).length
+  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked, channelVote, positiveCount }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>
