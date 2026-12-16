@@ -1,4 +1,5 @@
 export const en: Record<string, string> = {
+  'Beta': 'Beta',
   'My flow': 'My flow',
   'Mixes': 'Mixes',
   'Open mix page': 'Open mix page',

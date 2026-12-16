@@ -521,8 +521,8 @@ function UpdateCard() {
       if (!mounted.current || requestId.current !== id) return
       const result = checkReleaseAvailability(releases, currentVersion)
       setCheckResult(result)
-      if (result.status !== 'no-releases') {
-        const initialVersion = result.status === 'up-to-date' ? currentVersion : result.latest.version
+      if (releases.length) {
+        const initialVersion = result.status === 'up-to-date' || result.status === 'no-releases' ? currentVersion : result.latest.version
         setDialog({ releases, initialVersion, currentVersion })
       }
     } catch (cause) {

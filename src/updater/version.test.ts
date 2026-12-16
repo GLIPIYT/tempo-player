@@ -3,6 +3,8 @@ import {
   checkLatestVersionAvailability,
   checkReleaseAvailability,
   compareVersions,
+  isPrerelease,
+  latestStableRelease,
   newerThan,
   parseVersion,
 } from './version'
@@ -45,9 +47,45 @@ describe('compareVersions', () => {
     expect(compareVersions('0.6.1', '0.6.0')).toBe(1)
   })
 
+  it('orders letter suffixes between the base patch and the next patch', () => {
+    expect(compareVersions('1.6.2', '1.6.2a')).toBe(-1)
+    expect(compareVersions('1.6.2a', '1.6.2+b')).toBe(-1)
+    expect(compareVersions('1.6.2+a', 'v1.6.2a')).toBe(0)
+    expect(compareVersions('1.6.2a', '1.6.3')).toBe(-1)
+  })
+
+  it('orders SemVer prereleases before the final version', () => {
+    expect(compareVersions('1.7.0-beta', '1.7.0')).toBe(-1)
+    expect(compareVersions('1.7.0-beta.2', '1.7.0-beta.10')).toBe(-1)
+    expect(compareVersions('1.7.0-1', '1.7.0-alpha')).toBe(-1)
+    expect(compareVersions('1.7.0-alpha', '1.7.0-alpha.1')).toBe(-1)
+    expect(compareVersions('1.7.0+build.2', '1.7.0+build.3')).toBe(0)
+  })
+
   it('does not crash on nonsense', () => {
     expect(compareVersions('', '0.0.1')).toBe(-1)
     expect(compareVersions('nonsense', 'nonsense')).toBe(0)
+  })
+})
+
+describe('prerelease selection', () => {
+  it('recognizes both GitHub flags and prerelease versions', () => {
+    expect(isPrerelease({ version: '1.7.0', prerelease: true })).toBe(true)
+    expect(isPrerelease({ version: '1.7.0-beta', prerelease: false })).toBe(true)
+    expect(isPrerelease({ version: '1.6.2a' })).toBe(false)
+  })
+
+  it('selects the newest stable release even when a newer beta exists', () => {
+    const stable = { ...release('1.6.2a'), prerelease: false }
+    const beta = { ...release('1.7.0-beta'), prerelease: true }
+    expect(latestStableRelease([beta, release('1.6.2'), stable])).toEqual(stable)
+    expect(latestStableRelease([beta])).toBeNull()
+    expect(checkReleaseAvailability([beta, stable], '1.6.2')).toEqual({
+      status: 'update-available', latest: stable,
+    })
+    expect(checkReleaseAvailability([beta], '1.6.2')).toEqual({
+      status: 'no-releases', latest: null,
+    })
   })
 })
 
@@ -127,6 +165,12 @@ describe('checkLatestVersionAvailability', () => {
     expect(checkLatestVersionAvailability(null, '1.10.0')).toEqual({
       status: 'no-releases',
       latestVersion: null,
+    })
+  })
+
+  it('does not announce a prerelease as the latest stable version', () => {
+    expect(checkLatestVersionAvailability('1.7.0-beta', '1.6.2')).toEqual({
+      status: 'no-releases', latestVersion: null,
     })
   })
 })

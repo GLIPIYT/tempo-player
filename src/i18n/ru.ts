@@ -1,4 +1,5 @@
 export const ru: Record<string, string> = {
+  'Beta': 'Бета',
   'Mix SoundCloud recommendations into My flow': 'Добавлять рекомендации SoundCloud в «Мой поток»',
   'Library tracks per SoundCloud pick': 'Треков из библиотеки на одну песню SoundCloud',
   'At zero, only SoundCloud tracks play.': 'При нуле играют только треки SoundCloud.',

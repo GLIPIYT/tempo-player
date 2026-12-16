@@ -12,3 +12,12 @@ it('filters using release metadata and the full release history', () => {
   expect(filterReleasesByType(choices, history, 'bugfix')).toEqual([history[2]])
   expect(filterReleasesByType(choices, history, 'major')).toEqual([])
 })
+
+it('filters beta releases by GitHub flag or version suffix', () => {
+  const stable = release('1.6.2a')
+  const flagged = { ...release('1.7.0'), prerelease: true }
+  const suffixed = release('1.8.0-beta.1')
+  const history = [stable, flagged, suffixed]
+  expect(filterReleasesByType(history, history, 'beta')).toEqual([flagged, suffixed])
+  expect(filterReleasesByType(history, history, 'all')).toEqual(history)
+})

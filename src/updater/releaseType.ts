@@ -11,7 +11,7 @@ export function releaseType(release: ReleaseInfo, releases: readonly ReleaseInfo
   if (explicit) return explicit as ReleaseType
   const previous = releases.filter(item => compareVersions(item.version, release.version) < 0)
     .sort((a, b) => compareVersions(b.version, a.version))[0]
-  const parse = (version: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number)
+  const parse = (version: string) => /^v?(\d+)\.(\d+)\.(\d+)(?:[a-z]+)?(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i.exec(version)?.slice(1).map(Number)
   const next = parse(release.version), before = previous && parse(previous.version)
   if (!next) return null
   if (!before) return next[2] > 0 ? 'minor' : next[1] > 0 ? 'average' : 'major'

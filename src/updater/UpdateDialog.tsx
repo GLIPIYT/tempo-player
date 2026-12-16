@@ -14,7 +14,7 @@ import {
   skipVersion,
   type ReleaseInfo,
 } from './service'
-import { compareVersions } from './version'
+import { compareVersions, isPrerelease, latestStableRelease } from './version'
 import ReleaseNotes from './ReleaseNotes'
 import { releaseType, RELEASE_TYPE_LABELS, type ReleaseType } from './releaseType'
 import { filterReleasesByType, type ReleaseTypeFilter } from './releaseFilter'
@@ -99,7 +99,7 @@ function UpdateDialogContent({ releases, initialVersion, currentVersion, install
     .filter(release => release.assetUrl !== null)
     .map(release => [release.version, release])).values()]
     .sort((a, b) => compareVersions(b.version, a.version)), [releases])
-  const latestRelease = useMemo(() => [...releases].sort((a, b) => compareVersions(b.version, a.version))[0], [releases])
+  const latestRelease = useMemo(() => latestStableRelease(releases), [releases])
   const latestVersion = latestRelease?.version ?? null
   const installedVersions = useMemo(() => new Set([currentVersion, installedVersion]
     .filter((version): version is string => Boolean(version))), [currentVersion, installedVersion])
@@ -247,6 +247,7 @@ function UpdateDialogContent({ releases, initialVersion, currentVersion, install
             <Filter size={14} aria-hidden="true" />
             <select aria-label={t('Filter release type')} value={typeFilter} disabled={busy} onChange={event => changeFilter(event.target.value as ReleaseTypeFilter)}>
               <option value="all">{t('No filter')}</option>
+              <option value="beta">{t('Beta')}</option>
               {(Object.keys(RELEASE_TYPE_LABELS) as ReleaseType[]).map(type => (
                 <option key={type} value={type}>{t(RELEASE_TYPE_LABELS[type])}</option>
               ))}
@@ -271,6 +272,7 @@ function UpdateDialogContent({ releases, initialVersion, currentVersion, install
                   <span className="update-version-choice-main">
                     <strong>{item.version}</strong>
                     {kind && <ReleaseTypeBadge type={kind} />}
+                    {isPrerelease(item) && <span className="update-version-badge">{t('Beta')}</span>}
                     {latest ? <span className="update-version-badge is-latest">{t('Latest')}</span> : null}
                     {current ? <span className="update-version-badge">{t('Installed')}</span> : null}
                   </span>
@@ -293,6 +295,7 @@ function UpdateDialogContent({ releases, initialVersion, currentVersion, install
               <div className="update-version-heading">
                 <span className={`update-version${selectedType === 'major' ? ' is-major-release' : ''}`}>{release.name || release.tag}</span>
                 {selectedType && <ReleaseTypeBadge type={selectedType} />}
+                {isPrerelease(release) && <span className="update-version-badge">{t('Beta')}</span>}
               </div>
               {release.assetSize ? <span className="muted update-size">{formatBytes(release.assetSize)}</span> : null}
               {isInstalled ? (
