@@ -33,8 +33,8 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   const [retry, setRetry] = useState(0)
   const [batch, setBatch] = useState<{ base: Track[]; mode: number; tracks: Track[] }>()
   useEffect(() => {
-    if (mode >= 0 && data) void recommendationService.activate()
-  }, [mode, data !== null])
+    if (mode >= 0 && hasData) void recommendationService.activate()
+  }, [mode, hasData])
   useEffect(() => {
     if (mode < 0 || !data || !pool || (loading && !published.length && base.length && mode > 0)) return
     let cancelled = false
