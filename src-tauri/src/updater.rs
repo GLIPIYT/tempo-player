@@ -19,6 +19,7 @@ pub struct ReleaseInfo {
     /// The tag without its leading `v`, which is what version comparison wants.
     pub version: String,
     pub tag: String,
+    pub prerelease: bool,
     pub name: String,
     /// The release body, shown in the update dialog as the changelog.
     pub notes: String,
@@ -104,8 +105,7 @@ pub async fn updater_releases() -> Result<Vec<ReleaseInfo>, String> {
         .into_iter()
         .filter(|r| {
             !r.draft
-                && !r.prerelease
-                && stable_version(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)).is_some()
+                && release_version(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)).is_some()
         })
         .map(|r| {
             let (asset_name, asset_url, asset_size) = verified_installer_asset(&r)
@@ -120,6 +120,7 @@ pub async fn updater_releases() -> Result<Vec<ReleaseInfo>, String> {
             ReleaseInfo {
                 version: r.tag_name.trim_start_matches('v').to_string(),
                 tag: r.tag_name,
+                prerelease: r.prerelease,
                 name: r.name.unwrap_or_default(),
                 notes: r.body.unwrap_or_default(),
                 published_at: r.published_at.unwrap_or_default(),
@@ -198,6 +199,23 @@ fn stable_version(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(result)
 }
 
+// Strictly parse release tags before using them in a URL or filename.
+fn release_version(version: &str) -> Option<([u64; 3], u8, String)> {
+    let (main, prerelease) = match version.split_once('-') {
+        Some((base, suffix)) => {
+            if suffix.is_empty() || !suffix.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-') { return None; }
+            (base, Some(suffix))
+        },
+        None => (version, None),
+    };
+    let main = main.replace('+', "");
+    let suffix_start = main.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(main.len());
+    let suffix = &main[suffix_start..];
+    if !suffix.bytes().all(|c| c.is_ascii_lowercase()) || (prerelease.is_some() && !suffix.is_empty()) { return None; }
+    let base = stable_version(&main[..suffix_start])?;
+    Some((base, if prerelease.is_some() { 0 } else { 1 }, prerelease.unwrap_or(suffix).to_string()))
+}
+
 fn trusted_github_host(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
         && url.port_or_known_default() == Some(443)
@@ -227,11 +245,11 @@ fn sha256_digest(value: &str) -> Option<[u8; 32]> {
 }
 
 fn verified_installer_asset(release: &GhRelease) -> Option<(&GhAsset, [u8; 32])> {
-    if release.draft || release.prerelease {
+    if release.draft {
         return None;
     }
     let version = release.tag_name.strip_prefix('v')?;
-    stable_version(version)?;
+    release_version(version)?;
     let name = format!("Tempo_{version}_x64-setup.exe");
     let url = format!(
         "https://github.com/GLIPIYT/tempo-player/releases/download/{}/{name}",

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
+import { getVersion } from '@tauri-apps/api/app'
 import {
+  appVersion,
   installUpdateWithPendingMarker,
   latestRelease,
   markPendingUpdate,
@@ -8,6 +10,7 @@ import {
 } from './service'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn() }))
 
 const values = new Map<string, string>()
 
@@ -21,6 +24,14 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.unstubAllGlobals())
+
+describe('appVersion', () => {
+  it('restores a published letter suffix without changing prereleases', async () => {
+    vi.mocked(getVersion).mockResolvedValueOnce('1.6.2+a').mockResolvedValueOnce('1.7.0-beta')
+    await expect(appVersion()).resolves.toBe('1.6.2a')
+    await expect(appVersion()).resolves.toBe('1.7.0-beta')
+  })
+})
 
 describe('latestRelease', () => {
   it('requests the latest-only command and returns its minimal version response', async () => {

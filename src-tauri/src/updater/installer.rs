@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use super::{
-    client, stable_version, verified_installer_asset, GhRelease, PROGRESS_EVENT, RELEASES_API,
+    client, release_version, verified_installer_asset, GhRelease, PROGRESS_EVENT, RELEASES_API,
 };
 
 #[derive(Default)]
@@ -33,9 +33,9 @@ struct DownloadProgress<'a> {
 
 impl InstallerState {
     pub(super) async fn download(&self, app: &AppHandle, version: &str) -> Result<String, String> {
-        let wanted = stable_version(version).ok_or("invalid update version")?;
-        let current = &app.package_info().version;
-        if wanted <= [current.major, current.minor, current.patch] {
+        let wanted = release_version(version).ok_or("invalid update version")?;
+        let current = release_version(&app.package_info().version.to_string()).ok_or("invalid installed version")?;
+        if wanted <= current {
             return Err("the update must be newer than the installed version".into());
         }
 

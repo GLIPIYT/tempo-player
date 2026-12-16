@@ -7,7 +7,7 @@ import {
   takePendingUpdate,
   type ReleaseInfo,
 } from './service'
-import { compareVersions, newerThan } from './version'
+import { compareVersions, isPrereleaseVersion, latestStableRelease } from './version'
 
 const UpdateDialog = lazy(() => import('./UpdateDialog'))
 
@@ -42,7 +42,7 @@ export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) =
       const updateLanded = Boolean(pending && compareVersions(current, pending) >= 0)
       if (!updateLanded) {
         const latest = await latestRelease().catch(() => undefined)
-        if (cancelled || latest === null || (latest && compareVersions(latest.version, current) <= 0)) return
+        if (cancelled || latest === null || (latest && !isPrereleaseVersion(latest.version) && compareVersions(latest.version, current) <= 0)) return
       }
 
       let releases: ReleaseInfo[] = []
@@ -62,10 +62,11 @@ export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) =
       }
 
       const skipped = new Set(skippedVersions())
-      const candidate = newerThan(releases, current).find(
-        release => release.assetUrl !== null && !skipped.has(release.version),
-      )
-      if (candidate) setDialog({ releases, initialVersion: candidate.version, currentVersion: current })
+      const candidate = latestStableRelease(releases)
+      if (candidate && compareVersions(candidate.version, current) > 0
+        && candidate.assetUrl !== null && !skipped.has(candidate.version)) {
+        setDialog({ releases, initialVersion: candidate.version, currentVersion: current })
+      }
     }
     // Keep later startup offers blocked until we know whether the update
     // dialog will open. A dismissed post-install dialog releases them too.

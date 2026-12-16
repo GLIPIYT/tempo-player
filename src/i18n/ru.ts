@@ -1,4 +1,5 @@
 export const ru: Record<string, string> = {
+  'Beta': 'Бета',
   'Library covers': 'Обложки из библиотеки',
   'Unlimited SoundCloud cache': 'Кэш SoundCloud без лимита',
   'SoundCloud cache remaining': 'Для кэша SoundCloud осталось',

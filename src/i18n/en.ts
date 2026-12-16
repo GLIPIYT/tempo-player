@@ -1,4 +1,5 @@
 export const en: Record<string, string> = {
+  'Beta': 'Beta',
   'Library covers': 'Library covers',
   'Local files': 'Local files',
   'Unlimited SoundCloud cache': 'Unlimited SoundCloud cache',

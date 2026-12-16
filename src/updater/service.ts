@@ -16,6 +16,8 @@ export interface ReleaseInfo {
   /** The release body, shown as the changelog. */
   notes: string
   publishedAt: string
+  /** GitHub marks prereleases independently of the version spelling. */
+  prerelease?: boolean
   assetName: string | null
   assetUrl: string | null
   assetSize: number | null
@@ -48,8 +50,10 @@ export function latestRelease(): Promise<LatestReleaseInfo | null> {
 }
 
 /** The version this build actually is, straight from the bundle. */
-export function appVersion(): Promise<string> {
-  return getVersion()
+export async function appVersion(): Promise<string> {
+  const version = await getVersion()
+  // The package uses SemVer build metadata for published letter suffixes.
+  return version.replace(/^(v?\d+\.\d+\.\d+)\+([a-z])$/i, '$1$2')
 }
 
 /**

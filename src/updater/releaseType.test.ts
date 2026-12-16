@@ -13,3 +13,10 @@ it('uses explicit importance metadata and otherwise compares the previous publis
   // A patch version alone cannot establish that a release contains only bug fixes.
   expect(releaseType(release('1.1.2', '# Fixes and a new feature'), all)).toBe('minor')
 })
+
+it('classifies letter and prerelease versions using their numeric parts', () => {
+  const all = ['1.6.2', '1.6.2a', '1.7.0-beta', '1.7.0'].map(version => release(version))
+  expect(releaseType(all[1], all)).toBe('minor')
+  expect(releaseType(all[2], all)).toBe('average')
+  expect(releaseType(release('1.6.2+a'), all)).toBe('minor')
+})
