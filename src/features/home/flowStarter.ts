@@ -1,5 +1,6 @@
 import type { ScTrack, UnifiedTrack } from '../../types/models'
-import { cachedFlowSets, loadFlowSets } from './flowPlaylistCache'
+import { cachedFlowSets, directStream, loadFlowSets } from './flowPlaylistCache'
+import { expandReferences } from './flowStarterDiscovery'
 import { flowPlaylists, flowSourceIds } from './flowPlaylists'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
@@ -9,6 +10,7 @@ type Channel = { id: string; tags: string[] }
 type StarterPick = { channel: string; preference: number; discovery: number }
 export interface StarterPlan {
   position: number
+  previousArtist: string
   picks: Map<string, StarterPick>
   slots: ('playlist' | 'personal' | 'explore')[]
 }
@@ -89,11 +91,12 @@ function nextPosition(previous: UnifiedTrack[]) {
   return previous.length
 }
 
-function schedule(observations: number, position: number): StarterPlan['slots'] {
+function schedule(feedback: FlowTaste, position: number): StarterPlan['slots'] {
   // Reserve one in seven slots for a less explored direction. Hand the
   // remaining slots to personal discovery as genuine reactions accumulate.
   const priority = [0, 3, 5, 1, 6, 2, 4]
-  const quota = Math.round(4 * Math.max(0, 1 - observations / 20))
+  const confidence = (feedback.observations + feedback.liked.size * 3) / 16
+  const quota = Math.round(4 * Math.max(0, 1 - confidence))
   return Array.from({ length: position ? 4 : 8 }, (_, i) => {
     const rank = priority[(position + i) % priority.length]
     return rank === 6 ? 'explore' : rank < quota ? 'playlist' : 'personal'
@@ -108,6 +111,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
   const order = nextSources(channelScores(cached, feedback, locale), cached)
   const sets = await loadFlowSets(order, canRequest)
   const picks = new Map<string, StarterPick>()
+  const references = new Map<string, StarterPick>()
   const candidates: FlowCandidate[] = []
   const seeds: { track: ScTrack; score: number; channel: string }[] = []
   const scores = channelScores(sets, feedback, locale).sort((a, b) => b.preference - a.preference)
@@ -118,15 +122,20 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
       .sort((a, b) => b.random - a.random)
     let accepted = 0
     for (const { track, random } of shuffled) {
-      if (picks.has(track.id)) continue
+      if (references.has(track.id) || feedback.isBlocked(track)) continue
+      const direction = { channel: id, preference, discovery }
+      references.set(track.id, direction)
+      const interest = feedback.seedStrength(track)
+      if (interest >= 0) {
+        seeds.push({ track, score: preference + feedback.score(track) + interest * 2 + random * .4, channel: id })
+      }
+      if (!directStream(track)) continue
+      picks.set(track.id, direction)
+      if (accepted >= Math.max(5, Math.ceil(24 / sets.size))) continue
       const item = { track, group: 'soundcloud:' + track.id, seeds: [], origins: ['set:' + id], affinity: 1.25 + .65 * random }
       if (!allowed(item)) continue
-      picks.set(track.id, { channel: id, preference, discovery })
       candidates.push(item)
-      if (feedback.seedStrength(track) >= 0) {
-        seeds.push({ track, score: preference + feedback.score(track) + random * .4, channel: id })
-      }
-      if (++accepted >= Math.max(5, Math.ceil(24 / sets.size))) break
+      accepted++
     }
   }
   // An exhausted small set can still have unused related results cached.
@@ -140,5 +149,36 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
     const second = different.find(item => item.channel !== first.channel) ?? different[0]
     if (second) seedIds.push(second.track.id)
   }
-  return { candidates, seedIds, plan: { position, picks, slots: schedule(feedback.observations, position) } }
+  const discovery = expandReferences(seeds.map(item => item.track), canRequest)
+  const last = previous.at(-1)
+  const previousArtist = last ? feedback.artistKey(last) : ''
+  return {
+    candidates, seedIds, pending: discovery.pending,
+    plan: { position, previousArtist, picks, slots: schedule(feedback, position) },
+    extras() {
+      const result: FlowCandidate[] = []
+      const byArtist = new Map<string, number>()
+      for (const { track, seed, replacement } of discovery.read()) {
+        if (references.has(track.id)) continue
+        const key = 'soundcloud:' + seed.id
+        const direction = references.get(seed.id)
+        if (!direction) continue
+        const item: FlowCandidate = {
+          track, seeds: [key], group: replacement ? key : 'soundcloud:' + track.id,
+          origins: [replacement ? 'set:' + direction.channel : 'artist:' + track.uploaderId],
+          affinity: replacement ? 1.7 : 1.5 + Math.min(.35, feedback.seedStrength(seed) * .35),
+        }
+        if (!allowed(item)) continue
+        if (replacement) picks.set(track.id, direction)
+        else {
+          const artist = feedback.artistKey(track)
+          const count = byArtist.get(artist) ?? 0
+          if (count >= 3) continue
+          byArtist.set(artist, count + 1)
+        }
+        result.push(item)
+      }
+      return result
+    },
+  }
 }

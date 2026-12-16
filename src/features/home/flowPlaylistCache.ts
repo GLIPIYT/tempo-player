@@ -6,7 +6,7 @@ import { flowSourceIds } from './flowPlaylists'
 const HOUR = 3600_000
 const REFRESH = 12 * HOUR
 const MAX_STALE = 7 * 24 * HOUR
-const prefix = 'tempo.flow.set.v1.'
+const prefix = 'tempo.flow.set.v2.'
 const maxTracks = 48
 type Page = { time: number; tracks: ScTrack[] }
 const pages = new Map<string, Page>()
@@ -15,6 +15,12 @@ let initialized = false
 let inFlight: Promise<void> | undefined
 let nextFetch = 0
 
+// A protected reference can still tell us what to recommend. Keep it as
+// metadata only. Only ordinary full streams go into the onboarding queue.
+export function directStream(track: ScTrack) {
+  return canPlaySoundCloudTrack(track) && (track.hasHls || track.hasProgressive)
+}
+
 function usable(track: ScTrack) {
   return !!track && typeof track.id === 'string' && /^\d+$/.test(track.id)
     && typeof track.title === 'string' && !!track.title.trim() && typeof track.artist === 'string'
@@ -22,7 +28,9 @@ function usable(track: ScTrack) {
     && (track.genre == null || typeof track.genre === 'string')
     && (track.metadataArtist == null || typeof track.metadataArtist === 'string')
     && (track.uploaderName == null || typeof track.uploaderName === 'string')
-    && canPlaySoundCloudTrack(track) && (track.hasHls || track.hasProgressive)
+    && (track.uploaderId == null || typeof track.uploaderId === 'string')
+    && (track.isrc == null || typeof track.isrc === 'string')
+    && track.streamable === true
 }
 
 // Called only for a new listener starting an online flow. No artwork bytes,
@@ -75,7 +83,7 @@ export async function loadFlowSets(order: string[], canRequest: boolean) {
   const cache = cachedFlowSets()
   if (!canRequest || !order.length) return cache
   const now = Date.now()
-  const ready = [...cache.values()].some(page => page.tracks.length > 0)
+  const ready = [...cache.values()].some(page => page.tracks.some(directStream))
   if (!inFlight && now >= nextFetch) {
     const ids = order.filter(id => now - (cache.get(id)?.time ?? 0) >= REFRESH && now >= (retryAt.get(id) ?? 0))
       .slice(0, 2)

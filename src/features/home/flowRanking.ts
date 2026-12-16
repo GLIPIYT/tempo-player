@@ -150,7 +150,8 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)) return
 
     const confirmations = new Set(item.origins).size
-    const seed = Math.max(0, ...item.seeds.map(id => feedback?.blocked.has(id) ? 0 : taste.get(id) ?? 0))
+    const seed = Math.max(0, ...item.seeds.map(id => feedback?.blocked.has(id) ? 0
+      : Math.max(taste.get(id) ?? 0, starter ? feedback?.channelVote(id) ?? 0 : 0)))
     const credit = feedback?.artistKey(sc) ?? artist
     const familiarArtist = artistTaste.get(credit) ?? 0
     const genre = genreTaste.get(norm(sc.genre)) ?? 0
@@ -189,19 +190,22 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       if (!pure) result.push(...base.slice(i))
       break
     }
-    const neighbours = [artistKey(result.at(-1)), artistKey(base[i])]
+    const neighbours = [result.length ? artistKey(result.at(-1)) : starter?.previousArtist ?? '', artistKey(base[i])]
     const slot = starter?.slots[result.length]
-    let best: Pick | undefined, top = -Infinity, preferred = false
+    let best: Pick | undefined, top = -Infinity, bestTier = -1
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue
       const direction = starter?.picks.get(pick.id)
-      const matches = slot != null && (slot === 'personal' ? !direction : !!direction)
-      if (preferred && !matches) continue
+      // When a single artist dominates a starter playlist, change direction
+      // rather than playing that artist twice in a row.
+      const tier = !slot || neighbours.includes(pick.artist) ? 0
+        : (slot === 'personal' ? !direction : !!direction) ? 2 : 1
+      if (tier < bestTier) continue
       const bonus = !direction ? 0 : slot === 'explore'
         ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
       const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - (neighbours.includes(pick.artist) ? 1.6 : 0)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
-      if ((matches && !preferred) || score > top) { top = score; best = pick; preferred = matches }
+      if (tier > bestTier || score > top) { top = score; best = pick; bestTier = tier }
     }
     if (!best) { if (pure) break; continue }
     pool.delete(best.key)

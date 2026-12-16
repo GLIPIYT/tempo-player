@@ -6,6 +6,7 @@ import { blendFlow, flowBase, sourceKey, type FlowCandidate } from './flowRankin
 import { getFlowTaste } from './flowFeedback'
 import { flowSourceIds } from './flowPlaylists'
 import { starterFlow } from './flowStarter'
+import { directStream } from './flowPlaylistCache'
 
 const none: Track[] = []
 let lastLookup: { key: string; time: number; result: Promise<Track[]> } | null = null
@@ -63,11 +64,13 @@ function fresh(tracks: Track[], recent: Set<string>, last?: string) {
   return rest.length ? rest : tracks
 }
 
+const MIN_STREAM_LIBRARY = 12
+
 export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: UnifiedTrack[] = [], mode = -1) {
   // The first saved SoundCloud tracks on a fresh install are seeds, not a
   // library to loop. Use the same rule for the idle wheel and queue refills.
   if (mode >= 0 && pool.local.every(track => track.source === 'soundcloud')
-    && new Set(pool.local.map(sourceKey)).size < 4) return []
+    && new Set(pool.local.map(sourceKey)).size < MIN_STREAM_LIBRARY) return []
   const recent = recentlyQueued(previous)
   const last = previous.at(-1)
   const local = fresh(pool.local, recent, last && queueKey(last))
@@ -87,7 +90,7 @@ function related(ids: string[], curated: boolean) {
   if (!ids.length) return Promise.resolve(curated ? warm : [])
   const key = ids.slice(0, 2).join('/')
   if (relatedCache && Date.now() - relatedCache.time < 45_000) {
-    if (curated) return Promise.resolve(warm)
+    if (curated && warm.length) return Promise.resolve(warm)
     return relatedCache.key === key ? relatedCache.result : Promise.resolve([])
   }
   const result = Promise.all(ids.slice(0, 2).map(async id => {
@@ -106,7 +109,21 @@ function related(ids: string[], curated: boolean) {
     return items
   })
   relatedCache = { key, time: Date.now(), result }
-  return curated ? Promise.resolve(warm) : result
+  return curated && warm.length ? Promise.resolve(warm) : result
+}
+
+// Give the first batch a chance to include discoveries, but never make it
+// wait for a slow search when the curated tracks are ready to play.
+async function collectDiscoveries(request: Promise<FlowCandidate[]>, starter: Awaited<ReturnType<typeof starterFlow>>) {
+  if (!starter) return request
+  let rows: FlowCandidate[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ready = Promise.all([request.then(result => { rows = result }), starter.pending])
+  const budget = starter.candidates.length >= 4 ? 350 : 1800
+  try {
+    await Promise.race([ready, new Promise<void>(resolve => { timer = setTimeout(resolve, budget) })])
+    return [...starter.extras(), ...rows]
+  } finally { clearTimeout(timer) }
 }
 
 // Two independent searches only when neither library nor personal discovery
@@ -147,7 +164,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // Don't reintroduce a just-played recording via a different SC upload.
   let candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
   const starting = !base.length && flowSourceIds.length > 0
-    && ((feedback.observations < 20 && data.total < 4) || candidates.length < 6)
+    && ((feedback.observations < 20 && data.total < MIN_STREAM_LIBRARY) || candidates.length < 6)
   if (refresh && candidates.length < 12) {
     const active = recommendationService.activate()
     if (starting) void active.catch(() => undefined)
@@ -158,6 +175,8 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const starter = starting
     ? await starterFlow(feedback, recommendationLanguagePreference(), canRequest, previous, allowed)
     : undefined
+  if (starter) candidates = candidates.filter(item => directStream(item.track))
+  let discovery: Promise<FlowCandidate[]> = Promise.resolve([])
   if (candidates.length < 4 && (refresh || !candidates.length || starter) && canRequest) {
     // Don't use a skipped song as the starting point for related music.
     // Unplayed entries further down the queue are not evidence of taste.
@@ -169,15 +188,17 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     const seeds = new Set(sources.map(track => 'sourceId' in track ? track.sourceId : track.externalId)
       .filter((id): id is string => !!id))
     for (const id of starter?.seedIds ?? []) seeds.add(id)
-    const more = await related([...seeds], !!starter)
-    candidates.push(...more.filter(item => allowed(item) && item.seeds.every(key => feedback.channelVote(key) >= 0)))
+    discovery = related([...seeds], !!starter)
   }
+  const more = await collectDiscoveries(discovery, starter)
+  candidates.push(...more.filter(item => (!starter || directStream(item.track))
+    && allowed(item) && item.seeds.every(key => feedback.channelVote(key) >= 0)))
   if (starter) {
     // Membership in two curated lists isn't independent personal evidence.
     const existing = new Set(candidates.map(item => item.track.id))
     candidates.push(...starter.candidates.filter(item => !existing.has(item.track.id)))
   }
-  const coldStart = !base.length && candidates.length < (starter ? 3 : 6) && canRequest
+  const coldStart = !base.length && candidates.length < (starter ? 1 : 6) && canRequest
   if (coldStart) {
     let popular = await popularPicks()
     if (previous.length && !popular.some(allowed)) popular = await popularPicks(true)

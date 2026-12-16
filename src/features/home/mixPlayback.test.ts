@@ -28,7 +28,7 @@ const queue = [
 describe('Home mix playback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    player.getSnapshot.mockReturnValue({ queue })
+    player.getSnapshot.mockReturnValue({ queue, currentTrack: queue[1] })
   })
 
   it('reuses the right entries even with manual additions and matching ids from other sources', () => {
@@ -42,6 +42,13 @@ describe('Home mix playback', () => {
   it('starts a new queue only when the chosen mix is not loaded', () => {
     selectMixTrack({ ...mix, key: 'different' }, tracks, 1)
     expect(player.playTracks).toHaveBeenCalledWith(tracks.map(track => ({ ...track, homeMixKey: 'different' })), 1)
+    expect(player.playQueueIndex).not.toHaveBeenCalled()
+  })
+
+  it('starts the preview rather than resuming a stale entry when another mix is active', () => {
+    player.getSnapshot.mockReturnValue({ queue, currentTrack: queue[0] })
+    selectMixTrack(mix, tracks, 0)
+    expect(player.playTracks).toHaveBeenCalledWith(tracks.map(track => ({ ...track, homeMixKey: 'hour' })), 0)
     expect(player.playQueueIndex).not.toHaveBeenCalled()
   })
 })
