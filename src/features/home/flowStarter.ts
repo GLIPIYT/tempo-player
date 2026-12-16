@@ -1,0 +1,144 @@
+import type { ScTrack, UnifiedTrack } from '../../types/models'
+import { cachedFlowSets, loadFlowSets } from './flowPlaylistCache'
+import { flowPlaylists, flowSourceIds } from './flowPlaylists'
+import type { FlowCandidate } from './flowRanking'
+import type { FlowTaste } from './flowTaste'
+
+type Sets = ReturnType<typeof cachedFlowSets>
+type Channel = { id: string; tags: string[] }
+type StarterPick = { channel: string; preference: number; discovery: number }
+export interface StarterPlan {
+  position: number
+  picks: Map<string, StarterPick>
+  slots: ('playlist' | 'personal' | 'explore')[]
+}
+
+const channels: Channel[] = flowSourceIds.map(id => ({
+  id, tags: Object.entries(flowPlaylists[id]).map(([axis, value]) => axis + ':' + value),
+}))
+
+// Stable within a session so arriving metadata never shuffles the idle wheel.
+const salt = Math.floor(Math.random() * 0x7fffffff)
+function jitter(key: string) {
+  let hash = salt
+  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619)
+  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b)
+  return (hash >>> 0) / 0x100000000
+}
+
+function channelScores(sets: Sets, feedback: FlowTaste, locale: string | null) {
+  // A track may be in both a genre and a mood playlist. Give it only one
+  // vote per axis, even if the same language occurs on every matching set.
+  const labels = new Map<string, Set<string>>()
+  for (const { id, tags } of channels) {
+    for (const track of sets.get(id)?.tracks ?? []) {
+      const row = labels.get(track.id) ?? new Set<string>()
+      for (const tag of tags) row.add(tag)
+      labels.set(track.id, row)
+    }
+  }
+  const weights = new Map<string, number>()
+  const exposure = new Map<string, number>()
+  for (const [id, tags] of labels) {
+    const value = feedback.channelVote('soundcloud:' + id)
+    if (!value) continue
+    const axes = new Map<string, number>()
+    for (const tag of tags) {
+      const axis = tag.split(':')[0]
+      axes.set(axis, (axes.get(axis) ?? 0) + 1)
+    }
+    for (const tag of tags) {
+      const share = 1 / (axes.get(tag.split(':')[0]) ?? 1)
+      weights.set(tag, (weights.get(tag) ?? 0) + value * share)
+      exposure.set(tag, (exposure.get(tag) ?? 0) + Math.abs(value) * share)
+    }
+  }
+  return channels.map(({ id, tags }) => {
+    let preference = 0, discovery = 0
+    for (const tag of tags) {
+      const evidence = exposure.get(tag) ?? 0
+      const prior = tag === 'language:' + locale ? .15 : 0
+      const scale = tag.startsWith('language:') ? .8 : 1
+      preference += scale * ((weights.get(tag) ?? 0) + prior) / (1.3 + evidence)
+      discovery += 1 / (1 + evidence)
+    }
+    return { id, tags, preference, discovery: discovery / Math.max(1, tags.length) }
+  })
+}
+
+function nextSources(scores: ReturnType<typeof channelScores>, sets: Sets) {
+  const count = [...sets.values()].reduce((sum, page) => sum + page.time, 0)
+  const order = scores.map(row => ({ ...row, priority: row.preference + row.discovery * .35 + jitter(row.id + count) * .55 }))
+    .sort((a, b) => b.priority - a.priority)
+  // Start with two different directions rather than two similar sets.
+  const first = order.shift()
+  if (!first) return []
+  const score = (row: (typeof order)[number]) => row.priority - row.tags.filter(tag => first.tags.includes(tag)).length * .7
+  return [first.id, ...order.sort((a, b) => score(b) - score(a)).map(row => row.id)]
+}
+
+// The queue drops old entries as it grows, so its length alone cannot
+// determine when the next exploration slot is due.
+function nextPosition(previous: UnifiedTrack[]) {
+  for (let i = previous.length - 1; i >= 0; i--) {
+    const item = previous[i]
+    if (item.homeMixKey !== 'mix') continue
+    const step = item.provenance?.recommendationId?.match(/^flow:starter:(\d+):/)
+    if (step) return Number(step[1]) + 1
+  }
+  return previous.length
+}
+
+function schedule(observations: number, position: number): StarterPlan['slots'] {
+  // Reserve one in seven slots for a less explored direction. Hand the
+  // remaining slots to personal discovery as genuine reactions accumulate.
+  const priority = [0, 3, 5, 1, 6, 2, 4]
+  const quota = Math.round(4 * Math.max(0, 1 - observations / 20))
+  return Array.from({ length: position ? 4 : 8 }, (_, i) => {
+    const rank = priority[(position + i) % priority.length]
+    return rank === 6 ? 'explore' : rank < quota ? 'playlist' : 'personal'
+  })
+}
+
+export async function starterFlow(feedback: FlowTaste, locale: string | null, canRequest: boolean,
+  previous: UnifiedTrack[], allowed: (item: FlowCandidate) => boolean) {
+  if (!channels.length) return
+  const position = nextPosition(previous)
+  const cached = cachedFlowSets()
+  const order = nextSources(channelScores(cached, feedback, locale), cached)
+  const sets = await loadFlowSets(order, canRequest)
+  const picks = new Map<string, StarterPick>()
+  const candidates: FlowCandidate[] = []
+  const seeds: { track: ScTrack; score: number; channel: string }[] = []
+  const scores = channelScores(sets, feedback, locale).sort((a, b) => b.preference - a.preference)
+  for (const { id, preference, discovery } of scores) {
+    const tracks = sets.get(id)?.tracks
+    if (!tracks?.length) continue
+    const shuffled = tracks.map(track => ({ track, random: jitter(track.id + ':' + position) }))
+      .sort((a, b) => b.random - a.random)
+    let accepted = 0
+    for (const { track, random } of shuffled) {
+      if (picks.has(track.id)) continue
+      const item = { track, group: 'soundcloud:' + track.id, seeds: [], origins: ['set:' + id], affinity: 1.25 + .65 * random }
+      if (!allowed(item)) continue
+      picks.set(track.id, { channel: id, preference, discovery })
+      candidates.push(item)
+      if (feedback.seedStrength(track) >= 0) {
+        seeds.push({ track, score: preference + feedback.score(track) + random * .4, channel: id })
+      }
+      if (++accepted >= Math.max(5, Math.ceil(24 / sets.size))) break
+    }
+  }
+  // An exhausted small set can still have unused related results cached.
+  if (!candidates.length && ![...sets.values()].some(page => page.tracks.length)) return
+  seeds.sort((a, b) => b.score - a.score)
+  const seedIds: string[] = []
+  if (seeds.length) {
+    const first = seeds[0]
+    seedIds.push(first.track.id)
+    const different = seeds.filter(item => feedback.artistKey(item.track) !== feedback.artistKey(first.track))
+    const second = different.find(item => item.channel !== first.channel) ?? different[0]
+    if (second) seedIds.push(second.track.id)
+  }
+  return { candidates, seedIds, plan: { position, picks, slots: schedule(feedback.observations, position) } }
+}

@@ -5,10 +5,11 @@ import type { ListeningEvent } from '../recommendations/types'
 import { buildFlowTaste, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
 
 const STORAGE = 'tempo.flow.feedback.v1'
-type MetadataHint = Pick<FlowVote, 'genre' | 'aliases'>
+type MetadataHint = Pick<FlowVote, 'genre' | 'aliases' | 'seedIds'>
 type Saved = { dislikes: FlowVote[]; hints: [string, MetadataHint][] }
 function validHint(row: MetadataHint) {
   return !!row && (row.genre == null || typeof row.genre === 'string')
+    && (row.seedIds == null || (Array.isArray(row.seedIds) && row.seedIds.length <= 2 && row.seedIds.every(v => typeof v === 'string')))
     && (row.aliases == null || (Array.isArray(row.aliases) && row.aliases.every(v => typeof v === 'string')))
 }
 function read(): Saved {
@@ -82,7 +83,7 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     if (!weight) continue
     const track = event.track
     const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '),
-      seconds: duration, genre: track.traits?.genre ?? null }
+      seconds: duration, genre: track.traits?.genre ?? null, seedIds: track.provenance?.seedIds?.slice(0, 2) }
     const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
     listening.set(key, { row, value, at })
     changed = true
@@ -109,6 +110,7 @@ function evidence(track: FlowInput) {
   const sc = getKnownSoundCloudTrack(row.key.slice('soundcloud:'.length))
   const hint = hints.get(row.key)
   row.genre ||= sc?.genre || hint?.genre || null
+  row.seedIds ??= hint?.seedIds
   const credits = [sc?.metadataArtist, sc?.artist, sc?.uploaderName, ...(hint?.aliases ?? [])]
   row.aliases = [...new Set(credits.filter((v): v is string => !!v && v !== row.artist))].slice(0, 4)
   return row
@@ -164,8 +166,8 @@ export function updateFlowLike(id: number, liked: boolean, source: FlowInput | u
   if (!row) { publish(); return }
   const blockedKey = liked && source ? taste.blockingKey(source) : undefined
   const next = blockedKey ? dislikes.filter(item => item.key !== blockedKey) : dislikes
-  if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length)) {
-    hints.set(row.key, { genre: row.genre, aliases: row.aliases })
+  if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length || row.seedIds?.length)) {
+    hints.set(row.key, { genre: row.genre, aliases: row.aliases, seedIds: row.seedIds })
   } else if (!liked) hints.delete(row.key)
   if (next !== dislikes || row.key.startsWith('soundcloud:')) {
     try { save(next); return } catch { /* The library like itself has already succeeded. */ }

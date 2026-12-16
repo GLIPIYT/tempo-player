@@ -13,6 +13,7 @@ export type FlowVote = {
   seconds: number | null
   group?: string
   aliases?: string[]
+  seedIds?: string[]
 }
 
 export function flowKey(track: FlowInput) {
@@ -31,7 +32,7 @@ export function flowVote(track: FlowInput): FlowVote {
   return {
     key, title: track.title, artist: unified ? track.artists.join(', ') : track.artistName ?? '',
     genre: unified ? track.traits?.genre ?? null : track.genre, seconds: track.durationSec,
-    group: track.provenance?.recordingGroup,
+    group: track.provenance?.recordingGroup, seedIds: track.provenance?.seedIds?.slice(0, 2),
   }
 }
 
@@ -126,6 +127,13 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const groups = new Map<string, string>()
   const recordings = new Map<string, FlowVote[]>()
   const liked = new Set<string>()
+  const seedVotes: Counts = new Map()
+  function creditSeeds(row: FlowVote, value: number) {
+    // A similar track is weaker evidence than a vote on the actual seed.
+    // Never let one prolific seed accumulate unlimited influence.
+    const seeds = row.seedIds?.filter(key => key.startsWith('soundcloud:') && key !== row.key)
+    if (seeds?.length) for (const key of seeds) bump(seedVotes, key, value * .35 / seeds.length)
+  }
   const artists: Counts = new Map(), genres: Counts = new Map(), durations: Counts = new Map(), versions: Counts = new Map()
   const cache = new WeakMap<FlowInput, Traits>()
   const scores = new WeakMap<FlowInput, number>()
@@ -155,6 +163,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
       recordings.set(info.recording, votes)
     }
     learn(info, -1.6)
+    creditSeeds(row, -1)
   }
   for (const row of likes) {
     if (blocked.has(row.key) || liked.has(row.key)) continue
@@ -162,6 +171,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (match(info.recording, row.seconds)) continue
     liked.add(row.key)
     learn(info, 1)
+    creditSeeds(row, 1)
   }
   // Don't multiply a direct vote by repeated playback. Feedback from skips
   // adjusts relevance only, never the explicit recording exclusions.
@@ -171,6 +181,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     const info = voteTraits(row)
     if (match(info.recording, row.seconds)) continue
     learn(info, value)
+    creditSeeds(row, value)
     engagement.set(row.key, value)
   }
   function blockingKey(track: FlowInput, group?: string) {
@@ -201,7 +212,13 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     const key = flowKey(track)
     return liked.has(key) ? 1 : engagement.get(key) ?? 0
   }
-  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked }
+  function channelVote(key: string) {
+    if (blocked.has(key)) return -1
+    if (liked.has(key)) return 1
+    return (engagement.get(key) ?? 0) + Math.max(-.5, Math.min(.5, seedVotes.get(key) ?? 0))
+  }
+  const observations = liked.size + blocked.size + engagement.size
+  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked, channelVote, observations }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

@@ -21,12 +21,8 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
     data.mixLibrary = [...page, ...data.mixLibrary]
   }
   const pool = libraryPool(data, hour)
-  const fresh = mode === 0 ? [] : libraryBatch(pool, previous)
-  // One cached SoundCloud like on a new install is not a library of
-  // local music. Never pad it into eight consecutive copies.
-  const onlySavedStreams = mode >= 0 && pool.local.length > 0 && pool.local.every(track => track.source === 'soundcloud')
-  const base = onlySavedStreams && new Set(pool.local.map(track => track.externalId)).size < 4
-    ? [] : shuffle ? shuffleMix(fresh) : fresh
+  const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
+  const base = shuffle ? shuffleMix(fresh) : fresh
   // Small libraries should not cause seven consecutive database reads. Keep
   // their rotation intact, including the spacing across the batch boundary.
   if (mode !== 0 && base.length && base.length < LOOKAHEAD) {
@@ -75,7 +71,10 @@ export default function FlowBridge() {
     const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(LOOKAHEAD, mode)
       && !upcoming.some(entry => entry.flowPick)
     const refresh = changed || enrich
-    if (!refresh && upcoming.length >= LOOKAHEAD) return
+    // Keep a smaller reserve while learning, without replacing covers the
+    // listener can already see or reordering their manual queue additions.
+    const learning = (upcoming[0] ?? queue[index])?.provenance?.recommendationId?.startsWith('flow:starter:')
+    if (!refresh && upcoming.length >= (learning ? 4 : LOOKAHEAD)) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {

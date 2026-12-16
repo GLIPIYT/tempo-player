@@ -3,6 +3,7 @@ import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
 import { flowKey, type FlowTaste } from './flowTaste'
+import type { StarterPlan } from './flowStarter'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -93,7 +94,7 @@ function sameLength(a: number | null, b: number | null) {
 }
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
-  spacing?: number, preceding = 0, feedback?: FlowTaste) {
+  spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan) {
   const pure = spacing === 0
   if (pure) base = []
   else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
@@ -135,7 +136,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     byRecording.set(key, rows)
   }
 
-  type Pick = { artist: string; key: string; score: number; track: Track; origin: string }
+  type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string }
   const pool = new Map<string, Pick>()
   const groups = new Set<string>()
   candidates.forEach((item, index) => {
@@ -173,14 +174,15 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
         seedTrackKey: item.seeds[0], seedIds: item.seeds,
       }
     }
-    pool.set(key, { artist: credit, key, score, track, origin: item.origins[0] })
+    pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0] })
   })
 
   const result: Track[] = []
   const used = new Set<string>()
   const usedSeeds = new Map<string, number>()
   let gap = (spacing ?? 2) - preceding
-  for (let i = 0; i <= base.length || (pure && result.length < 24); i++) {
+  const limit = starter?.slots.length ?? 24
+  for (let i = 0; i <= base.length || (pure && result.length < limit); i++) {
     if (i > 0 && !pure) { result.push(base[i - 1]); gap-- }
     if (gap > 0) continue
     if (!pool.size) {
@@ -188,17 +190,28 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       break
     }
     const neighbours = [artistKey(result.at(-1)), artistKey(base[i])]
-    let best: Pick | undefined, top = -Infinity
+    const slot = starter?.slots[result.length]
+    let best: Pick | undefined, top = -Infinity, preferred = false
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue
-      const score = pick.score - (used.has(pick.artist) ? 2 : 0) - (neighbours.includes(pick.artist) ? 1.6 : 0) - (usedSeeds.get(pick.origin) ?? 0) * .65
-      if (score > top) { top = score; best = pick }
+      const direction = starter?.picks.get(pick.id)
+      const matches = slot != null && (slot === 'personal' ? !direction : !!direction)
+      if (preferred && !matches) continue
+      const bonus = !direction ? 0 : slot === 'explore'
+        ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
+      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - (neighbours.includes(pick.artist) ? 1.6 : 0)
+        - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
+      if ((matches && !preferred) || score > top) { top = score; best = pick; preferred = matches }
     }
     if (!best) { if (pure) break; continue }
     pool.delete(best.key)
+    if (starter && best.track.provenance) {
+      best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt
+    }
     result.push(best.track)
     used.add(best.artist)
-    usedSeeds.set(best.origin, (usedSeeds.get(best.origin) ?? 0) + 1)
+    const origin = starter?.picks.get(best.id)?.channel ?? best.origin
+    usedSeeds.set(origin, (usedSeeds.get(origin) ?? 0) + 1)
     gap = spacing ?? (used.size % 2 ? 3 : 2)
   }
   return result

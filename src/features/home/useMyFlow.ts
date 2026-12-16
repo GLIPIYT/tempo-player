@@ -28,7 +28,7 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   const t = useT()
   const feedback = useFlowTaste()
   const pool = useMemo(() => data && libraryPool(data, hour?.tracks ?? picks, feedback), [data, hour, picks, feedback])
-  const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool) : [], [pool, mode])
+  const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool, [], mode) : [], [pool, mode])
   const hasData = !!data
   const [retry, setRetry] = useState(0)
   const [batch, setBatch] = useState<{ base: Track[]; mode: number; tracks: Track[] }>()
