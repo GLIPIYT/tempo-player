@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, AudioLines, BookOpen, Heart, ListMusic, MicVocal, Music2,
-  Play, Search, Settings, Shuffle, UserRound, Volume2, X } from 'lucide-react'
+  Play, Search, Settings, Shuffle, ThumbsDown, UserRound, Volume2, X } from 'lucide-react'
 import { useT } from '../../i18n'
 import { useNav } from '../../state/nav'
 
@@ -16,6 +16,8 @@ const steps = [
   ['.pb-lyrics-btn', MicVocal, 'Lyrics', 'Open the lyrics for the current song. Click a synced line to jump to it.'],
   ['[data-guide="profile"]', UserRound, 'Profile', 'Open your listening history and see your top tracks and artists.'],
   ['[data-guide="settings"], .topbar > .icon-btn', Settings, 'Settings', 'Change the player layout, theme and sound here. My flow preferences are under SoundCloud.'],
+  ['[data-guide="flow-like"]', Heart, 'Like', 'Like a track to save it and hear more music like it in My flow.'],
+  ['[data-guide="flow-dislike"]', ThumbsDown, 'Dislike in My flow', 'This song will leave My flow, and similar tracks will play less often.'],
   ['.tempo-flow[data-mix-key="mix"] .transport .primary', Music2, 'My flow', 'New songs join the queue as you listen. Drag the covers to change tracks.'],
 ] as const
 
@@ -111,7 +113,7 @@ export default function PlayerTour({ finish, back, launch, ready, single, loadin
   const go = (delta: number) => {
     leave()
     if (index + delta < 0) return back()
-    if (index + delta === steps.length - 1) navigate({ name: 'home' })
+    if (index + delta >= steps.length - 3) navigate({ name: 'home' })
     setIndex(index + delta)
   }
   useEffect(() => {

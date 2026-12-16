@@ -39,8 +39,8 @@
 }
 .home-mix-choice:hover { background: var(--surface-hover); }
 .home-mix-choice[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); }
-.home-mix-choice .cover { flex-shrink: 0; border-radius: 8px !important; }
-.home-mix-choice span { flex: 1; min-width: 0; }
+.home-mix-choice > .cover { flex: 0 0 42px; aspect-ratio: 1; border-radius: 8px !important; }
+.home-mix-choice > span:not(.cover) { flex: 1; min-width: 0; }
 .home-mix-choice :is(strong,small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home-mix-choice strong { font-weight: 650; font-size: 14px; }
 .home-mix-choice small { color: var(--text-muted); margin-top: 3px; font-size: 12px; }

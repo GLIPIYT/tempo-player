@@ -1,5 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { ListeningEvent } from '../features/recommendations/types'
+import { learnFlowListening } from '../features/home/flowFeedback'
 import { toast } from '../components/common/Toast'
 import { DEFAULT_EQUALIZER_SETTINGS, type EqualizerSettings } from '../audio/equalizer'
 import { lyricsService } from '../features/lyrics/lyricsService'
@@ -511,6 +513,8 @@ export class NativePlayerController {
   }
 
   private async attach(): Promise<void> {
+    void listen<ListeningEvent>('native-audio://listened', event => learnFlowListening([event.payload]))
+      .catch(error => console.warn('[tempo native player] listening feedback unavailable', error))
     // Register both event streams before querying state. A snapshot taken
     // after the listeners are live closes the reconnect gap without touching
     // the native transport.

@@ -186,7 +186,7 @@ pub fn run(
             return;
         }
     };
-    let listening_writer = match ListeningWriter::new(db.clone()) {
+    let listening_writer = match ListeningWriter::new(db.clone(), app.clone()) {
         Ok(writer) => writer,
         Err(error) => {
             eprintln!("[tempo native audio] {error}");

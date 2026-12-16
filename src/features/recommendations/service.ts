@@ -1,4 +1,5 @@
 import { api } from '../../api/client'
+import { learnFlowListening, resetFlowListening } from '../home/flowFeedback'
 import { onSoundcloudCacheReady } from '../../api/events'
 import { libraryVersion } from '../../utils/libraryVersion'
 import { getSettings } from '../../state/settings'
@@ -196,6 +197,7 @@ class RecommendationService {
       if (this.closing) return
       const detail = (event as CustomEvent<ListeningEvent>).detail
       if (this.initialized && detail.generation !== this.generation) return
+      if (detail.finished) learnFlowListening([detail])
       if (this.audioEligible(detail)) this.queueAudioAnalysis(detail.track)
       this.scheduleFeedbackRefresh()
     })
@@ -224,6 +226,7 @@ class RecommendationService {
       void this.queryCacheFlags()
     })
     window.addEventListener('tempo:listening-history-cleared', () => {
+      resetFlowListening()
       this.epoch += 1
       this.storage.reset()
       this.initialized = false
@@ -342,6 +345,7 @@ class RecommendationService {
   private async applyContext(context: RecommendationContext) {
     const epoch = this.epoch
     this.generation = context.generation
+    learnFlowListening(context.sessions)
     const previousAliases = new Map(this.aliases)
     this.aliases.clear()
     // Samples are hints only; missing identities are resolved authoritatively.

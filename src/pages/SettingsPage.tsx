@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
@@ -38,6 +38,7 @@ import {
   type SoundCloudCaptureSettings,
   type SoundCloudSessionStatus,
 } from '../api/client'
+import { clearArtworkPaths } from '../components/common/artworkThumbnails'
 import { useAsync } from '../hooks/useAsync'
 import { useFolders } from '../hooks/useFolders'
 import { useScanProgress } from '../hooks/useScanProgress'
@@ -316,6 +317,7 @@ function StorageCard({ kind }: { kind: 'covers' | 'music' }) {
     setBusy(true)
     try {
       await api.clearCoversCache()
+      clearArtworkPaths()
       await api.rescanLibrary(true)
       info.reload()
     } catch {} finally {
@@ -849,7 +851,14 @@ export default function SettingsPage() {
 
   useEffect(() => cancelEmphasis, [cancelEmphasis])
 
+  const pendingVisit = useRef<{ next: SettingsSectionId; focusHeading: boolean } | null>(null)
   const visitSection = (next: SettingsSectionId, focusHeading: boolean) => {
+    const owner = SETTINGS_NAV.find(group => group.sections.some(item => item.id === next))
+    if (owner && owner.id !== areaId) {
+      pendingVisit.current = { next, focusHeading }
+      visitArea(owner.id)
+      return
+    }
     const content = settingsContentRef.current
     const target = content?.querySelector<HTMLElement>(`#settings-section-${next}`)
     if (!content || !target) return
@@ -910,6 +919,13 @@ export default function SettingsPage() {
     setExpanded(true)
   }
 
+  useLayoutEffect(() => {
+    const pending = pendingVisit.current
+    if (!pending) return
+    pendingVisit.current = null
+    visitSection(pending.next, pending.focusHeading)
+  }, [areaId])
+
   const reloadCaptureSettings = useCallback(async () => {
     setCaptureLoading(true)
     setCaptureLoadFailed(false)
@@ -968,6 +984,7 @@ export default function SettingsPage() {
 
     const routeWheel = (event: WheelEvent) => {
       sectionResize.current?.disconnect()
+      if (event.target instanceof Element && event.target.closest('.set-side')) return
       if (content.contains(event.target as Node)) { cancelRoutedScroll(); return }
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
       if (event.target instanceof Element && event.target.closest('button, summary, input, select, textarea, [contenteditable="true"]')) return

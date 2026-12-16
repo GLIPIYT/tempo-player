@@ -7,7 +7,7 @@ import { useNav } from '../../state/nav'
 import { useSettings } from '../../state/settings'
 import { useT } from '../../i18n'
 import { playerController } from '../../player/controller'
-import { playHomeMix } from '../../features/home/mixPlayback'
+import { selectMixTrack } from '../../features/home/mixPlayback'
 import { resolveBrandIcon } from '../../theme/brandIcon'
 import type { UnifiedTrack } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
@@ -77,7 +77,7 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
     ? settings.soundcloud.flowLocalTracks > 0 || first.source === 'soundcloud'
     : first.source === 'local' || !!first.dbId)
   const launch = () => {
-    if (flow?.tracks.length) playHomeMix(flow)
+    if (flow?.tracks.length) selectMixTrack(flow, flow.tracks, 0)
     else if (first && eligibleFirst) playerController.playTracks([{
       ...first, homeMixKey: 'mix', flowEntry: 'first-' + Date.now(),
       flowSpacing: settings.soundcloud.mixSoundCloudIntoFlow && navigator.onLine ? settings.soundcloud.flowLocalTracks : -1,

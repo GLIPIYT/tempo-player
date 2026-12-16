@@ -118,7 +118,14 @@ impl NativeQueue {
         }
         let start = start_index.min(entries.len() - 1);
         self.base = entries;
-        if self.shuffled {
+        // The Home wheel may already show a shuffled order. Use it once,
+        // but retain the canonical base for switching shuffle off.
+        if self.shuffled && self.base.iter().all(|e| e.track["homeMixRank"].is_u64()) {
+            let selected = self.base[start].id.clone();
+            self.items = self.base.clone();
+            self.items.sort_by_key(|e| e.track["homeMixRank"].as_u64());
+            self.index = self.items.iter().position(|e| e.id == selected);
+        } else if self.shuffled {
             let head_id = self.base[start].id.clone();
             let rest: Vec<_> = self
                 .base

@@ -30,7 +30,7 @@ import { useT } from '../../i18n'
 import { fmtTime } from '../../utils/format'
 import { trackToUnified } from '../../utils/unified'
 import { toast } from '../common/Toast'
-import Cover from '../common/Cover'
+import Cover, { useNextArtwork } from '../common/Cover'
 import PlaybackRange from '../common/PlaybackRange'
 import ArtistLinks from '../common/ArtistLinks'
 import { Spinner } from '../common/ScArtwork'
@@ -95,6 +95,7 @@ function PlayerBarContent() {
   // the times move in beside the transport instead.
   const { mode } = settings.player
   const vertical = mode === 'vertical'
+  useNextArtwork(p.queue[p.queueIndex + 1], vertical)
   const modern = mode === 'horizontal' && settings.player.barStyle === 'modern'
   const likes = useLikes()
   const t = useT()
@@ -646,6 +647,8 @@ function PlayerBarContent() {
                     label={p.currentTrack.title}
                     size={vertical ? 320 : 48}
                     youtubeVideoId={p.currentTrack.source === 'youtube' ? p.currentTrack.sourceId : undefined}
+                    loading="eager"
+                    fetchPriority="high"
                     preferOriginal={vertical}
                   />
                   {buffering ? (

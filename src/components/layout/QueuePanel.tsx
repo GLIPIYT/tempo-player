@@ -133,35 +133,24 @@ export default memo(function QueuePanel({
           finishDrag(queue.length - 1)
         }}
       >
-        {current && (
-          <div className="qrow qrow-current" onContextMenu={event => flowContext(event, queueIndex)}>
-            <span className="qrow-num">{queueIndex + 1}</span>
-            <Cover
-              path={current.coverPath}
-              label={current.title}
-              size={34}
-              youtubeVideoId={current.source === 'youtube' ? current.sourceId : undefined}
-            />
-            <div className="qrow-meta">
-              <span className="qrow-title">{current.title}</span>
-              <span className="qrow-sub">{current.artists.join(', ') || t('Unknown artist')}</span>
-            </div>
-            <span className="qrow-tag">{t('Now')}</span>
-          </div>
-        )}
-        {start > first && <div aria-hidden="true" style={{ height: (start - first) * ROW_HEIGHT }} />}
-        {queue.slice(start, end).map((track, relativeIndex) => {
-          const index = start + relativeIndex
+        {[
+          ...(current ? [queueIndex] : []),
+          ...(start > first ? [-1] : []),
+          ...Array.from({ length: end - start }, (_, i) => start + i),
+        ].map(index => {
+          if (index < 0) return <div key="gap" aria-hidden="true" style={{ height: (start - first) * ROW_HEIGHT }} />
+          const track = queue[index]
+          const now = index === queueIndex
           return (
             <div
               style={{ height: ROW_HEIGHT }}
-              key={`${track.source}:${track.sourceId}:${index}`}
+              key={track.flowEntry ?? `${track.source}:${track.sourceId}:${index}`}
               className={
-                'qrow' +
+                'qrow' + (now ? ' qrow-current' : '') +
                 (dragFrom === index ? ' qrow-dragging' : '') +
                 (dragOver === index && dragFrom !== index ? ' qrow-drop' : '')
               }
-              draggable
+              draggable={!now}
               onContextMenu={event => flowContext(event, index)}
               onDragStart={(event) => {
                 event.dataTransfer.effectAllowed = 'move'
@@ -169,7 +158,7 @@ export default memo(function QueuePanel({
                 setDragFrom(index)
               }}
               onDragOver={(event) => {
-                if (dragFrom === null) return
+                if (dragFrom === null || now) return
                 event.preventDefault()
                 event.stopPropagation()
                 event.dataTransfer.dropEffect = 'move'
@@ -186,40 +175,44 @@ export default memo(function QueuePanel({
               onDrop={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
-                finishDrag(index)
+                if (!now) finishDrag(index)
               }}
               onDragEnd={() => {
                 setDragFrom(null)
                 setDragOver(null)
               }}
-              onClick={() => p.playQueueIndex(index)}
+              onClick={now ? undefined : () => p.playQueueIndex(index)}
             >
               <span className="qrow-num">{index + 1}</span>
               <Cover
                 path={track.coverPath}
                 label={track.title}
                 size={34}
+                loading={index <= queueIndex + 1 ? 'eager' : 'lazy'}
+                fetchPriority={now ? 'high' : 'auto'}
                 thumbnailOnly
                 youtubeVideoId={track.source === 'youtube' ? track.sourceId : undefined}
               />
               <div className="qrow-meta">
                 <span className="qrow-title">{track.title}</span>
                 <span className="qrow-sub">
-                  {track.auto && <span className="qrow-auto">{t('Autopick')}</span>}
+                  {!now && track.auto && <span className="qrow-auto">{t('Autopick')}</span>}
                   {track.artists.join(', ') || t('Unknown artist')}
                 </span>
               </div>
-              <span className="qrow-dur">{fmtTime(track.durationSec ?? 0)}</span>
-              <button
-                className="icon-btn qrow-remove"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  p.removeFromQueue(index)
-                }}
-                aria-label={`${t('Remove')} ${track.title} ${t('from queue')}`}
-              >
-                <X size={13} />
-              </button>
+              {now ? <span className="qrow-tag">{t('Now')}</span> : <>
+                <span className="qrow-dur">{fmtTime(track.durationSec ?? 0)}</span>
+                <button
+                  className="icon-btn qrow-remove"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    p.removeFromQueue(index)
+                  }}
+                  aria-label={`${t('Remove')} ${track.title} ${t('from queue')}`}
+                >
+                  <X size={13} />
+                </button>
+              </>}
             </div>
           )
         })}

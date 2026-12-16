@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { ChevronDown, Layers3, ListMusic, Pause, Play, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import { Icon } from '../../library/CatalogControls'
 import type { FlowMix } from './songs'
@@ -7,6 +7,8 @@ import Silk from './Silk'
 import './hero.css'
 
 type Props = WheelOptions & {
+  like?: ReactNode
+  dislike?: ReactNode
   mix: FlowMix
   index: number
   playing: boolean
@@ -18,7 +20,7 @@ type Props = WheelOptions & {
   onSectionMenu?: (event: MouseEvent) => void
 }
 
-export default function FlowHero({ mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu }: Props) {
+export default function FlowHero({ like, dislike, mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu }: Props) {
   const section = useRef<HTMLElement>(null)
   const light = useRef<HTMLDivElement>(null)
   const [coverTint, setCoverTint] = useState<string | null>(null)
@@ -97,14 +99,16 @@ export default function FlowHero({ mix, index, motion, playing, choose, shuffle,
         </button>
         <div className="transport">
           {size > 1 && <Icon label={t('Previous track')} onClick={() => choose(index - 1)}><SkipBack fill="currentColor" size={19} /></Icon>}
+          {dislike}
           {size > 0 && <Icon className="primary" label={playLabel} onClick={() => choose(index)}>
             {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
           </Icon>}
+          {like}
           {size > 1 && <Icon label={t('Next track')} onClick={() => choose(index + 1)}><SkipForward fill="currentColor" size={19} /></Icon>}
         </div>
         <div className="flow-more">
           {size > 1 && <Icon label={t('Shuffle')} onClick={shuffle}><Shuffle size={17} /></Icon>}
-          <Icon label={t('View tracks')} onClick={() => open('songs')}><ListMusic size={19} /></Icon>
+          {mix.key !== 'mix' && <Icon label={t('View tracks')} onClick={() => open('songs')}><ListMusic size={19} /></Icon>}
         </div>
       </div>
     </section>

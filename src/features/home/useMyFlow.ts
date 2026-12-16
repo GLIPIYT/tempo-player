@@ -23,12 +23,14 @@ export function useFlowMode() {
 }
 
 export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomePageData | null,
-  published: ScTrack[], loading: boolean, profileRevision = 0): HourMix | null {
+  published: ScTrack[], loading: boolean, profileRevision = 0): HourMix | null | undefined {
   const mode = useFlowMode()
   const t = useT()
   const feedback = useFlowTaste()
   const pool = useMemo(() => data && libraryPool(data, hour?.tracks ?? picks, feedback), [data, hour, picks, feedback])
   const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool) : [], [pool, mode])
+  const hasData = !!data
+  const [retry, setRetry] = useState(0)
   const [batch, setBatch] = useState<{ base: Track[]; mode: number; tracks: Track[] }>()
   useEffect(() => {
     if (mode >= 0 && data) void recommendationService.activate()
@@ -37,14 +39,23 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
     if (mode < 0 || !data || !pool || (loading && !published.length && base.length && mode > 0)) return
     let cancelled = false
     const handle = window.setTimeout(async () => {
-      const tracks = await makeFlowBatch(data, pool, base, mode)
+      const tracks = await makeFlowBatch(data, pool, base, mode).catch(() => base)
       if (!cancelled) setBatch({ base, mode, tracks })
-    }, 140)
+    }, base.length ? 140 : 0)
     return () => { cancelled = true; window.clearTimeout(handle) }
-  }, [mode, data, pool, base, published, loading, profileRevision])
+  }, [mode, data, pool, base, published, loading, profileRevision, retry])
+  useEffect(() => {
+    if (mode < 0 || batch?.mode !== mode || batch.tracks.length || !hasData) return
+    const handle = window.setTimeout(() => setRetry(value => value + 1), 60_000)
+    return () => window.clearTimeout(handle)
+  }, [batch, mode, hasData])
 
   return useMemo(() => {
-    const tracks = batch?.mode === mode && batch.base === base ? batch.tracks : mode === 0 ? [] : base
+    // Do not tear down the wheel while a like, cache write or new session
+    // re-ranks the next batch. A dislike must take effect synchronously.
+    const reuse = batch?.mode === mode && (batch.base === base || batch.tracks.length > 0)
+    const tracks = reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
+    if (!tracks.length && data && mode >= 0 && batch?.mode !== mode) return undefined
     // Keep Flow selected when the last eligible recording is excluded.
     // Falling back to the hourly mix here would show the same song again.
     if (!tracks.length && !((mode === 0 || feedback.blocked.size) && data && (data.total || data.played.length))) return null

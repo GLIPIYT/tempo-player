@@ -256,6 +256,7 @@ pub fn run() {
             commands::get_covers_cache_info,
             commands::clear_covers_cache,
             commands::set_taskbar_progress,
+            commands::sc_popular_tracks,
             commands::sc_search_tracks,
             commands::sc_search_playlists,
             commands::sc_search_artists,

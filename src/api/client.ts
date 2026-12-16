@@ -322,6 +322,8 @@ export const api = {
   setTrackLoudness: (trackId: number, gainDb: number | null, peakDb: number | null) =>
     invoke<void>('set_track_loudness', { trackId, gainDb, peakDb }),
 
+  scPopularTracks: (query: string) => invoke<ScTrack[]>('sc_popular_tracks', { query }),
+
   scSearchTracks: (query: string, limit: number, offset: number) =>
     invoke<ScTrack[]>('sc_search_tracks', { query, limit, offset }),
 

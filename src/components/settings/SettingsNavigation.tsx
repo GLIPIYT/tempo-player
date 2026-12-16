@@ -1,8 +1,10 @@
 import {
   AudioLines, Captions, ChevronDown, Cloud, EyeOff, FolderOpen, Globe, HardDrive,
   Image, Info, LayoutDashboard, LibraryBig, Music2, Palette, Plug, Power, RefreshCw,
-  SlidersHorizontal, Volume2,
+  Search, SlidersHorizontal, Volume2, X,
 } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { searchSettings } from './settingsSearch'
 import { useT } from '../../i18n'
 
 export const SETTINGS_NAV = [
@@ -57,17 +59,43 @@ export function SettingsNavigation({ area, expanded, section, onArea, onSection 
   onSection: (section: SettingsSectionId, focusHeading: boolean) => void
 }) {
   const t = useT()
-  return (
+  const [query, setQuery] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  const hits = useMemo(() => searchSettings(query, t, SETTINGS_NAV), [query, t])
+  const clear = () => { setQuery(''); input.current?.focus() }
+  return <>
+    <div className="settings-search">
+      <Search size={14} aria-hidden="true" />
+      <input ref={input} type="text" value={query} autoComplete="off" spellCheck={false}
+        placeholder={t('Search')} aria-label={t('Search settings')}
+        onChange={event => setQuery(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && query) { event.stopPropagation(); clear() }
+          if (event.key === 'Enter' && hits?.size && !event.nativeEvent.isComposing) {
+            const first = hits.keys().next().value
+            if (first) onSection(first, true)
+          }
+        }} />
+      {query && <button type="button" aria-label={t('Clear search')} onClick={clear}><X size={14} /></button>}
+    </div>
+    {hits?.size === 0 && <span className="settings-no-matches" role="status">{t('No matches')}</span>}
     <nav className="set-nav" aria-label={t('Settings')}>
       {SETTINGS_NAV.map(({ id, label, Icon, sections }) => {
-        const open = area === id && expanded
+        const count = sections.reduce((sum, item) => sum + (hits?.get(item.id)?.length ?? 0), 0)
+        const first = hits && sections.find(item => hits.has(item.id))
+        const open = !!count || (area === id && expanded && !hits?.size)
         return (
           <div key={id} className="set-nav-group">
             <button type="button" className={area === id ? 'set-nav-item is-active' : 'set-nav-item'}
-              onClick={() => onArea(id)} aria-expanded={open}
+              data-match={count > 0 || undefined}
+              onClick={() => {
+                if (first) onSection(first.id, false)
+                else { if (hits) setQuery(''); onArea(id) }
+              }} aria-expanded={open}
               aria-controls={`settings-nav-${id}`}>
               <Icon size={16} aria-hidden="true" />
               <span>{t(label)}</span>
+              {count > 0 && <b className="settings-hits">{count}</b>}
               <ChevronDown className="set-nav-arrow" size={14} aria-hidden="true" />
             </button>
             <div className="set-nav-children" id={`settings-nav-${id}`} data-expanded={open} aria-hidden={!open}
@@ -76,10 +104,13 @@ export function SettingsNavigation({ area, expanded, section, onArea, onSection 
                 <div className="set-nav-links">
                   {sections.map((item) => (
                     <button key={item.id} type="button" className="set-nav-child"
+                      data-match={hits?.has(item.id) || undefined}
+                      title={hits?.get(item.id)?.join(' · ')}
                       aria-current={section === item.id ? 'location' : undefined}
                       aria-controls={`settings-section-${item.id}`}
                       onClick={event => onSection(item.id, event.detail === 0)}>
-                      {t(item.label)}
+                      <span>{t(item.label)}</span>
+                      {hits?.has(item.id) && <b className="settings-hits">{hits.get(item.id)?.length}</b>}
                     </button>
                   ))}
                 </div>
@@ -89,5 +120,5 @@ export function SettingsNavigation({ area, expanded, section, onArea, onSection 
         )
       })}
     </nav>
-  )
+  </>
 }

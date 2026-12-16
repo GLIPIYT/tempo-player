@@ -1,5 +1,5 @@
-import { memo, useMemo, useState, type MouseEvent } from 'react'
-import { ArrowUpRight, Check, Plus } from 'lucide-react'
+import { memo, useContext, useMemo, useState, type MouseEvent } from 'react'
+import { ArrowUpRight, Check, Heart, Plus, ThumbsDown } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { Track } from '../../types/models'
 import { resolveLang, useT } from '../../i18n'
@@ -12,6 +12,11 @@ import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { playHomeMix, selectMixTrack } from '../../features/home/mixPlayback'
 import Cover from '../common/Cover'
+import { dislikeInFlow } from '../common/dislikeInFlow'
+import { useLikes } from '../../hooks/useLikes'
+import { useFlowTaste } from '../../features/home/flowFeedback'
+import { flowKey } from '../../features/home/flowTaste'
+import { GuideFlowContext } from '../onboarding/flowContext'
 import Modal from '../common/Modal'
 import { useMixReorder } from './useMixReorder'
 import FlowHero from './flow/FlowHero'
@@ -36,6 +41,15 @@ const MixArtwork = memo(function MixArtwork({ item, active }: ArtworkProps) {
   return <Cover path={item.image} label={item.title} youtubeVideoId={item.videoId} size={172}
     loading="eager" fetchPriority={active ? 'high' : 'low'} thumbnailOnly readable />
 })
+
+function MixThumbnail({ mix }: { mix: HourMix }) {
+  const [unavailable, setUnavailable] = useState<Set<string>>(() => new Set())
+  const art = mix.tracks.find(track => (track.coverPath || (track.source === 'youtube' && track.externalId))
+    && !unavailable.has(flowKey(track)))
+  return <Cover path={art?.coverPath} label={mix.title} size={42} thumbnailOnly
+    youtubeVideoId={art?.source === 'youtube' ? art.externalId : null}
+    onUnavailable={art ? () => setUnavailable(prev => new Set(prev).add(flowKey(art))) : undefined} />
+}
 
 function heading(mix: HourMix, t: (key: string) => string) {
   return mix.kind === 'flow' ? t('My flow') : mix.title
@@ -63,8 +77,7 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
       {flow && <div className="home-flow-pin">
         <button type="button" className="home-mix-choice" aria-pressed={selected === flow.key} onClick={() => select(flow.key)}
           onContextMenu={event => { close(); onMixMenu(event, flow) }}>
-          <Cover path={flow.tracks[0]?.coverPath} label={flow.title} size={42} thumbnailOnly
-            youtubeVideoId={flow.tracks[0]?.source === 'youtube' ? flow.tracks[0].externalId : null} />
+          <MixThumbnail mix={flow} />
           <span><strong>{flow.title}</strong><small>{t(flow.description)}</small></span>
           {selected === flow.key && <Check size={18} />}
         </button>
@@ -73,7 +86,6 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
         className={`home-mix-items${reorder.draggingKey ? ' is-reordering' : ''}`}>
         <span ref={reorder.slotRef} className="home-mix-drop-slot" aria-hidden="true" />
         {movable.map(mix => {
-          const art = mix.tracks.find(track => track.coverPath || track.source === 'youtube')
           return (
           <button type="button" className={`home-mix-choice${reorder.draggingKey === mix.key ? ' is-dragging' : ''}`}
             key={mix.key} data-mix-key={mix.key} aria-pressed={selected === mix.key}
@@ -85,8 +97,7 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
               close()
               onMixMenu(event, mix)
             }}>
-            <Cover path={art?.coverPath} label={mix.title} size={42} thumbnailOnly
-              youtubeVideoId={art?.source === 'youtube' ? art.externalId : null} />
+            <MixThumbnail mix={mix} />
             <span>
               <strong>{heading(mix, t)}</strong>
               <small>{formatCount(mix.tracks.length, 'track', t, lang)}{mixTime(mix)}</small>
@@ -102,6 +113,18 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
     </Modal>, document.body)
 }
 
+function FlowHeart({ track }: { track: Track }) {
+  const t = useT()
+  const likes = useLikes()
+  const feedback = useFlowTaste()
+  const liked = likes.isLiked(track.id) || (track.id < 0 && feedback.liked.has(flowKey(track)))
+  const label = t(liked ? 'Remove like' : 'Like')
+  return <button type="button" className="tool flow-heart" data-guide="flow-like" title={label}
+    aria-label={label} aria-pressed={liked} onClick={() => likes.toggle(track.id, track)}>
+    <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+  </button>
+}
+
 export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const { mixes, motion, onCreateRule, onOpen, onTrackMenu, onMixMenu, onSectionMenu } = props
   const t = useT()
@@ -112,21 +135,26 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const shuffle = usePlayerField('shuffle')
   const [selected, select] = useState<string | null>(null)
   const [panel, open] = useState<'mixes' | 'songs' | null>(null)
+  const touring = !!useContext(GuideFlowContext)
   const mix = useMemo(() => {
-    const key = selected ?? current?.homeMixKey
+    const key = touring ? 'mix' : selected ?? current?.homeMixKey
     const found = mixes.find(item => item.key === key)
     if (!found && key === 'mix' && current?.homeMixKey === key) {
       return { key, kind: 'flow' as const, title: t('My flow'), description: 'Endless playback', tracks: [] }
     }
     return found ?? mixes[0]
-  }, [selected, current, mixes, t])
+  }, [touring, selected, current, mixes, t])
+  const preview = useMemo(() => {
+    if (!mix || !shuffle || touring) return mix
+    return { ...mix, tracks: shuffleMix(mix.tracks, mix.kind === 'flow', settings.soundcloud.flowLocalTracks) }
+  }, [mix, shuffle, touring, settings.soundcloud.flowLocalTracks])
   // Manual edits to the queue should also update the order of the covers.
   const view = useMemo(() => {
-    if (!mix) return null
-    const session = playingMix(mix, current, queue)
+    if (!mix || !preview) return null
+    const session = playingMix(preview, current, queue)
     const seen = new Set<string>()
     const coverKey = (track: Track) => {
-      const key = track.source + ':' + track.id
+      const key = flowKey(track)
       if (seen.has(key) && track.flowEntry) return track.flowEntry
       seen.add(key)
       return key
@@ -143,7 +171,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
         image: track.coverPath, title: track.title, videoId: track.source === 'youtube' ? track.externalId : null,
       })),
     }
-  }, [mix, current, queue, t])
+  }, [mix, preview, current, queue, t])
 
   if (!view && props.loading) return <div className="tempo-flow home-flow-loading" aria-busy="true" aria-label={t('Loading…')} />
   if (!view || !mix) return <button type="button" className="btn" onClick={onCreateRule}>
@@ -158,10 +186,16 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   }
   const context = (event: MouseEvent, index: number) => onTrackMenu(event, view.tracks[index], view.tracks, index, mix)
 
+  const rated = mix.kind === 'flow' ? view.tracks[view.index] : undefined
   return <>
     <FlowHero mix={view} index={view.index} motion={motion} playing={view.active && playing}
       t={t} Artwork={MixArtwork}
       choose={choose}
+      dislike={rated && <button type="button" className="tool flow-down" data-guide="flow-dislike"
+        aria-label={t('Dislike')} title={t('Dislike in My flow')} onClick={() => dislikeInFlow(rated, t)}>
+        <ThumbsDown size={19} />
+      </button>}
+      like={rated && <FlowHeart track={rated} />}
       shuffle={() => {
         const source = mix.tracks.length ? mix.tracks : view.tracks
         if (shuffle) playHomeMix(mix, source, Math.floor(Math.random() * source.length))
@@ -174,7 +208,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     />
     {panel === 'mixes' && <MixPicker {...props} selected={mix.key}
       select={key => { select(key); close() }} close={close} />}
-    {panel === 'songs' && createPortal(
+    {panel === 'songs' && mix.kind !== 'flow' && createPortal(
       <Modal open onClose={close} title={view.title} className="home-added">
         <HomeTrackRows tracks={view.tracks} mixIndex={view.active ? view.index : -1}
           onPlay={(_, index) => { choose(index); close() }}

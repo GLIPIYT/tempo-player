@@ -312,6 +312,7 @@ export interface UnifiedTrack {
   listeningPlaylistId?: number
   /** Identifies the mix that started this queue, even when two mixes share a song. */
   homeMixKey?: string
+  homeMixRank?: number
   flowEntry?: string
   flowSpacing?: number
   flowPick?: boolean

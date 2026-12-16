@@ -22,7 +22,11 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
   }
   const pool = libraryPool(data, hour)
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous)
-  const base = shuffle ? shuffleMix(fresh) : fresh
+  // One cached SoundCloud like on a new install is not a library of
+  // local music. Never pad it into eight consecutive copies.
+  const onlySavedStreams = mode >= 0 && pool.local.length > 0 && pool.local.every(track => track.source === 'soundcloud')
+  const base = onlySavedStreams && new Set(pool.local.map(track => track.externalId)).size < 4
+    ? [] : shuffle ? shuffleMix(fresh) : fresh
   // Small libraries should not cause seven consecutive database reads. Keep
   // their rotation intact, including the spacing across the batch boundary.
   if (mode !== 0 && base.length && base.length < LOOKAHEAD) {
@@ -80,11 +84,14 @@ export default function FlowBridge() {
     }
     const later = () => { timer = setTimeout(() => setRetry(value => value + 1), 30_000) }
     const refill = async () => {
-      const previous = (refresh ? queue.slice(0, index + 1) : queue).slice(-64)
+      // Keep all upcoming covers already visible on the arc when a slow
+      // provider fills in an initially local-only stream.
+      const keep = enrich ? upcoming.slice(0, 5) : []
+      const previous = (refresh ? [...queue.slice(0, index + 1), ...keep] : queue).slice(-64)
       const batch = await nextBatch(previous, mode, shuffle)
       if (!stillCurrent()) return
       if (enrich && !batch.some(entry => entry.flowPick)) return
-      if (batch.length || refresh) playerController.extendFlow(batch, refresh)
+      if (batch.length || refresh) playerController.extendFlow([...keep, ...batch], refresh)
       else later()
     }
     // Coalesce rapid wheel gestures and slider updates.

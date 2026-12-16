@@ -189,6 +189,12 @@
 .flow-more .tool { width: 38px; height: 38px; }
 .transport { gap: clamp(10px, 2cqh, 15px); }
 .transport .tool { color: #f0eef6; }
+html .tempo-flow .transport .tool.flow-down { color: #ff626c; }
+html[data-theme-mode='light'] .tempo-flow .transport .tool.flow-down { color: #cd2439; }
+html .tempo-flow .transport .tool.flow-heart[aria-pressed='true'] { color: var(--accent-strong); }
+@container (width < 380px) {
+  .tempo-flow .transport .tool:not(.primary) { width: 7.5cqw; }
+}
 .transport .primary { width: 12cqh; height: 12cqh; }
 .transport .primary svg { width: 5.2cqh; height: 5.2cqh; }
 @container (aspect-ratio < 2.2) {

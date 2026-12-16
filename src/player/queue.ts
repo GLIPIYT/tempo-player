@@ -86,6 +86,11 @@ export class QueueController {
     }
     if (this.shuffled) {
       const clamped = Math.min(Math.max(startIndex, 0), items.length - 1)
+      if (items.every(item => item.homeMixRank != null)) {
+        this.items = items.slice().sort((a, b) => a.homeMixRank! - b.homeMixRank!)
+        this.index = this.items.indexOf(items[clamped])
+        return
+      }
       const head = items[clamped]
       const rest = items.filter((_, i) => i !== clamped)
       this.items = [head, ...shuffleInto(rest, head)]

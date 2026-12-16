@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, Disc3, FolderOpen, Heart, MoreHorizontal, PencilLine, Plus, ThumbsDown, Trash2, User } from 'lucide-react'
-import { dislikeFlowTrack, restoreFlowTrack } from '../../features/home/flowFeedback'
+import { dislikeInFlow } from './dislikeInFlow'
 import { api } from '../../api/client'
 import type { Playlist, Track, UnifiedTrack } from '../../types/models'
 import { usePlayer } from '../../player'
@@ -210,15 +210,7 @@ const TrackMenu = forwardRef<TrackMenuHandle, TrackMenuProps>(function TrackMenu
 
   const dislike = () => {
     close()
-    try {
-      const key = dislikeFlowTrack(track)
-      toast.show(t('Hidden from My flow'), 'info', 5000, {
-        label: t('Undo'),
-        run: () => {
-          try { restoreFlowTrack(key) } catch { flash(t('Could not save your rating'), true) }
-        },
-      })
-    } catch { flash(t('Could not save your rating'), true) }
+    dislikeInFlow(track, t)
   }
 
   // "Gone from the library" is a deleted row plus a blacklisted path - the file on

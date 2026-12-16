@@ -1625,6 +1625,11 @@ pub fn set_taskbar_progress(
 }
 
 #[tauri::command]
+pub async fn sc_popular_tracks(query: String) -> Result<Vec<crate::soundcloud::ScTrack>, String> {
+    crate::soundcloud::popular_tracks(&query).await
+}
+
+#[tauri::command]
 pub async fn sc_search_tracks(query: String, limit: u32, offset: u32) -> Result<Vec<crate::soundcloud::ScTrack>, String> {
     crate::soundcloud::search_tracks(&query, limit, offset).await
 }

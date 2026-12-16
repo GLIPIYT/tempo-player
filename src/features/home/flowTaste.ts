@@ -120,7 +120,8 @@ const affinity = (map: Counts, key: string, prior: number) => {
   return value / (Math.abs(value) + prior)
 }
 
-export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[]) {
+export type ListeningVote = { row: FlowVote; value: number }
+export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = []) {
   const blocked = new Set<string>()
   const groups = new Map<string, string>()
   const recordings = new Map<string, FlowVote[]>()
@@ -162,6 +163,16 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     liked.add(row.key)
     learn(info, 1)
   }
+  // Don't multiply a direct vote by repeated playback. Feedback from skips
+  // adjusts relevance only, never the explicit recording exclusions.
+  const engagement = new Map<string, number>()
+  for (const { row, value } of listening) {
+    if (blocked.has(row.key) || liked.has(row.key)) continue
+    const info = voteTraits(row)
+    if (match(info.recording, row.seconds)) continue
+    learn(info, value)
+    engagement.set(row.key, value)
+  }
   function blockingKey(track: FlowInput, group?: string) {
     if (!blocked.size) return undefined
     const key = flowKey(track)
@@ -172,7 +183,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   const isBlocked = (track: FlowInput, group?: string) => !!blockingKey(track, group)
   function score(track: FlowInput) {
-    if (!blocked.size && !liked.size) return 0
+    if (!blocked.size && !liked.size && !engagement.size) return 0
     const cached = scores.get(track)
     if (cached != null) return cached
     const info = traits(track)
@@ -181,12 +192,16 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     const variant = info.versions.reduce((sum, name) => sum + affinity(versions, name, 3), 0) / Math.max(1, info.versions.length)
     const length = info.duration == null ? 0 : affinity(durations, String(info.duration), 10)
     // No single artist, duration or edit style can take over the whole feed.
-    const result = Math.max(-1.9, Math.min(1.45, artist * 1.05 + genre * .56 + variant * .9 + length * .25))
+    const result = Math.max(-1.9, Math.min(1.45, artist * 1.05 + genre * .56 + variant * .9 + length * .25 + (engagement.get(flowKey(track)) ?? 0)))
     scores.set(track, result)
     return result
   }
   const artistKey = (track: FlowInput) => traits(track).artists[0] ?? ''
-  return { isBlocked, blockingKey, score, artistKey, liked, blocked }
+  function seedStrength(track: FlowInput) {
+    const key = flowKey(track)
+    return liked.has(key) ? 1 : engagement.get(key) ?? 0
+  }
+  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

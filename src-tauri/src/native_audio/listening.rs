@@ -316,11 +316,11 @@ pub struct ListeningWriter {
 }
 
 impl ListeningWriter {
-    pub fn new(db: std::sync::Arc<Db>) -> Result<Self, String> {
+    pub fn new(db: std::sync::Arc<Db>, app: tauri::AppHandle) -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("tempo-native-listening".into())
-            .spawn(move || run_writer(db, receiver))
+            .spawn(move || run_writer(db, receiver, app))
             .map_err(|error| format!("could not start native listening writer: {error}"))?;
         Ok(Self {
             sender: Some(sender),
@@ -361,11 +361,13 @@ impl Drop for ListeningWriter {
     }
 }
 
-fn run_writer(db: std::sync::Arc<Db>, receiver: Receiver<WriterMessage>) {
+fn run_writer(db: std::sync::Arc<Db>, receiver: Receiver<WriterMessage>, app: tauri::AppHandle) {
+    use tauri::Emitter;
     let mut last_error = None;
     while let Ok(message) = receiver.recv() {
         match message {
             WriterMessage::Record(event) => {
+                let completed = event.finished.then(|| event.clone());
                 if let Err(error) = recommendation_store::record(&db, event) {
                     // A queued checkpoint can cross the user's clear-history
                     // boundary before the actor receives its generation event.
@@ -374,6 +376,8 @@ fn run_writer(db: std::sync::Arc<Db>, receiver: Receiver<WriterMessage>) {
                         eprintln!("[tempo native audio] listening history write failed: {error}");
                         last_error = Some(error);
                     }
+                } else if let Some(event) = completed {
+                    let _ = app.emit_to("main", "native-audio://listened", event);
                 }
             }
             WriterMessage::Flush(ack) => {

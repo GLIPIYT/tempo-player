@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
-import { buildFlowTaste, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
+import type { ListeningEvent } from '../recommendations/types'
+import { buildFlowTaste, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
 
 const STORAGE = 'tempo.flow.feedback.v1'
 type MetadataHint = Pick<FlowVote, 'genre' | 'aliases'>
@@ -29,7 +30,10 @@ const saved = read()
 const hints = new Map(saved.hints)
 const likes = new Map<number, FlowVote>()
 let dislikes = saved.dislikes
-let taste = buildFlowTaste(likes.values(), dislikes)
+const listening = new Map<string, ListeningVote & { at: number }>()
+let historyGeneration = -1
+let discardedBefore = 0
+let taste = buildFlowTaste(likes.values(), dislikes, listening.values())
 const listeners = new Set<() => void>()
 function subscribe(notify: () => void) {
   listeners.add(notify)
@@ -40,9 +44,59 @@ export const useFlowTaste = () => useSyncExternalStore(subscribe, getFlowTaste)
 export const useFlowDislikes = () => useSyncExternalStore(subscribe, () => dislikes)
 
 function publish() {
-  taste = buildFlowTaste(likes.values(), dislikes)
+  taste = buildFlowTaste(likes.values(), dislikes, listening.values())
   for (const listener of listeners) listener()
 }
+export function resetFlowListening() {
+  historyGeneration++
+  discardedBefore = 0
+  listening.clear()
+  publish()
+}
+
+// Rehydrate from Tempo's existing listening log and update only at session
+// boundaries. The last qualified session wins, including after a replay.
+export function learnFlowListening(events: readonly ListeningEvent[]) {
+  const now = Date.now()
+  let changed = false
+  for (const event of events) {
+    if (!event.finished || event.generation < historyGeneration) continue
+    if (event.generation > historyGeneration) {
+      historyGeneration = event.generation
+      discardedBefore = 0
+      listening.clear()
+      changed = true
+    }
+    const at = event.startedAt
+    const duration = event.durationSec ?? event.track.durationSec ?? 0
+    const skipped = event.endReason === 'next' || event.endReason === 'select'
+    if ((!skipped && event.endReason !== 'end') || event.elapsedSec < 1.5 || duration < 20
+      || !Number.isFinite(event.coveredSec) || now - at > 60 * 86400000) continue
+    const key = event.trackKey
+    const prior = listening.get(key)
+    if (at <= discardedBefore || (prior && prior.at >= at)) continue
+    // Unique source seconds exclude seeking, waiting and replayed fragments.
+    const share = Math.min(1, event.coveredSec / duration)
+    const weight = share >= .65 ? .12 + .28 * ((share - .65) / .35)
+      : skipped && share < .45 ? -.48 * (1 - share / .45) : 0
+    if (!weight) continue
+    const track = event.track
+    const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '),
+      seconds: duration, genre: track.traits?.genre ?? null }
+    const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
+    listening.set(key, { row, value, at })
+    changed = true
+  }
+  if (!changed) return
+  if (listening.size > 300) {
+    for (const [key, entry] of [...listening].sort((a, b) => b[1].at - a[1].at).slice(300)) {
+      discardedBefore = Math.max(discardedBefore, entry.at)
+      listening.delete(key)
+    }
+  }
+  publish()
+}
+
 function save(next: FlowVote[]) {
   localStorage.setItem(STORAGE, JSON.stringify({ dislikes: next, hints: [...hints] }))
   dislikes = next

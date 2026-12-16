@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-use image::{DynamicImage, ImageFormat, ImageReader, Limits};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits};
 use sha2::{Digest, Sha256};
 use tauri::State;
 use tokio::sync::Semaphore;
@@ -134,14 +135,16 @@ fn generate_thumbnail(
     source_key.update(metadata.len().to_le_bytes());
     source_key.update(modified_nanos.to_le_bytes());
     let source_key = format!("{:x}", source_key.finalize());
-    let thumbnail_path = covers_dir.join(format!("{CACHE_PREFIX}{source_key}-{size}.png"));
-    if cached_thumbnail_is_ready(&thumbnail_path) {
-        return Some(thumbnail_path);
+    let jpeg_path = covers_dir.join(format!("{CACHE_PREFIX}{source_key}-{size}.jpg"));
+    let png_path = covers_dir.join(format!("{CACHE_PREFIX}{source_key}-{size}.png"));
+    // Keep serving older PNG derivatives without opening the source again.
+    for path in [&jpeg_path, &png_path] {
+        if cached_thumbnail_is_ready(path) {
+            return Some(path.clone());
+        }
     }
-    // A damaged cache entry can be replaced. The versioned metadata key makes
-    // this the derivative owned by this command for this source state.
-    if thumbnail_path.exists() {
-        fs::remove_file(&thumbnail_path).ok()?;
+    for path in [&jpeg_path, &png_path] {
+        remove_cached_file(path);
     }
 
     // A path+metadata cache hit avoids opening or decoding the source again.
@@ -158,11 +161,21 @@ fn generate_thumbnail(
     }
 
     let thumbnail = decode_thumbnail(&bytes, size)?;
+    // JPEG is quicker to encode for opaque artwork. Preserve alpha in PNGs.
+    let thumbnail_path = if has_transparency(&thumbnail) {
+        png_path
+    } else {
+        jpeg_path
+    };
     write_thumbnail_atomically(thumbnail, &thumbnail_path, covers_dir, reservation)?;
-    cached_thumbnail_is_ready(&thumbnail_path).then_some(thumbnail_path)
+    Some(thumbnail_path)
 }
 
 fn decode_thumbnail(bytes: &[u8], size: u32) -> Option<DynamicImage> {
+    Some(decode_image(bytes)?.thumbnail(size, size))
+}
+
+fn decode_image(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -172,8 +185,7 @@ fn decode_thumbnail(bytes: &[u8], size: u32) -> Option<DynamicImage> {
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
 
-    let image = reader.decode().ok()?;
-    Some(image.thumbnail(size, size))
+    reader.decode().ok()
 }
 
 // Keep the provider URL in the library for full-size views. A local derivative
@@ -199,12 +211,16 @@ async fn youtube_artwork_path(
         return None;
     }
     let hash = Sha256::digest(video_id.as_bytes());
-    let path = dir.join(format!("{CACHE_PREFIX}yt-{hash:x}.png"));
+    let path = dir.join(format!("{CACHE_PREFIX}yt-{hash:x}.jpg"));
+    let legacy_path = dir.join(format!("{CACHE_PREFIX}yt-{hash:x}.png"));
     let lookup = path.clone();
+    let legacy_lookup = legacy_path.clone();
     let id = video_id.clone();
     let (cached, original) = tauri::async_runtime::spawn_blocking(move || {
-        if cached_thumbnail_is_ready(&lookup) { return (true, None); }
-        if !online { return (false, None); }
+        for candidate in [lookup, legacy_lookup] {
+            if cached_thumbnail_is_ready(&candidate) { return (Some(candidate), None); }
+        }
+        if !online { return (None, None); }
         // Only saved tracks are cached. Never accept arbitrary URLs from a webview.
         let url = db.with_conn(|conn| {
             conn.query_row(
@@ -212,9 +228,9 @@ async fn youtube_artwork_path(
                 [id], |row| row.get::<_, String>(0),
             ).map_err(|e| e.to_string())
         }).ok();
-        (false, url)
+        (None, url)
     }).await.ok()?;
-    if cached { return Some(path.to_string_lossy().into_owned()); }
+    if let Some(cached) = cached { return Some(cached.to_string_lossy().into_owned()); }
     let original = original?;
     // Drop stale misses after a fast scroll instead of queuing an entire
     // library behind a slow CDN. The webview has its own fallback sources.
@@ -237,16 +253,50 @@ async fn youtube_artwork_path(
         },
         None => fetch_youtube_image(&fallback).await?,
     };
-    let permit = THUMBNAIL_SLOT.get_or_init(|| Arc::new(Semaphore::new(1))).clone().acquire_owned().await.ok()?;
     drop(network);
+    let permit = THUMBNAIL_SLOT.get_or_init(|| Arc::new(Semaphore::new(1))).clone().acquire_owned().await.ok()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
         if !cached_thumbnail_is_ready(&path) {
-            let image = decode_thumbnail(&bytes, 512)?;
-            write_thumbnail_atomically(image, &path, &dir, reservation)?;
+            // Another request may have completed while this one was fetching.
+            if cached_thumbnail_is_ready(&legacy_path) {
+                return Some(legacy_path.to_string_lossy().into_owned());
+            }
+            remove_cached_file(&path);
+            remove_cached_file(&legacy_path);
+            let image = decode_image(&bytes)?;
+            let (width, height) = image.dimensions();
+            let image = if width > 512 || height > 512 {
+                image.thumbnail(512, 512)
+            } else {
+                image
+            };
+            let crop = youtube_square_crop(&image);
+            let destination = if has_transparency(&image) { &legacy_path } else { &path };
+            // Reuse a suitable JPEG response without a second lossy encode.
+            if crop.is_none() && width <= 512 && height <= 512
+                && image::guess_format(&bytes).ok() == Some(ImageFormat::Jpeg)
+            {
+                write_cache_bytes_atomically(&bytes, destination, &dir, reservation)?;
+            } else {
+                let image = match crop {
+                    Some((x, y, side)) => image.crop_imm(x, y, side, side),
+                    None => image,
+                };
+                write_thumbnail_atomically(image, destination, &dir, reservation)?;
+            }
+            return Some(destination.to_string_lossy().into_owned());
         }
         Some(path.to_string_lossy().into_owned())
     }).await.ok()?
+}
+
+fn has_transparency(image: &DynamicImage) -> bool {
+    match image {
+        DynamicImage::ImageRgba8(pixels) => pixels.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 255),
+        DynamicImage::ImageLumaA8(pixels) => pixels.as_raw().chunks_exact(2).any(|pixel| pixel[1] != 255),
+        _ => image.color().has_alpha(),
+    }
 }
 
 async fn fetch_youtube_image(url: &str) -> Option<Vec<u8>> {
@@ -264,6 +314,85 @@ async fn fetch_youtube_image(url: &str) -> Option<Vec<u8>> {
         bytes.extend_from_slice(&chunk);
     }
     Some(bytes)
+}
+
+// Some YouTube frames contain a square cover inside black horizontal bars
+// and a colored surround. Crop only when both horizontal bars and both
+// vertical seams support the same centered square.
+fn youtube_square_crop(image: &DynamicImage) -> Option<(u32, u32, u32)> {
+    let (width, height) = image.dimensions();
+    if height < 48 || width <= height {
+        return None;
+    }
+
+    let limit = height / 5;
+    let mut top = 0;
+    while top < limit && dark_uniform_row(image, top) {
+        top += 1;
+    }
+    let mut bottom = 0;
+    while bottom < limit && dark_uniform_row(image, height - 1 - bottom) {
+        bottom += 1;
+    }
+    if top == limit || bottom == limit || top.min(bottom) < (height / 25).max(2)
+        || top.abs_diff(bottom) > (height / 40).max(2)
+    {
+        return None;
+    }
+
+    let bar = (top + bottom) / 2;
+    let side = height - 2 * bar;
+    let left = (width - side) / 2;
+    let right = left + side;
+    if left < 8 || right + 6 >= width || left < width / 12 {
+        return None;
+    }
+
+    let mut left_seams = 0;
+    let mut right_seams = 0;
+    const SAMPLES: u32 = 24;
+    for sample in 0..SAMPLES {
+        let y = bar + side * (sample * 8 + 4) / (SAMPLES * 8);
+        let left_edge = pixel_distance(image, left - 1, left + 1, y);
+        let left_surround = pixel_distance(image, left - 5, left - 3, y);
+        let right_edge = pixel_distance(image, right - 2, right + 1, y);
+        let right_surround = pixel_distance(image, right + 3, right + 5, y);
+        if left_edge >= 24 && left_edge >= left_surround * 2 + 8 {
+            left_seams += 1;
+        }
+        if right_edge >= 24 && right_edge >= right_surround * 2 + 8 {
+            right_seams += 1;
+        }
+    }
+    if left_seams < SAMPLES / 2 || right_seams < SAMPLES / 2 {
+        return None;
+    }
+    Some((left, bar, side))
+}
+
+fn dark_uniform_row(image: &DynamicImage, y: u32) -> bool {
+    let width = image.width();
+    let mut low = u32::MAX;
+    let mut high = 0;
+    let mut total = 0;
+    const SAMPLES: u32 = 32;
+    for sample in 0..SAMPLES {
+        let x = width * (sample * 2 + 1) / (SAMPLES * 2);
+        let pixel = image.get_pixel(x, y).0;
+        let brightness = (u32::from(pixel[0]) * 3 + u32::from(pixel[1]) * 6
+            + u32::from(pixel[2])) / 10;
+        low = low.min(brightness);
+        high = high.max(brightness);
+        total += brightness;
+    }
+    total / SAMPLES <= 48 && high - low <= 18
+}
+
+fn pixel_distance(image: &DynamicImage, first_x: u32, second_x: u32, y: u32) -> u32 {
+    let first = image.get_pixel(first_x, y).0;
+    let second = image.get_pixel(second_x, y).0;
+    (u32::from(first[0].abs_diff(second[0])) + u32::from(first[1].abs_diff(second[1]))
+        + u32::from(first[2].abs_diff(second[2]))) / 3
 }
 
 fn canonical_source(
@@ -294,30 +423,50 @@ fn cached_thumbnail_is_ready(path: &Path) -> bool {
         return false;
     }
 
-    let mut signature = [0u8; 8];
-    File::open(path)
-        .and_then(|mut file| file.read_exact(&mut signature))
-        .is_ok()
-        && signature == *b"\x89PNG\r\n\x1a\n"
+    if path.extension().is_some_and(|extension| extension == "jpg") {
+        let mut signature = [0u8; 3];
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut signature))
+            .is_ok() && signature == [0xff, 0xd8, 0xff]
+    } else {
+        let mut signature = [0u8; 8];
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut signature))
+            .is_ok() && signature == *b"\x89PNG\r\n\x1a\n"
+    }
 }
 
 fn write_thumbnail_atomically(
     thumbnail: DynamicImage,
     destination: &Path,
     cache_dir: &Path,
+    reservation: CacheReservation,
+) -> Option<()> {
+    let mut bytes = Vec::new();
+    if destination.extension().is_some_and(|extension| extension == "jpg") {
+        JpegEncoder::new_with_quality(&mut bytes, 86)
+            .encode_image(&thumbnail.into_rgb8()).ok()?;
+    } else {
+        thumbnail.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png).ok()?;
+    }
+    write_cache_bytes_atomically(&bytes, destination, cache_dir, reservation)
+}
+
+fn write_cache_bytes_atomically(
+    bytes: &[u8],
+    destination: &Path,
+    cache_dir: &Path,
     mut reservation: CacheReservation,
 ) -> Option<()> {
-    let mut encoded = Cursor::new(Vec::new());
-    thumbnail.write_to(&mut encoded, ImageFormat::Png).ok()?;
-    let bytes = encoded.into_inner();
     if bytes.is_empty() || bytes.len() > MAX_THUMBNAIL_BYTES {
         return None;
     }
     reservation.set_bytes(bytes.len() as u64)?;
 
     let mut temporary = tempfile::NamedTempFile::new_in(cache_dir).ok()?;
-    temporary.write_all(&bytes).ok()?;
-    temporary.as_file().sync_all().ok()?;
+    temporary.write_all(bytes).ok()?;
+    // Cache files can be regenerated. Atomic publication prevents readers
+    // from seeing a partial file without forcing a disk flush per thumbnail.
 
     match temporary.persist_noclobber(destination) {
         Ok(_) => {
@@ -326,6 +475,19 @@ fn write_thumbnail_atomically(
         }
         Err(_) if cached_thumbnail_is_ready(destination) => Some(()),
         Err(_) => None,
+    }
+}
+
+fn remove_cached_file(path: &Path) {
+    let usage_lock = CACHE_USAGE.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut usage_map) = usage_lock.lock() else { return; };
+    let Ok(metadata) = fs::metadata(path) else { return; };
+    if !metadata.is_file() || fs::remove_file(path).is_err() {
+        return;
+    }
+    if let Some(entry) = path.parent().and_then(|directory| usage_map.get_mut(directory)) {
+        entry.files = entry.files.saturating_sub(1);
+        entry.bytes = entry.bytes.saturating_sub(metadata.len());
     }
 }
 

@@ -427,6 +427,23 @@ pub async fn search_tracks(query: &str, limit: u32, offset: u32) -> Result<Vec<S
     collection_map("/search/tracks", Some(query), limit, offset, map_track).await
 }
 
+/// Cold start only. Rank public results by their actual play counts. This
+/// isn't a global chart, and a client can omit counts for individual tracks.
+pub async fn popular_tracks(query: &str) -> Result<Vec<ScTrack>, String> {
+    let mut tracks = collection_map("/search/tracks", Some(query), 60, 0, |item| {
+        let track = map_track(item)?;
+        if !(track.has_progressive || track.has_hls)
+            || !(45_000..=540_000).contains(&track.duration_ms) {
+            return None;
+        }
+        let plays = item.get("playback_count").and_then(Value::as_u64).unwrap_or(0);
+        let likes = item.get("likes_count").and_then(Value::as_u64).unwrap_or(0);
+        Some(((plays, likes), track))
+    }).await?;
+    tracks.sort_by_key(|row| std::cmp::Reverse(row.0));
+    Ok(tracks.into_iter().take(32).map(|(_, track)| track).collect())
+}
+
 pub async fn search_playlists(query: &str, limit: u32, offset: u32) -> Result<Vec<ScPlaylist>, String> {
     collection_map("/search/playlists", Some(query), limit, offset, map_playlist).await
 }

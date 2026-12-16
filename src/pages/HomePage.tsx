@@ -202,7 +202,7 @@ export default function HomePage() {
             onReorder={keys => saveMixOrder(mergeMixOrder(allMixes.map(mix => mix.key), keys))}
             onCreateRule={() => setEditingRule('new')}
             motion
-            loading={!home.foregroundReady}
+            loading={!home.foregroundReady || home.flow === undefined}
             onTrackMenu={(event, track, tracks, index, mix) => {
               event.preventDefault()
               event.stopPropagation()

@@ -14,7 +14,22 @@ export function selectMixTrack(mix: HourMix, tracks: Track[], index: number) {
   if (!track) return
   // The wheel omits manual additions. Its index can differ from both the
   // original mix order and the actual queue, especially with shuffle enabled.
-  const position = mixQueueIndex(playerController.getSnapshot().queue, mix.key, track)
-  if (position >= 0) playerController.playQueueIndex(position)
-  else playHomeMix(mix, tracks, index)
+  const snapshot = playerController.getSnapshot()
+  const position = snapshot.currentTrack?.homeMixKey === mix.key
+    ? mixQueueIndex(snapshot.queue, mix.key, track) : -1
+  if (position >= 0) { playerController.playQueueIndex(position); return }
+  // With global shuffle enabled the preview has already been shuffled.
+  // Send its permutation along with the canonical tracks so the first press
+  // doesn't randomize the arc twice. Toggling shuffle off restores the mix.
+  if (snapshot.shuffle && tracks.length === mix.tracks.length) {
+    const order = new Map(tracks.map((entry, rank) => [entry, rank]))
+    const original = mix.tracks.indexOf(track)
+    if (original >= 0 && mix.tracks.every(item => order.has(item))) {
+      const entries = mixTracksToUnified(mix.tracks, mix.key)
+      entries.forEach((entry, i) => { entry.homeMixRank = order.get(mix.tracks[i]) })
+      playerController.playTracks(entries, original)
+      return
+    }
+  }
+  playHomeMix(mix, tracks, index)
 }
