@@ -6,11 +6,13 @@ import Modal from '../common/Modal'
 import { toast } from '../common/Toast'
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
+import { useSettingTarget } from './SettingsSection'
 import { CommitSlider, SettingsSwitch } from './SettingsControls'
 
 export default function FlowSwitch() {
   const { settings, update } = useSettings()
   const t = useT()
+  const target = useSettingTarget()
   const enabled = settings.soundcloud.mixSoundCloudIntoFlow
   const excluded = useFlowDislikes()
   const [managing, setManaging] = useState(false)
@@ -21,12 +23,12 @@ export default function FlowSwitch() {
       <SettingsSwitch label={label} checked={enabled}
         onClick={() => update({ soundcloud: { mixSoundCloudIntoFlow: !enabled } })} />
     </div>
-    {enabled && <CommitSlider label={t('Library tracks per SoundCloud pick')}
+    {(enabled || target?.field === 'Library tracks per SoundCloud pick') && <CommitSlider label={t('Library tracks per SoundCloud pick')}
       min={0} max={10} step={1} value={settings.soundcloud.flowLocalTracks}
       format={value => String(value)}
       onCommit={flowLocalTracks => update({ soundcloud: { flowLocalTracks } })} />}
     <div className="set-note">{enabled && t('At zero, only SoundCloud tracks play.') + ' '}{t('Offline, My flow plays music saved on this computer.')}</div>
-    {excluded.length > 0 && <button type="button" className="btn btn-ghost flow-excluded-open" onClick={() => setManaging(true)}>
+    {excluded.length > 0 && <button type="button" data-setting="Excluded from My flow" className="btn btn-ghost flow-excluded-open" onClick={() => setManaging(true)}>
       <ThumbsDown size={14} />{t('Excluded from My flow')} · {excluded.length}
     </button>}
     {managing && excluded.length > 0 && createPortal(

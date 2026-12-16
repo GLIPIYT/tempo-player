@@ -98,13 +98,13 @@ export default function FlowHero({ like, dislike, mix, index, motion, playing, c
           <Layers3 size={17} /><span>{t('Mixes')}</span><ChevronDown size={14} />
         </button>
         <div className="transport">
-          {size > 1 && <Icon label={t('Previous track')} onClick={() => choose(index - 1)}><SkipBack fill="currentColor" size={19} /></Icon>}
           {dislike}
+          {size > 1 && <Icon label={t('Previous track')} onClick={() => choose(index - 1)}><SkipBack fill="currentColor" size={19} /></Icon>}
           {size > 0 && <Icon className="primary" label={playLabel} onClick={() => choose(index)}>
             {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
           </Icon>}
-          {like}
           {size > 1 && <Icon label={t('Next track')} onClick={() => choose(index + 1)}><SkipForward fill="currentColor" size={19} /></Icon>}
+          {like}
         </div>
         <div className="flow-more">
           {size > 1 && <Icon label={t('Shuffle')} onClick={shuffle}><Shuffle size={17} /></Icon>}

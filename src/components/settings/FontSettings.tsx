@@ -4,6 +4,7 @@ import { ChevronDown, FolderOpen } from 'lucide-react'
 import { api } from '../../api/client'
 import { resolveLang, useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
+import { useSettingTarget } from './SettingsSection'
 import { CommitSlider, Segmented } from './SettingsControls'
 
 type FontMode = 'default' | 'system' | 'file'
@@ -174,11 +175,14 @@ export default function FontSettings() {
   const [sysFonts, setSysFonts] = useState<string[] | null>(() => localFontsCache)
   const [fontBusy, setFontBusy] = useState(false)
 
+  const target = useSettingTarget()
+  const showSystem = target?.field === 'Installed fonts' || target?.field === 'Custom CSS stack'
   const fontMode: FontMode =
     settings.font.importedPath !== null ? 'file' : settings.font.family !== null ? 'system' : 'default'
 
+  const systemVisible = fontMode === 'system' || showSystem
   useEffect(() => {
-    if (fontMode !== 'system' || sysFonts !== null) return
+    if (!systemVisible || sysFonts !== null) return
     if (localFontsCache !== null) {
       setSysFonts(localFontsCache)
       return
@@ -207,19 +211,19 @@ export default function FontSettings() {
     return () => {
       cancelled = true
     }
-  }, [fontMode, sysFonts])
+  }, [systemVisible, sysFonts])
 
   const needCyrillic = resolveLang(settings.lang) === 'ru'
 
   const fontData = useMemo<{ fonts: string[] | null; hidden: number }>(() => {
-    if (fontMode !== 'system' || sysFonts === null) return { fonts: null, hidden: 0 }
+    if (!systemVisible || sysFonts === null) return { fonts: null, hidden: 0 }
     const script: GlyphScript = needCyrillic ? 'cyrillic' : 'latin'
     const kept = sysFonts.filter((f) => supportsGlyphs(f, script))
     const hidden = sysFonts.length - kept.length
     const current = settings.font.family
     const list = current !== null && !kept.includes(current) ? [current, ...kept] : kept
     return { fonts: list.length > 0 ? list : FALLBACK_FONTS, hidden }
-  }, [fontMode, sysFonts, needCyrillic, settings.font.family])
+  }, [systemVisible, sysFonts, needCyrillic, settings.font.family])
 
   const setFontMode = (mode: FontMode) => {
     if (mode === 'default') update({ font: { family: null, importedPath: null } })
@@ -257,7 +261,7 @@ export default function FontSettings() {
           onChange={setFontMode}
         />
       </div>
-      {fontMode === 'system' ? (
+      {systemVisible ? (
         <>
           <div className="set-row">
             <span className="set-row-label">{t('Installed fonts')}</span>
@@ -287,7 +291,7 @@ export default function FontSettings() {
           </div>
         </>
       ) : null}
-      {fontMode === 'file' ? (
+      {fontMode === 'file' || target?.field === 'Import font file' ? (
         <div className="set-row">
           <span className="set-row-stack">
             <span className="set-row-label">

@@ -2,7 +2,7 @@ import { Disc3 } from 'lucide-react'
 import { useSettings } from '../../state/settings'
 import { useT } from '../../i18n'
 import { Segmented, SettingsSwitch, SliderRow } from './SettingsControls'
-import { SettingsSection } from './SettingsSection'
+import { SettingsSection, useSettingTarget } from './SettingsSection'
 import LyricsProgressColorPicker from './LyricsProgressColorPicker'
 import './playerAppearance.css'
 
@@ -35,6 +35,8 @@ export function VinylSettings() {
     update,
   } = useSettings()
   const t = useT()
+  const hit = useSettingTarget()
+  const field = hit?.cards[0] === t('Lyrics artwork') ? hit.field : null
   const toggle = (key: 'enabled' | 'ring' | 'theme' | 'gradient', label: string) => (
     <div className="set-row">
       <span className="set-row-label">{t(label)}</span>
@@ -44,10 +46,10 @@ export function VinylSettings() {
   return (
     <SettingsSection defaultOpen title={t('Lyrics artwork')} icon={Disc3}>
       {toggle('enabled', 'Vinyl record')}
-      {d.enabled && (
+      {(d.enabled || (field && field !== 'Vinyl record')) && (
         <>
           {toggle('ring', 'Cover visualizer')}
-          {d.ring && (
+          {(d.ring || (field && field !== 'Vinyl record' && field !== 'Cover visualizer')) && (
             <>
               <div className="set-row">
                 <span className="set-row-label">{t('Style')}</span>
@@ -81,8 +83,8 @@ export function VinylSettings() {
               />
               {toggle('theme', 'Use theme color')}
               {toggle('gradient', 'Frequency gradient')}
-              {!d.theme && (
-                <div className="set-row">
+              {(!d.theme || field === 'Color') && (
+                <div className="set-row" data-setting="Color">
                   <span className="set-row-label">{t(d.gradient ? 'Low to high frequencies' : 'Color')}</span>
                   <div className="disc-palette">
                     <LyricsProgressColorPicker value={d.first} onCommit={(first) => update({ disc: { first } })} />

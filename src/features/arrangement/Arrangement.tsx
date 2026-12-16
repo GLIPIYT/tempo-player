@@ -44,6 +44,7 @@ import {
 } from 'lucide-react'
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
+import { useSettingTarget } from '../../components/settings/SettingsSection'
 import { Segmented } from '../../components/settings/SettingsControls'
 import {
   defaultLayout,
@@ -126,6 +127,12 @@ export default function Arrangement() {
     update,
   } = useSettings()
   const [section, select] = useState<keyof typeof sections>('player')
+  const hit = useSettingTarget()
+  useEffect(() => {
+    if (hit?.field === 'Sidebar') select('sidebar')
+    if (hit?.field === 'Player') select('player')
+    if (hit?.field === 'Context menus') select('menu')
+  }, [hit])
   const [target, pick] = useState<Target>('song')
   const t = useT()
   const groups: Group[] =

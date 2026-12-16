@@ -4,7 +4,7 @@ import {
   Search, SlidersHorizontal, Volume2, X,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
-import { searchSettings } from './settingsSearch'
+import { searchSettings, type SettingHit } from './settingsSearch'
 import { useT } from '../../i18n'
 
 export const SETTINGS_NAV = [
@@ -51,29 +51,47 @@ export const SETTINGS_NAV = [
 export type SettingsArea = (typeof SETTINGS_NAV)[number]['id']
 export type SettingsSectionId = (typeof SETTINGS_NAV)[number]['sections'][number]['id']
 
-export function SettingsNavigation({ area, expanded, section, onArea, onSection }: {
+export function SettingsNavigation({ area, expanded, section, onArea, onSection, onSearchChange }: {
   area: SettingsArea
   expanded: boolean
   section: SettingsSectionId | null
   onArea: (area: SettingsArea) => void
-  onSection: (section: SettingsSectionId, focusHeading: boolean) => void
+  onSection: (section: SettingsSectionId, focusHeading: boolean, match?: SettingHit) => void
+  onSearchChange: () => void
 }) {
   const t = useT()
   const [query, setQuery] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const hits = useMemo(() => searchSettings(query, t, SETTINGS_NAV), [query, t])
-  const clear = () => { setQuery(''); input.current?.focus() }
+  const cursor = useRef<{ section: SettingsSectionId; index: number } | null>(null)
+  const change = (text: string) => {
+    cursor.current = null
+    setQuery(text)
+    onSearchChange()
+  }
+  const clear = () => { change(''); input.current?.focus() }
+  const visit = (id: SettingsSectionId, keyboard: boolean) => {
+    const matches = hits?.get(id)
+    if (!matches?.length) {
+      cursor.current = null
+      onSection(id, keyboard)
+      return
+    }
+    const index = cursor.current?.section === id ? (cursor.current.index + 1) % matches.length : 0
+    cursor.current = { section: id, index }
+    onSection(id, keyboard, matches[index])
+  }
   return <>
     <div className="settings-search">
       <Search size={14} aria-hidden="true" />
       <input ref={input} type="text" value={query} autoComplete="off" spellCheck={false}
         placeholder={t('Search')} aria-label={t('Search settings')}
-        onChange={event => setQuery(event.target.value)}
+        onChange={event => change(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Escape' && query) { event.stopPropagation(); clear() }
           if (event.key === 'Enter' && hits?.size && !event.nativeEvent.isComposing) {
             const first = hits.keys().next().value
-            if (first) onSection(first, true)
+            if (first) visit(first, true)
           }
         }} />
       {query && <button type="button" aria-label={t('Clear search')} onClick={clear}><X size={14} /></button>}
@@ -89,8 +107,8 @@ export function SettingsNavigation({ area, expanded, section, onArea, onSection 
             <button type="button" className={area === id ? 'set-nav-item is-active' : 'set-nav-item'}
               data-match={count > 0 || undefined}
               onClick={() => {
-                if (first) onSection(first.id, false)
-                else { if (hits) setQuery(''); onArea(id) }
+                if (first) visit(first.id, false)
+                else { if (hits) change(''); onArea(id) }
               }} aria-expanded={open}
               aria-controls={`settings-nav-${id}`}>
               <Icon size={16} aria-hidden="true" />
@@ -105,10 +123,10 @@ export function SettingsNavigation({ area, expanded, section, onArea, onSection 
                   {sections.map((item) => (
                     <button key={item.id} type="button" className="set-nav-child"
                       data-match={hits?.has(item.id) || undefined}
-                      title={hits?.get(item.id)?.join(' · ')}
+                      title={hits?.get(item.id)?.map(hit => hit.label).join(' · ')}
                       aria-current={section === item.id ? 'location' : undefined}
                       aria-controls={`settings-section-${item.id}`}
-                      onClick={event => onSection(item.id, event.detail === 0)}>
+                      onClick={event => visit(item.id, event.detail === 0)}>
                       <span>{t(item.label)}</span>
                       {hits?.has(item.id) && <b className="settings-hits">{hits.get(item.id)?.length}</b>}
                     </button>

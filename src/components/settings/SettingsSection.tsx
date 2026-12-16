@@ -1,5 +1,9 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import type { SettingHit } from './settingsSearch'
 import { ChevronRight, type LucideIcon } from 'lucide-react'
+
+export const SettingTarget = createContext<SettingHit | null>(null)
+export const useSettingTarget = () => useContext(SettingTarget)
 
 const OpenSections = createContext<Map<string, boolean> | null>(null)
 const DISCLOSURE_MS = 240
@@ -18,9 +22,10 @@ export function SettingsSection({ id, title, desc, icon: Icon, defaultOpen = fal
   defaultOpen?: boolean
   children: ReactNode
 }) {
+  const target = useSettingTarget()
   const remembered = useContext(OpenSections)
   const key = id ?? title
-  const [phase, setPhase] = useState<DisclosurePhase>(() => (remembered?.get(key) ?? defaultOpen) ? 'open' : 'closed')
+  const [phase, setPhase] = useState<DisclosurePhase>(() => (target?.cards.includes(title) || (remembered?.get(key) ?? defaultOpen)) ? 'open' : 'closed')
   const open = phase === 'opening' || phase === 'open'
   const moving = phase === 'opening' || phase === 'closing'
   const panelId = useId()
@@ -37,6 +42,15 @@ export function SettingsSection({ id, title, desc, icon: Icon, defaultOpen = fal
     return () => window.clearTimeout(timer)
   }, [moving, open])
 
+  // A new search jump may reopen a card the user previously collapsed.
+  // Leave the disclosure under manual control after that one jump.
+  useLayoutEffect(() => {
+    if (!target?.cards.includes(title)) return
+    remembered?.set(key, true)
+    const instant = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    setPhase(current => current === 'open' || current === 'opening' ? current : instant ? 'open' : 'opening')
+  }, [target, title, remembered, key])
+
   const toggle = () => {
     const next = !open
     const instant = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -45,7 +59,7 @@ export function SettingsSection({ id, title, desc, icon: Icon, defaultOpen = fal
   }
 
   return (
-    <div className="set-card set-disclosure">
+    <div className="set-card set-disclosure" data-settings-card={title}>
       <button type="button" className="set-disclosure-summary" aria-expanded={open} aria-controls={panelId} onClick={toggle}>
         {Icon ? <Icon size={16} aria-hidden="true" /> : null}
         <span className="set-card-title">{title}</span>

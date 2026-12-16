@@ -3,7 +3,7 @@ import { useT } from '../../i18n'
 import { clampMiniShowMs, useSettings, type AppSettings } from '../../state/settings'
 import LyricsProgressColorPicker from './LyricsProgressColorPicker'
 import { CommitSlider, Segmented, SettingsSwitch, SliderRow } from './SettingsControls'
-import { SettingsSection } from './SettingsSection'
+import { SettingsSection, useSettingTarget } from './SettingsSection'
 
 const positions = [
   'Top left', 'Below mini player', 'Top right',
@@ -27,18 +27,21 @@ function Toggle({ label, checked, onChange }: {
 export default function MiniPlayerSettings() {
   const { settings: { miniPlayer: m }, update } = useSettings()
   const t = useT()
+  const hit = useSettingTarget()
+  const target = hit?.cards[0] === t('Mini player') ? hit : null
+  const showLyrics = target?.cards.length === 2 && target.cards[1] !== t('Mini player visibility')
   const set = (miniPlayer: Partial<AppSettings['miniPlayer']>) => update({ miniPlayer })
   return (
     <SettingsSection title={t('Mini player')} desc={t('Always-on-top playback controls.')}>
       <Toggle label={t('Floating mini player')} checked={m.enabled} onChange={enabled => set({ enabled })} />
-      {m.enabled && (
+      {(m.enabled || (target && target.field !== 'Floating mini player')) && (
         <>
           <SettingsSection id="mini-visibility" title={t('Mini player visibility')} icon={PictureInPicture2}>
             <Toggle label={t('Always show the expand button')} checked={m.alwaysShowButton}
               onChange={alwaysShowButton => set({ alwaysShowButton })} />
             <Toggle label={t('Show it when the track changes')} checked={m.autoShowOnTrackChange}
               onChange={autoShowOnTrackChange => set({ autoShowOnTrackChange })} />
-            {m.autoShowOnTrackChange && (
+            {(m.autoShowOnTrackChange || target?.field === 'Stay open for' || target?.field === 'Show "Now playing" when it opens') && (
               <>
                 <CommitSlider
                   label={t('Stay open for')}
@@ -54,7 +57,7 @@ export default function MiniPlayerSettings() {
           </SettingsSection>
           <Toggle label={t('On-screen lyrics')} checked={m.miniLyricsEnabled}
             onChange={miniLyricsEnabled => set({ miniLyricsEnabled })} />
-          {m.miniLyricsEnabled && (
+          {(m.miniLyricsEnabled || showLyrics) && (
             <>
               <SettingsSection id="mini-position" title={t('Position and movement')} icon={Move}>
                 <div className="set-row">
@@ -104,7 +107,7 @@ export default function MiniPlayerSettings() {
               <SettingsSection id="mini-fill" title={t('Text fill')} icon={Blend}>
                 <Toggle label={t('Enable fill')} checked={m.miniLyricsFillEnabled}
                   onChange={miniLyricsFillEnabled => set({ miniLyricsFillEnabled })} />
-                {m.miniLyricsFillEnabled && (
+                {(m.miniLyricsFillEnabled || (target?.cards[1] === t('Text fill') && target.field !== 'Enable fill')) && (
                   <>
                     <div className="set-row">
                       <span className="set-row-label">{t('Fill animation')}</span>

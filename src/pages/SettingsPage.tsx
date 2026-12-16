@@ -76,7 +76,9 @@ import { PlayerMode, VinylSettings } from '../components/settings/PlayerAppearan
 import LyricsAnalysisCard from '../components/settings/LyricsAnalysisCard'
 import LyricsProgressColorPicker from '../components/settings/LyricsProgressColorPicker'
 import { CommitSlider, Segmented, SettingsSwitch, SliderRow } from '../components/settings/SettingsControls'
-import { SettingsSection as Card, SettingsSectionScope } from '../components/settings/SettingsSection'
+import type { SettingHit } from '../components/settings/settingsSearch'
+import { settingDestination } from '../components/settings/settingDestination'
+import { SettingsSection as Card, SettingsSectionScope, SettingTarget } from '../components/settings/SettingsSection'
 import { SETTINGS_NAV, SettingsNavigation, type SettingsArea, type SettingsSectionId } from '../components/settings/SettingsNavigation'
 import { SettingsLyricsPreview } from '../components/settings/SettingsMiniature'
 import ServiceStatusPanel from '../components/settings/ServiceStatusPanel'
@@ -738,7 +740,7 @@ function SoundCloudSessionCard({
       ) : null}
       {personalPresent ? (
         <div className="set-actions">
-          <button className="btn" onClick={() => void signOut()} disabled={logoutPending || loginPending}>
+          <button className="btn" data-setting="Sign in to SoundCloud" onClick={() => void signOut()} disabled={logoutPending || loginPending}>
             <LogOut size={15} />
             {t('Sign out of SoundCloud')}
           </button>
@@ -849,67 +851,16 @@ export default function SettingsPage() {
     sectionResize.current = null
   }, [])
 
-  useEffect(() => cancelEmphasis, [cancelEmphasis])
-
-  const pendingVisit = useRef<{ next: SettingsSectionId; focusHeading: boolean } | null>(null)
-  const visitSection = (next: SettingsSectionId, focusHeading: boolean) => {
-    const owner = SETTINGS_NAV.find(group => group.sections.some(item => item.id === next))
-    if (owner && owner.id !== areaId) {
-      pendingVisit.current = { next, focusHeading }
-      visitArea(owner.id)
-      return
-    }
-    const content = settingsContentRef.current
-    const target = content?.querySelector<HTMLElement>(`#settings-section-${next}`)
-    if (!content || !target) return
-
-    if (focusHeading) target.querySelector('h3')?.focus({ preventScroll: true })
-    const scrollToSection = () => {
-      cancelRoutedScrollRef.current?.()
-      const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
-      let previousTop = -Infinity
-      const scroll = () => {
-        const offset = content.scrollTop + target.getBoundingClientRect().top - content.getBoundingClientRect().top - 8
-        const top = Math.max(0, Math.min(offset, content.scrollHeight - content.clientHeight))
-        if (Math.abs(previousTop - top) < 1) return
-        previousTop = top
-        content.scrollTo({ top, behavior })
-      }
-      scroll()
-      // A lazy gallery can add height above the destination while we are scrolling.
-      if (target.parentElement) {
-        sectionResize.current = new ResizeObserver(scroll)
-        sectionResize.current.observe(target.parentElement)
-      }
-    }
-
-    setSection(next)
-    cancelEmphasis()
-    setEmphasizedSection(next)
-    const timer = window.setTimeout(() => {
-      setEmphasizedSection(null)
-      cancelEmphasis()
-    }, 1000)
-    emphasisTimer.current = timer
-
-    // Measure the destination once any unfolding blocks above it have reached their new height.
-    const movingPanels = Array.from(content.querySelectorAll('.set-disclosure-panel[data-moving="true"]'))
-    const transitions = movingPanels.flatMap(panel => panel.getAnimations().map(animation => animation.finished))
-    if (transitions.length === 0) {
-      scrollToSection()
-    } else {
-      void Promise.allSettled(transitions).then(() => {
-        if (emphasisTimer.current === timer) scrollToSection()
-      })
-    }
-  }
+  const [destination, setDestination] = useState<{
+    id: SettingsSectionId; focusHeading: boolean; hit?: SettingHit
+  } | null>(null)
 
   const visitArea = (next: SettingsArea) => {
+    setDestination(null)
     if (next === areaId) {
       setExpanded(value => !value)
       return
     }
-
     cancelEmphasis()
     cancelRoutedScrollRef.current?.()
     settingsContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
@@ -919,12 +870,77 @@ export default function SettingsPage() {
     setExpanded(true)
   }
 
+  const visitSection = (next: SettingsSectionId, focusHeading: boolean, match?: SettingHit) => {
+    const owner = SETTINGS_NAV.find(group => group.sections.some(item => item.id === next))
+    if (owner && owner.id !== areaId) visitArea(owner.id)
+    cancelEmphasis()
+    cancelRoutedScrollRef.current?.()
+    setExpanded(true)
+    setSection(next)
+    setEmphasizedSection(match?.cards.length ? null : next)
+    if (match?.field === 'Advanced') setAdvOpen(true)
+    const hit = match && { ...match }
+    if (hit && next === 'themes' && hit.cards[0] === t('Custom theme') && settings.theme.kind !== 'custom') {
+      hit.cards = [t('Theme'), ...hit.cards]
+    }
+    if (hit && next === 'soundcloud' && hit.cards[0] === t('SoundCloud capture') && !hasUsableSoundCloudSession) {
+      hit.cards = [t('SoundCloud'), ...hit.cards]
+    }
+    setDestination({ id: next, focusHeading, hit })
+  }
+
   useLayoutEffect(() => {
-    const pending = pendingVisit.current
-    if (!pending) return
-    pendingVisit.current = null
-    visitSection(pending.next, pending.focusHeading)
-  }, [areaId])
+    const content = settingsContentRef.current
+    if (!destination || !content) return
+    const { id, focusHeading, hit } = destination
+    const group = content.querySelector<HTMLElement>('#settings-section-' + id)
+    if (!group) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    let cancelled = false
+    let marked: HTMLElement | undefined
+    let lastTop = -Infinity
+    const scroll = () => {
+      if (cancelled) return
+      const exact = hit?.cards.length ? hit : null
+      const target = exact ? settingDestination(group, exact) : group
+      if (exact && target !== marked) {
+        marked?.classList.remove('setting-found')
+        marked = target
+        marked.classList.add('setting-found')
+      }
+      const rect = target.getBoundingClientRect()
+      const inset = exact ? Math.max(8, (content.clientHeight - rect.height) / 2) : 8
+      const offset = content.scrollTop + rect.top - content.getBoundingClientRect().top - inset
+      const top = Math.max(0, Math.min(offset, content.scrollHeight - content.clientHeight))
+      if (Math.abs(lastTop - top) < 1) return
+      lastTop = top
+      content.scrollTo({ top, behavior: reduced ? 'instant' : 'smooth' })
+    }
+    if (focusHeading && !hit) group.querySelector('h3')?.focus({ preventScroll: true })
+    // Nested panels mount only when their parent is open. Measure after React
+    // has committed those children and the disclosure transitions have settled.
+    const frame = requestAnimationFrame(async () => {
+      const panels = content.querySelectorAll('.set-disclosure-panel[data-moving="true"]')
+      const transitions = Array.from(panels).flatMap(panel => panel.getAnimations().map(anim => anim.finished))
+      if (transitions.length) await Promise.allSettled(transitions)
+      if (cancelled) return
+      scroll()
+      sectionResize.current = new ResizeObserver(scroll)
+      if (group.parentElement) sectionResize.current.observe(group.parentElement)
+      sectionResize.current.observe(group)
+      emphasisTimer.current = window.setTimeout(() => {
+        marked?.classList.remove('setting-found')
+        setEmphasizedSection(null)
+        cancelEmphasis()
+      }, hit ? 2200 : 1000)
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frame)
+      marked?.classList.remove('setting-found')
+      cancelEmphasis()
+    }
+  }, [destination, cancelEmphasis])
 
   const reloadCaptureSettings = useCallback(async () => {
     setCaptureLoading(true)
@@ -1197,7 +1213,7 @@ export default function SettingsPage() {
       case 'integrations': return (
         <>
           <Card defaultOpen title={t('Discord Rich Presence')} icon={Plug}>
-            <div className="set-row">
+            <div className="set-row" data-setting="Discord Rich Presence">
               <span className="set-row-label">Discord Rich Presence</span>
               <button
                 className={settings.discord.enabled ? 'switch is-on' : 'switch'}
@@ -1207,7 +1223,7 @@ export default function SettingsPage() {
                 onClick={() => update({ discord: { enabled: !settings.discord.enabled } })}
               />
             </div>
-            {settings.discord.enabled ? (
+            {settings.discord.enabled || destination?.hit?.field === 'Discord lyric merge gap' ? (
               <>
                 <SliderRow
                   label={t('Discord lyric merge gap')}
@@ -1237,7 +1253,7 @@ export default function SettingsPage() {
             <Card title={t('SoundCloud capture')} icon={Cloud}>
               {captureSettings ? (
                 <>
-                  <div className="set-row">
+                  <div className="set-row" data-setting={captureSettings.automatic ? 'Concurrent capture blocks' : undefined}>
                     <span className="set-row-label">{t('Choose capture blocks automatically')}</span>
                     <SettingsSwitch checked={captureSettings.automatic} label={t('Choose capture blocks automatically')}
                       disabled={captureSaving}
@@ -1299,6 +1315,7 @@ export default function SettingsPage() {
                 </button>
               ))}
               <button
+                data-setting-prerequisite
                 key="custom"
                 className={
                   settings.theme.kind === 'custom' ? 'theme-card theme-card-custom is-active' : 'theme-card theme-card-custom'
@@ -1332,7 +1349,7 @@ export default function SettingsPage() {
                   ]}
                   onChange={mode => updateCustom({ ...custom, mode })} />
               </div>
-              <div className="set-row">
+              <div className="set-row" data-palette-mode>
                 <span className="set-row-label">{t('Palette')}</span>
                 <Segmented<'solid' | 'gradient'>
                   value={custom.gradientAnchors ? 'gradient' : 'solid'}
@@ -1466,7 +1483,7 @@ export default function SettingsPage() {
                 {settings.background.path ? fileName(settings.background.path) : t('No image selected')}
               </span>
               <div className="btn-group">
-                <button className="btn" disabled={bgBusy} onClick={() => void importBackground()}>
+                <button data-setting="Background image" className="btn" disabled={bgBusy} onClick={() => void importBackground()}>
                   <FolderOpen size={15} />
                   {t('Import image')}
                 </button>
@@ -1557,7 +1574,7 @@ export default function SettingsPage() {
             <div className="set-note">
               {t('Keeps waveform data for local files, SoundCloud and YouTube Music for up to 12 hours.')}
             </div>
-            {settings.player.mode === 'horizontal' && <div className="set-row">
+            {(settings.player.mode === 'horizontal' || destination?.hit?.field === 'Player bar layout') && <div className="set-row">
               <span className="set-row-label">{t('Player bar layout')}</span>
               <Segmented<'classic' | 'modern'>
                 value={settings.player.barStyle}
@@ -1748,6 +1765,7 @@ export default function SettingsPage() {
                     </button>
                     <button
                       className="icon-btn"
+                      data-setting="Remove"
                       aria-label={t('Remove') + ' ' + f.path}
                       onClick={() => void removeFolder(f.id, f.path)}
                     >
@@ -1839,7 +1857,8 @@ export default function SettingsPage() {
             <h1 className="page-title">{t('Settings')}</h1>
           </div>
           <SettingsNavigation area={areaId} expanded={expanded} section={section}
-            onArea={visitArea} onSection={visitSection} />
+            onArea={visitArea} onSection={visitSection}
+            onSearchChange={() => { setDestination(null); setEmphasizedSection(null) }} />
         </div>
 
         <div ref={settingsContentRef} className="set-content">
@@ -1862,7 +1881,9 @@ export default function SettingsPage() {
                     <Icon size={15} aria-hidden="true" />
                     {t(label)}
                   </h3>
-                  {renderSubcategory(id)}
+                  <SettingTarget.Provider value={destination?.id === id ? destination.hit ?? null : null}>
+                    {renderSubcategory(id)}
+                  </SettingTarget.Provider>
                 </section>
               ))}
             </div>
