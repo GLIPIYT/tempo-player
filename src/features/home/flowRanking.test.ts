@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Track } from '../../types/models'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
+import { recentRecordings } from './flowRecency'
+import { flowVote } from './flowTaste'
 import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
 import { mixTracksToUnified } from '../../utils/unified'
@@ -22,6 +24,20 @@ const songs = Array.from({ length: 24 }, (_, i) => song(i + 1, { playCount: 14 }
 const likes = new Set<number>()
 
 describe('My flow', () => {
+  it('keeps recent SoundCloud likes and alternate uploads out of future picks after queue trimming', () => {
+    const liked = Array.from({ length: 18 }, (_, i) => song(i + 1, {
+      source: 'soundcloud', externalId: String(i + 1), artistName: 'Artist', title: 'Song ' + i,
+    }))
+    const recent = recentRecordings(liked.map(flowVote), [], key => key === 'soundcloud:99' ? 'soundcloud:1' : key)
+    expect(liked.filter(track => !recent(track))).toHaveLength(0)
+    expect(recent(pick(99).track)).toBe(true)
+    const reupload = { ...pick(100).track, title: 'Artist — Song 0', durationMs: 179_500 }
+    expect(recent(reupload)).toBe(true)
+    expect(recent({ ...reupload, title: 'Artist — Song 0 (remix)' })).toBe(false)
+    expect(recent({ ...reupload, durationMs: 220_000 })).toBe(false)
+    expect(recent(pick(101).track)).toBe(false)
+  })
+
   it('uses the library before there is an hourly history and skips notification sounds', () => {
     const tracks = [song(1, { durationSec: 3 }), song(2), song(3), song(4, { playCount: 8 })]
     expect(flowBase([], tracks, new Set([3])).map(row => row.id)).toEqual([4, 3, 2])

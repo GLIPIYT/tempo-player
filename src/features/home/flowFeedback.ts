@@ -32,6 +32,14 @@ const hints = new Map(saved.hints)
 const likes = new Map<number, FlowVote>()
 let dislikes = saved.dislikes
 const listening = new Map<string, ListeningVote & { at: number }>()
+// The native queue trims its played prefix to 24 entries. Remember recent
+// streams separately, including quick skips that carry no taste weight.
+const recentStreams = new Map<string, { at: number; row: FlowVote }>()
+const DAY = 86_400_000
+export function recentFlowStreams() {
+  const cutoff = Date.now() - DAY
+  return [...recentStreams.values()].filter(item => item.at >= cutoff).map(item => item.row)
+}
 let historyGeneration = -1
 let discardedBefore = 0
 let taste = buildFlowTaste(likes.values(), dislikes, listening.values())
@@ -51,6 +59,7 @@ function publish() {
 export function resetFlowListening() {
   historyGeneration++
   discardedBefore = 0
+  recentStreams.clear()
   listening.clear()
   publish()
 }
@@ -65,15 +74,22 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     if (event.generation > historyGeneration) {
       historyGeneration = event.generation
       discardedBefore = 0
+      recentStreams.clear()
       listening.clear()
       changed = true
     }
     const at = event.startedAt
     const duration = event.durationSec ?? event.track.durationSec ?? 0
+    const key = event.trackKey
+    const track = event.track
+    if (track.source === 'soundcloud' && event.endReason !== 'error' && now - at <= DAY
+      && at > (recentStreams.get(key)?.at ?? 0)) {
+      recentStreams.set(key, { at, row: { key, title: track.title, artist: track.artists.join(', '),
+        seconds: duration, genre: null, group: track.provenance?.recordingGroup } })
+    }
     const skipped = event.endReason === 'next' || event.endReason === 'select'
     if ((!skipped && event.endReason !== 'end') || event.elapsedSec < 1.5 || duration < 20
       || !Number.isFinite(event.coveredSec) || now - at > 60 * 86400000) continue
-    const key = event.trackKey
     const prior = listening.get(key)
     if (at <= discardedBefore || (prior && prior.at >= at)) continue
     // Unique source seconds exclude seeking, waiting and replayed fragments.
@@ -81,12 +97,14 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     const weight = share >= .65 ? .12 + .28 * ((share - .65) / .35)
       : skipped && share < .45 ? -.48 * (1 - share / .45) : 0
     if (!weight) continue
-    const track = event.track
     const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '),
       seconds: duration, genre: track.traits?.genre ?? null, seedIds: track.provenance?.seedIds?.slice(0, 2) }
     const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
     listening.set(key, { row, value, at })
     changed = true
+  }
+  if (recentStreams.size > 64) {
+    for (const [key] of [...recentStreams].sort((a, b) => b[1].at - a[1].at).slice(64)) recentStreams.delete(key)
   }
   if (!changed) return
   if (listening.size > 300) {

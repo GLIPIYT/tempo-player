@@ -3,7 +3,8 @@ import type { HomePageData, Track, UnifiedTrack } from '../../types/models'
 import { rememberSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import { recommendationLanguagePreference, recommendationService } from '../recommendations/service'
 import { blendFlow, flowBase, sourceKey, type FlowCandidate } from './flowRanking'
-import { getFlowTaste } from './flowFeedback'
+import { getFlowTaste, recentFlowStreams } from './flowFeedback'
+import { recentRecordings } from './flowRecency'
 import { flowSourceIds } from './flowPlaylists'
 import { starterFlow } from './flowStarter'
 import { directStream } from './flowPlaylistCache'
@@ -37,7 +38,7 @@ export function flowMode(enabled: boolean, localCount: number, online = navigato
 
 const MIN_STREAM_LIBRARY = 12
 
-export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste()) {
+export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste(), previous: UnifiedTrack[] = []) {
   const liked = new Set(data.likedTracks.map(track => track.id))
   const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
   const stored = new Set(library.map(track => track.id))
@@ -53,9 +54,14 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
   // but must not bootstrap a loop of songs that the user skipped.
   const offline = [...history.filter(available), ...library]
   const local = offline.filter(kept)
-  const sparse = local.every(track => track.source === 'soundcloud')
-    && new Set(local.map(sourceKey)).size < MIN_STREAM_LIBRARY
-  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse,
+  const recent = recentRecordings(recentFlowStreams(), previous, recommendationService.flowRecordingGroup)
+  // Keep the full set as taste evidence. Only unplayed streams can fill
+  // library slots, even after the twelfth like on a brand new profile.
+  const availableOnline = (track: Track) => track.source !== 'soundcloud' || !recent(track)
+  const rotation = local.filter(availableOnline)
+  const sparse = rotation.every(track => track.source === 'soundcloud')
+    && new Set(rotation.map(sourceKey)).size < MIN_STREAM_LIBRARY
+  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, recent,
     hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
@@ -82,8 +88,9 @@ export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: Uni
   if (mode >= 0 && pool.sparse) return []
   const recent = recentlyQueued(previous)
   const last = previous.at(-1)
-  const local = fresh(mode < 0 ? pool.offline : pool.local, recent, last && queueKey(last))
-  const hour = pool.hour.filter(track => (mode < 0 || pool.kept(track)) && !recent.has(sourceKey(track)))
+  const local = fresh(mode < 0 ? pool.offline : pool.rotation, recent, last && queueKey(last))
+  const hour = pool.hour.filter(track => !recent.has(sourceKey(track)) && (mode < 0 ||
+    (pool.kept(track) && (track.source !== 'soundcloud' || !pool.recent(track)))))
   return flowBase(hour, local, pool.liked, pool.feedback)
 }
 
@@ -167,8 +174,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   if (mode < 0) return base
   const recent = recentlyQueued(previous)
   const { feedback } = pool
-  const groups = new Set(previous.map(entry => entry.provenance?.recordingGroup))
-  const allowed = (item: FlowCandidate) => !recent.has('soundcloud:' + item.track.id) && !groups.has(item.group)
+  const allowed = (item: FlowCandidate) => !pool.recent(item.track, item.group)
     && !feedback.isBlocked(item.track, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
   let candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
@@ -212,12 +218,6 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     let popular = await popularPicks()
     if (previous.length && !popular.some(allowed)) popular = await popularPicks(true)
     candidates.push(...popular.filter(allowed))
-    // Once exhausted, keep the current song excluded even on a tiny pool.
-    if (!candidates.length && previous.length) {
-      const last = queueKey(previous[previous.length - 1])
-      candidates.push(...popular.filter(item => sourceKey(item.track) !== last
-        && !feedback.isBlocked(item.track, item.group)))
-    }
   }
   const matches = candidates.length && data.total > data.mixLibrary.length ? await matchLibrary(candidates, data.total) : none
   let preceding = 0
@@ -230,12 +230,15 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const spacing = !base.length ? 0 : mode
   const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked, spacing, preceding, feedback, starter?.plan)
   // A short first batch lets the next refill react after just a few songs.
-  const result = coldStart ? ranked.slice(0, 12) : ranked
+  const result = !base.length && pool.sparse ? ranked.slice(0, 8) : coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
   for (const item of candidates) if (chosen.has(item.track.id)) rememberSoundCloudTrack(item.track)
   if (result.length) return result
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
   const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
-  const last = previous.at(-1)
-  return flowBase([], fresh(known, recent, last && queueKey(last)), pool.liked, feedback)
+  const unused = known.filter(track => !pool.recent(track))
+  if (unused.length) return flowBase([], unused, pool.liked, feedback)
+  // If discovery is unavailable, keep playback going without repeating
+  // anything already in the queue or filling a whole batch with old likes.
+  return flowBase([], known.filter(track => !recent.has(sourceKey(track))), pool.liked, feedback).slice(0, 1)
 }

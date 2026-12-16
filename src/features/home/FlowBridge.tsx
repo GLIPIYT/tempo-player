@@ -4,7 +4,7 @@ import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { mixTracksToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
-import { libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
+import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
@@ -20,13 +20,13 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
     const page = await api.libraryTracks('', 96, offset, 'added', 'all', 'all').catch(() => [])
     data.mixLibrary = [...page, ...data.mixLibrary]
   }
-  const pool = libraryPool(data, hour)
-  if (starterOnly && (!pool.sparse || pool.feedback.positiveCount >= 20)) return null
+  const pool = libraryPool(data, hour, getFlowTaste(), previous)
+  if (starterOnly && !pool.sparse) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
   const base = shuffle ? shuffleMix(fresh) : fresh
-  // Small libraries should not cause seven consecutive database reads. Keep
-  // their rotation intact, including the spacing across the batch boundary.
-  if (mode !== 0 && base.length && base.length < LOOKAHEAD) {
+  // Only loop a small library in device-only mode. Online, a short batch
+  // can be followed by fresh discoveries instead of repeating its songs.
+  if (mode < 0 && base.length && base.length < LOOKAHEAD) {
     const rotation = libraryBatch(pool, [], mode)
     if (rotation.length) {
       let i = (rotation.indexOf(base.at(-1)!) + 1) % rotation.length
@@ -74,12 +74,27 @@ export default function FlowBridge() {
       && !upcoming.some(entry => entry.flowPick)
     // Older builds filled the library slots from auto-cached SoundCloud
     // previews. Reconsider that tail once, never the active item or a queue
-    // with manual additions. Leave it intact until a starter batch is ready.
-    const legacy = !checkedLegacy.current && !changed && mode > 0 && queue[index]?.homeMixKey === 'mix'
-      && upcoming.length >= LOOKAHEAD && upcoming.length === queue.length - index - 1
+    // with manual additions. Leave it intact until new picks are ready.
+    const generatedTail = !changed && mode > 0 && queue[index]?.homeMixKey === 'mix'
+      && upcoming.length === queue.length - index - 1 && upcoming.length <= 64
       && upcoming.some(entry => entry.flowPick === false)
-      && upcoming.every(entry => entry.source === 'soundcloud' && entry.flowEntry
-        && !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
+      && upcoming.every(entry => entry.source === 'soundcloud' && entry.flowEntry)
+    if (generatedTail) {
+      // Repair a saved queue without discarding its unplayed discoveries.
+      const seen = recentlyQueued(queue.slice(Math.max(0, index - 63), index + 1))
+      const remaining = upcoming.filter(entry => {
+        const key = queueKey(entry)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      if (remaining.length && remaining.length < upcoming.length) {
+        playerController.extendFlow(remaining, true)
+        return
+      }
+    }
+    const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= LOOKAHEAD
+      && upcoming.every(entry => !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
     const refresh = changed || enrich || legacy
     // Keep a smaller reserve while learning, without replacing covers the
     // listener can already see or reordering their manual queue additions.
@@ -101,7 +116,7 @@ export default function FlowBridge() {
       if (!stillCurrent()) return
       if (legacy) {
         checkedLegacy.current = true
-        if (!batch?.some(entry => entry.provenance?.recommendationId?.startsWith('flow:starter:'))) {
+        if (!batch?.some(entry => entry.flowPick)) {
           if (enrich) setRetry(value => value + 1)
           return
         }
