@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Check, ChevronLeft, ChevronRight, Clock3, Heart, History, Music2, Pause, Play, Plus, SlidersHorizontal,
+  Check, ChevronLeft, ChevronRight, Clock3, Heart, History, ThumbsDown, Pause, Play, Plus, SlidersHorizontal,
   Sparkles, X, type LucideIcon,
 } from 'lucide-react'
 import { Icon, SearchBox } from '../../components/library/CatalogControls'
 import { count, findText, lengthOf, tracks, type Song } from '../collection/catalog'
-import { added, favorites, mixes, picks, recent, rock, time, type Mix } from './music'
+import { added, favorites, mixes, picks, recent, time, type Mix } from './music'
 import { ru } from '../../i18n/ru'
 import { wrapped } from '../../components/home/flow/songs'
 import FlowHero from '../../components/home/flow/FlowHero'
+import WideSilk from './WideSilk'
 import './flow.css'
 
 type Panel = 'mixes' | 'songs' | 'settings' | 'added' | 'create'
@@ -118,6 +119,8 @@ function Home() {
   const [compact, compactView] = useState(false)
   const current = session.songs[session.index]
   const inMix = session.songs === mix.songs
+  const index = inMix ? session.index : 0
+  const rated = mix.key === 'mix' ? mix.songs[index] : null
   const titles = { mixes: 'Подборки', songs: mix.title, settings: 'Вид главной', added: 'Недавно добавленные', create: 'Своё правило' }
   const actions: Actions = {
     active: session.playing ? current : undefined,
@@ -154,7 +157,15 @@ function Home() {
       <Icon label="Вид главной" onClick={() => open('settings')}><SlidersHorizontal size={17} /></Icon>
     </header>
     {results ? (results.length ? <List songs={results} actions={actions} /> : <p>Треки не найдены</p>) : <>
-      <FlowHero t={key => ru[key] ?? key} mix={mix} index={inMix ? session.index : 0} playing={inMix && session.playing}
+      <FlowHero t={key => ru[key] ?? key} mix={mix} index={index} playing={inMix && session.playing}
+        backdrop={<WideSilk />}
+        dislike={rated && <Icon className="flow-down" label="Дизлайк в потоке" onClick={() => actions.select(mix.songs, index + 1)}>
+          <ThumbsDown size={19} />
+        </Icon>}
+        like={rated && <Icon className="flow-heart" label={liked.includes(rated) ? 'Убрать лайк' : 'Нравится'}
+          pressed={liked.includes(rated)} onClick={() => actions.like(rated)}>
+          <Heart size={20} fill={liked.includes(rated) ? 'currentColor' : 'none'} />
+        </Icon>}
         motion={motion} choose={cursor => actions.select(mix.songs, cursor)} shuffle={shuffle} open={open} />
       <div className="browse">
         <Shelf title="Рекомендации для вас" icon={Sparkles} songs={picks} actions={actions} />
@@ -166,7 +177,6 @@ function Home() {
           <List songs={added} actions={actions} limit={4} />
         </aside>
       </div>
-      <Shelf title="Alternative Rock" icon={Music2} songs={rock} actions={actions} />
       <Shelf title="Любимые треки" icon={Heart} songs={liked} actions={actions} />
       <Shelf title="Слушали недавно" icon={History} songs={recent} actions={actions} />
     </>}

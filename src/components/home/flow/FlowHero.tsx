@@ -7,6 +7,7 @@ import Silk from './Silk'
 import './hero.css'
 
 type Props = WheelOptions & {
+  backdrop?: ReactNode
   like?: ReactNode
   dislike?: ReactNode
   mix: FlowMix
@@ -20,7 +21,7 @@ type Props = WheelOptions & {
   onSectionMenu?: (event: MouseEvent) => void
 }
 
-export default function FlowHero({ like, dislike, mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu, onArtist, endless }: Props) {
+export default function FlowHero({ backdrop, like, dislike, mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu, onArtist, endless }: Props) {
   const section = useRef<HTMLElement>(null)
   const light = useRef<HTMLDivElement>(null)
   const [coverTint, setCoverTint] = useState<string | null>(null)
@@ -83,7 +84,7 @@ export default function FlowHero({ like, dislike, mix, index, motion, playing, c
   return (
     <section ref={section} className="tempo-flow" data-mix-key={mix.key} aria-label={t('Mixes')} data-motion={animate} data-playing={playing}
       style={{ '--tint': size ? coverTint ?? mix.tint : mix.tint } as CSSProperties} onContextMenu={onMixMenu}>
-      <div ref={light} className="flow-light">{visible && <Silk />}</div>
+      <div ref={light} className="flow-light">{visible && <>{backdrop}<Silk /></>}</div>
       <header className="flow-heading" key={`title:${mix.title}`}>
         <h1 title={mix.title}>{mix.title}</h1>
         <p title={mix.subtitle}>{mix.subtitle}</p>

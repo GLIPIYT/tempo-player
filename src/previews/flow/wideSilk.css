@@ -1,0 +1,46 @@
+.wide-silk {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 29% 56% at 12% 56%, color-mix(in srgb, currentColor 32%, transparent), transparent 82%),
+    radial-gradient(ellipse 26% 52% at 90% 44%, color-mix(in srgb, currentColor 32%, transparent), transparent 80%);
+  opacity: .43;
+  transition: opacity 1s;
+}
+.tempo-flow[data-playing='true'] .wide-silk { opacity: .58; }
+.wide-silk svg {
+  position: absolute;
+  top: -10%;
+  width: 49%;
+  height: 120%;
+  overflow: visible;
+  transform: translate(calc(var(--shift, 0px) * -.38), calc(var(--lift, 0px) * .75));
+  transition: transform 950ms cubic-bezier(.15,.55,.3,1);
+}
+.silk-west {
+  left: -4%;
+  mask-image: linear-gradient(90deg, #0009, #000 29%, #0009 56%, transparent 98%);
+}
+.silk-east {
+  right: -4%;
+  mask-image: linear-gradient(270deg, #0009, #000 29%, #0009 56%, transparent 98%);
+}
+.wide-silk g {
+  transform-origin: 50% 50%;
+  animation: silk-roll 10s ease-in-out infinite alternate;
+}
+.wide-silk .silk-distance { opacity: .55; animation-duration: 15s; animation-delay: -12s; }
+.silk-east .silk-near { animation-duration: 12s; animation-delay: -8s; }
+.silk-east .silk-distance { animation-duration: 17s; animation-delay: -2s; }
+.tempo-flow[data-motion='false'] .wide-silk g { animation-play-state: paused; }
+@keyframes silk-roll {
+  from { transform: translate(-2%, 4%) rotate(-5deg) skewX(-9deg); }
+  48% { transform: translate(3%, -4%) rotate(2deg) skewX(4deg); }
+  to { transform: translate(-1%, 1%) rotate(6deg) skewX(11deg); }
+}
+@container (aspect-ratio < 5 / 2) {
+  .tempo-flow .flow-light .wide-silk { opacity: .28; }
+}
+@container (width < 620px) {
+  .wide-silk { display: none; }
+}

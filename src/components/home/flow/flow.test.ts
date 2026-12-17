@@ -2,12 +2,23 @@ import { describe, expect, it } from 'vitest'
 import type { Track, UnifiedTrack } from '../../../types/models'
 import type { HourMix } from '../../../utils/hourMixes'
 import { QueueController } from '../../../player/queue'
-import { arcSlots, wrapped } from './songs'
+import { arcSlots, captionChanged, wrapped } from './songs'
 import { arcPose, closestTurn, coastTarget } from './arcMotion'
 import { artworkTint } from './coverTint'
 import { playingMix, shuffleMix } from '../../../features/home/mixOrder'
 
 describe('Home flow', () => {
+  it('animates the caption once per selection, not again on handoff, reindex or credit correction', () => {
+    const preview = { id: 'sc:21', title: 'Light', artist: 'Band', image: null }
+    const first = { ...preview, flowEntry: 'a' }
+    const second = { ...preview, id: 'sc:22', flowEntry: 'b' }
+    const original = { ...second, id: 'sc:23', title: 'Light (official)' }
+    expect(captionChanged(preview, first)).toBe(false)
+    expect(captionChanged(first, second)).toBe(true)
+    expect(captionChanged(second, original)).toBe(false)
+    expect(captionChanged(original, { ...original, image: '/cover' })).toBe(false)
+    expect(captionChanged(original, { ...original, flowEntry: 'c' })).toBe(true)
+  })
   it.each([0, 1, 2, 3, 4, 10, 11, 12, 50, 300])('only mounts nearby covers once for %i songs', length => {
     const songs = Array.from({ length }, (_, id) => ({ id, title: String(id), artist: '', image: null }))
     const slots = arcSlots(songs, -1)

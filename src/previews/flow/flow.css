@@ -6,6 +6,7 @@
   --muted: #9c9aa7;
   --line: #ffffff10;
   --accent: #c1affe;
+  --accent-strong: var(--accent);
   --ease: cubic-bezier(.22,.74,.27,1);
   scrollbar-color: #36353f transparent;
   scrollbar-width: thin;
@@ -20,7 +21,7 @@ img { object-fit: cover; background: #19191d; }
 strong, small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 strong { font-weight: 650; }
 small { font-size: 13px; color: var(--muted); margin-top: 3px; }
-main { margin: 0 auto; padding: 0 clamp(16px, 2.5vw, 58px) 110px; max-width: 2600px; }
+main { container-type: inline-size; margin: 0 auto; padding: 0 clamp(16px, 2.5vw, 58px) 110px; max-width: 2600px; }
 .tool {
   width: 34px;
   height: 34px;

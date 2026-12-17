@@ -3,7 +3,7 @@ import { Pause, Play } from 'lucide-react'
 import { WheelGrab } from '../../library/wheelMotion'
 import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
 import { useCoverTint } from './coverTint'
-import { arcSlots, wrapped, type FlowSong } from './songs'
+import { arcSlots, captionChanged, wrapped, type FlowSong } from './songs'
 import { openExternalUrl } from '../../../utils/externalLinks'
 import { toast } from '../../common/Toast'
 import { useCatalogInfo } from '../../../features/home/flowCatalog'
@@ -116,9 +116,22 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
   }
 
   const centre = Math.round(position)
-  const song = songs[wrapped(centre, size)]
+  // The wheel can cross several covers during a single skip. Follow the
+  // selected queue entry for the caption, the moving cover for its tint.
+  const song = songs[index]
   const catalogInfo = useCatalogInfo(song.catalogId)
-  const art = useCoverTint(song, visible, onTint)
+  const art = useCoverTint(songs[wrapped(centre, size)], visible, onTint)
+  const caption = useRef<HTMLDivElement>(null)
+  const previousCaption = useRef(song)
+  useLayoutEffect(() => {
+    const changed = captionChanged(previousCaption.current, song)
+    previousCaption.current = song
+    const el = caption.current
+    if (!changed || !el || !visible || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const animation of el.getAnimations()) animation.cancel()
+    el.animate([{ opacity: 0, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 320, easing: 'ease-out' })
+  }, [song, visible])
   const playLabel = t(playing ? 'Pause' : 'Play mix')
   return <>
     <div className="arc" role="group" aria-label={t('Mix tracks')}
@@ -159,14 +172,14 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
         </button>
       })}
     </div>
-    <div className="flow-caption" key={song.id} aria-live="polite">
+    <div className="flow-caption" ref={caption} aria-live="polite">
       {song.songUrl ? <button type="button" className="flow-song-link"
         title={t(song.original ? 'Open original on SoundCloud' : 'Open on SoundCloud') + catalogInfo}
         onClick={() => void openExternalUrl(song.songUrl!).catch(() => toast.show(t('Could not open external link'), 'error'))}>
         {song.title}
       </button> : <strong>{song.title}</strong>}
       <span>{onArtist && song.artist !== t('Unknown artist')
-        ? <button type="button" className="flow-artist" title={song.artist} onClick={() => onArtist(wrapped(centre, size))}>{song.artist}</button>
+        ? <button type="button" className="flow-artist" title={song.artist} onClick={() => onArtist(index)}>{song.artist}</button>
         : song.artist}</span>
     </div>
   </>

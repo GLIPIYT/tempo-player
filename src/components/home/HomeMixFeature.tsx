@@ -179,7 +179,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
         const cloud = mix.kind === 'flow' && track.source === 'soundcloud'
         const match = cloud && originals ? originalFor(track.externalId) : undefined
         return {
-          id: coverKey(track), artist: match?.artist || track.artistName || t('Unknown artist'),
+          id: coverKey(track), flowEntry: track.flowEntry, artist: match?.artist || track.artistName || t('Unknown artist'),
           image: track.coverPath, title: match?.title ?? track.title, videoId: track.source === 'youtube' ? track.externalId : null,
           songUrl: cloud ? originalLink(track, queuedFlow.get(track.flowEntry)) : undefined,
           catalogId: cloud && settings.soundcloud.flowMusicBrainz ? track.externalId : undefined,

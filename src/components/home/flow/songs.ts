@@ -1,5 +1,6 @@
 export type FlowSong = {
   id: string | number
+  flowEntry?: string
   title: string
   artist: string
   image: string | null
@@ -10,6 +11,13 @@ export type FlowSong = {
 }
 
 export type FlowMix = { key?: string; title: string; subtitle: string; tint: string; songs: FlowSong[] }
+
+// An upload can become its original in the same slot. Starting a preview
+// also assigns a slot without actually changing the displayed recording.
+export function captionChanged(previous: FlowSong, next: FlowSong) {
+  if (previous.flowEntry && next.flowEntry) return previous.flowEntry !== next.flowEntry
+  return previous.id !== next.id
+}
 
 export function wrapped(value: number, length: number) {
   return ((value % length) + length) % length
