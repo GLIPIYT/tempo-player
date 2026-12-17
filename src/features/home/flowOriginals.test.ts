@@ -95,21 +95,23 @@ describe('SoundCloud recording credits in My flow', () => {
 describe('MusicBrainz metadata matches', () => {
   const row: CatalogRecording = { id: 'id', title: 'Опиат', artist: 'CUPSIZE', durationMs: 180500,
     isrcs: [code], detail: '', tags: ['alternative'] }
-  it('only looks up public picks after opting in and never sends the file or uploader URL', async () => {
+  it('honours opt-out and only looks up public picks without sending the file or uploader URL', async () => {
     const prefs = settings.getSettings()
     const read = vi.spyOn(settings, 'getSettings')
+    const disabled = { ...prefs, soundcloud: { ...prefs.soundcloud, flowMusicBrainz: false } }
     vi.mocked(invoke).mockResolvedValue([row])
     try {
+      read.mockReturnValue(disabled)
       warmFlowCatalog([repost])
       expect(invoke).not.toHaveBeenCalled()
-      read.mockReturnValue({ ...prefs, soundcloud: { ...prefs.soundcloud, flowMusicBrainz: true } })
+      read.mockReturnValue(prefs)
       warmFlowCatalog([{ ...repost, permalinkUrl: null }, { ...repost, permalinkUrl: repost.permalinkUrl + '/s-secret' }])
       expect(invoke).not.toHaveBeenCalled()
       warmFlowCatalog([repost])
       warmFlowCatalog([repost])
       expect(invoke).toHaveBeenCalledExactlyOnceWith('flow_catalog', { artist: 'CUPSIZE', title: 'опиат', isrc: null, mbid: null })
       await vi.waitFor(() => expect(flowCatalogTags(repost.id)).toEqual(row.tags))
-      read.mockReturnValue(prefs)
+      read.mockReturnValue(disabled)
       expect(flowCatalogTags(repost.id)).toBeUndefined()
     } finally { read.mockRestore(); vi.mocked(invoke).mockReset() }
   })

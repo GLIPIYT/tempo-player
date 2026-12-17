@@ -1,5 +1,6 @@
 mod child;
 mod flow_catalog;
+mod flow_metrics;
 #[cfg(debug_assertions)]
 mod dev_perf;
 mod commands;
@@ -260,6 +261,7 @@ pub fn run() {
             commands::sc_popular_tracks,
             commands::sc_search_tracks,
             flow_catalog::flow_catalog,
+            flow_metrics::flow_metrics_log,
             commands::sc_search_playlists,
             commands::sc_search_artists,
             commands::sc_related_tracks,

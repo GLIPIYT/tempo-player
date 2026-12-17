@@ -4,10 +4,13 @@ import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
 import { flowKey, type FlowTaste } from './flowTaste'
 import type { StarterPlan } from './flowStarter'
+import { beforeCatalog } from './flowCatalog'
+import { flowMetrics } from './flowMetrics'
 
 export interface FlowCandidate {
   track: ScTrack
   alternates?: readonly ScTrack[]
+  replacedId?: string
   group: string
   seeds: string[]
   origins: string[]
@@ -163,8 +166,13 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const genre = genreTaste.get(norm(sc.genre)) ?? 0
     // Existing taste affinity includes completion, language, tempo and audio
     // evidence when available. Bound it so a second independent seed matters.
+    const tasteScore = feedback?.score(sc) ?? 0
+    // Measure a real change in relevance, not just a successful lookup.
+    const raw = beforeCatalog(sc)
+    const ranked = !!(raw && feedback && Math.abs(feedback.score(raw) - tasteScore) > 1e-6)
+    if (ranked) flowMetrics.mark('mbRankedTracks', sc.id)
     const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
-      + (feedback?.score(sc) ?? 0) + (item.sound ?? 0)
+      + tasteScore + (item.sound ?? 0)
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
     if (!pure && score < .78) return
@@ -175,6 +183,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const copy = spacing == null ? local : byId.get('soundcloud:' + sc.id)
     const track = copy ? (spacing == null ? copy : { ...copy }) : transientSoundCloudTrack(sc)
     if (!copy || spacing != null) {
+      flowMetrics.choice(track, { replacedId: item.replacedId, ranked })
       track.provenance = {
         origin: 'home', placement: 'home', selection: 'queue', recordingGroup: item.group,
         recordingKey: item.group, recommendationId: 'flow:' + sc.id + ':' + track.addedAt,

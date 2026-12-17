@@ -1,5 +1,5 @@
 import { defaultLayout, normalizeLayout, type Layout } from '../features/arrangement/model'
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ActiveTheme } from '../types/theme'
 import { DEFAULT_EQUALIZER_SETTINGS, normalizeEqualizer, type EqualizerSettings } from '../audio/equalizer'
 
@@ -251,7 +251,7 @@ export const defaultSettings: AppSettings = {
   audio: { normalize: false, crossfadeSec: 0, equalizer: DEFAULT_EQUALIZER_SETTINGS },
   // off by default: streaming starts immediately, which is what most people
   // expect from a search result
-  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: false },
+  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: true },
   // Empty by default: most people already have yt-dlp on PATH, and asking for
   // a path before anything works would be a poor first impression.
   ytdlp: { path: '' },
@@ -494,7 +494,7 @@ export function loadSettings(): AppSettings {
         cacheBeforePlay: parsed.soundcloud?.cacheBeforePlay ?? defaultSettings.soundcloud.cacheBeforePlay,
         recommendationPreviewAnalysis: parsed.soundcloud?.recommendationPreviewAnalysis === true,
         mixSoundCloudIntoFlow: parsed.soundcloud?.mixSoundCloudIntoFlow !== false,
-        flowMusicBrainz: parsed.soundcloud?.flowMusicBrainz === true,
+        flowMusicBrainz: parsed.soundcloud?.flowMusicBrainz !== false,
         flowLocalTracks: clampInt(parsed.soundcloud?.flowLocalTracks, [0, 10], 2),
       },
       ytdlp: { ...defaultSettings.ytdlp, ...parsed.ytdlp },
@@ -520,10 +520,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(loadSettings)
   const previousPreviewSetting = useRef(settings.soundcloud.recommendationPreviewAnalysis)
 
-  useEffect(() => {
-    // Kept in step with the state so the non-React readers above never see a
-    // stale value.
+  // Restore saved opt-outs before a child starts any background lookups.
+  useLayoutEffect(() => {
     currentSettings = settings
+  }, [settings])
+
+  useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
     } catch {

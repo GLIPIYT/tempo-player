@@ -5,7 +5,8 @@ import { getKnownSoundCloudTrack, rememberSoundCloudTrack } from '../../soundclo
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { scTrackToUnified } from '../../providers/soundcloudProvider'
 import { chooseOriginal, flowCredit, originalConfidence, soundCloudSongLink } from './flowCredits'
-import { withCatalog } from './flowCatalog'
+import { beforeCatalog, withCatalog } from './flowCatalog'
+import { flowMetrics } from './flowMetrics'
 import { directStream } from './flowPlaylistCache'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
@@ -27,6 +28,9 @@ let nextSearch = 0
 
 function remember(source: ScTrack, match: ScTrack) {
   if (originals.get(source.id)?.id === match.id) return
+  flowMetrics.mark('originalsFound', source.id)
+  const raw = beforeCatalog(source)
+  if (raw && originalConfidence(raw, match) < 2) flowMetrics.mark('mbAssistedFound', source.id)
   const compact = { ...match, description: undefined, tags: match.tags?.slice(0, 12) }
   originals.set(source.id, compact)
   if (originals.size > 400) originals.delete(originals.keys().next().value!)
@@ -52,7 +56,7 @@ export function resolvePoolOriginals(candidates: FlowCandidate[], allowed: (item
     const credit = flowCredit(source)
     const match = originals.get(source.id) ?? (credit.suspect ? chooseOriginal(source, owners.get(credit.name) ?? []) : undefined)
     if (!match) { result.push({ ...item, track: source }); continue }
-    const replacement = { ...item, track: withCatalog(match) }
+    const replacement = { ...item, track: withCatalog(match), replacedId: source.id }
     if (!allowed(replacement)) continue
     remember(source, match)
     // A verified page is useful even if the full stream is unavailable.
@@ -107,9 +111,11 @@ export function warmOriginals(tracks: readonly (Track | UnifiedTrack)[]) {
     nextSearch = now + 6500
     attempts.set(source.id, now + 30 * 60_000)
     if (attempts.size > 512) attempts.delete(attempts.keys().next().value!)
+    flowMetrics.count('scSearches')
     void findOriginal(source).then(match => {
       if (match) remember(source, match)
     }).catch(error => {
+      flowMetrics.count('scSearchErrors')
       attempts.set(source.id, Date.now() + 120_000)
       nextSearch = Date.now() + (/429|rate limit/i.test(String(error)) ? 15 * 60_000 : 30_000)
     }).finally(() => { busy = false })
@@ -140,11 +146,11 @@ export function originalTail(queue: UnifiedTrack[], index: number, feedback: Flo
     if (!directStream(match)) return [item]
     changed = true
     ids.add(match.id)
-    return [{
+    return [flowMetrics.stage({
       ...scTrackToUnified(withCatalog(match)), homeMixKey: item.homeMixKey, flowEntry: item.flowEntry,
       flowPick: item.flowPick, flowSpacing: item.flowSpacing, homeMixRank: item.homeMixRank,
       provenance: item.provenance, selectionReason: item.selectionReason,
-    }]
+    }, item.sourceId)]
   })
   return changed ? result : undefined
 }
@@ -167,6 +173,7 @@ export function originalPreview(tracks: Track[], taste: FlowTaste) {
     if (!directStream(original)) return [track]
     ids.add(original.id)
     rememberSoundCloudTrack(original)
-    return [{ ...transientSoundCloudTrack(original), provenance: track.provenance }]
+    return [flowMetrics.choice({ ...transientSoundCloudTrack(original), provenance: track.provenance },
+      { replacedId: track.externalId ?? undefined })]
   })
 }

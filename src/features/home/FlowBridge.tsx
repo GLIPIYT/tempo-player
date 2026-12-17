@@ -10,8 +10,9 @@ import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
 import { getFlowTaste, recentFlowStreams, rememberFlowPass, useFlowTaste } from './flowFeedback'
 import { recentRecordings } from './flowRecency'
-import { flowSource, originalTail, useFlowOriginals, warmOriginals } from './flowOriginals'
+import { flowSource, originalFor, originalTail, useFlowOriginals, warmOriginals } from './flowOriginals'
 import { warmFlowCatalog } from './flowCatalog'
+import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 
 const LOOKAHEAD = 9
 
@@ -58,6 +59,29 @@ export default function FlowBridge() {
     () => recommendationService.getSnapshot().tracks.length > 0)
   const current = queue[index]
   const originals = useFlowOriginals()
+  const playing = usePlayerField('isPlaying')
+  const preparing = usePlayerField('preparing')
+  useEffect(() => {
+    const hide = () => { if (document.hidden) flushFlowMetrics() }
+    window.addEventListener('pagehide', flushFlowMetrics)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.removeEventListener('pagehide', flushFlowMetrics)
+      document.removeEventListener('visibilitychange', hide)
+      flushFlowMetrics()
+    }
+  }, [])
+  useEffect(() => {
+    if (current?.homeMixKey !== 'mix') return
+    // Skip the historical prefix of a restored queue.
+    for (let i = index; i < queue.length; i++) flowMetrics.observe(queue[i])
+  }, [queue, current, index])
+  useEffect(() => {
+    if (!playing || preparing || current?.homeMixKey !== 'mix' || current.source !== 'soundcloud') return
+    flowMetrics.observe(current, true)
+    // An original found after playback starts changes the link only.
+    if (originals && originalFor(current.sourceId)) flowMetrics.mark('originalsLinkOnly', current.sourceId)
+  }, [current, playing, preparing, originals])
   useEffect(() => {
     if (mode < 0 || current?.homeMixKey !== 'mix') return
     const upcoming = queue.slice(index, index + 10).filter(item => item.homeMixKey === 'mix'

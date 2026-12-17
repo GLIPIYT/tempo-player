@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "lint": "eslint . --max-warnings 0",
     "check:hooks": "node scripts/check-hook-order.cjs",
+    "flow:stats": "node scripts/flow-stats.mjs",
     "check": "npm run typecheck && npm run check:hooks && npm run lint && npm test",
     "tauri": "tauri"
   },

@@ -143,7 +143,7 @@ pub async fn flow_catalog(
         return Err("MusicBrainz throttled".into());
     }
     if !response.status().is_success() {
-        return Err("MusicBrainz unavailable".into());
+        return Err(format!("MusicBrainz HTTP {}", response.status().as_u16()));
     }
     let mut data = Vec::new();
     while let Some(chunk) = response

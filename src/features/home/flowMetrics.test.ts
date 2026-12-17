@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from 'vitest'
+import { invoke } from '@tauri-apps/api/core'
+import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
+import { createFlowMetrics, flowMetrics, flushFlowMetrics } from './flowMetrics'
+import { blendFlow } from './flowRanking'
+import { buildFlowTaste } from './flowTaste'
+import { flowCatalogTags, warmFlowCatalog } from './flowCatalog'
+import { originalPreview, originalTail, resolvePoolOriginals } from './flowOriginals'
+import { mixTracksToUnified } from '../../utils/unified'
+import { transientSoundCloudTrack } from '../../utils/transientTracks'
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}))
+
+const pick = { homeMixKey: 'mix', flowEntry: 'slot', flowPick: true, source: 'soundcloud', sourceId: '512' } as UnifiedTrack
+const copy: ScTrack = {
+  id: '201', title: 'северный свет', artist: 'fan', uploaderId: '20', isrc: 'GBABC0100001',
+  streamable: true, hasHls: true, hasProgressive: false, durationMs: 180000,
+  permalinkUrl: 'https://soundcloud.com/fan/track', artistAvatarUrl: null, artworkUrl: null,
+}
+const original = { ...copy, id: '202', uploaderId: '21', artist: 'Band', uploaderVerified: true,
+  permalinkUrl: 'https://soundcloud.com/band/track' }
+const recording = { id: 'mbid', title: original.title, artist: original.artist, isrcs: [copy.isrc],
+  durationMs: original.durationMs, tags: ['ambient'], detail: '' }
+const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
+  track, group: 'soundcloud:' + track.id, seeds: [], origins: [], affinity: 1, alternates,
+})
+
+describe('Local My flow metrics', () => {
+  it('counts accepted edits once, and only counts playback after it starts', () => {
+    const stats = createFlowMetrics(() => {})
+    const proposed = stats.choice({} as Track, { ranked: true, replacedId: '77' })
+    stats.stage(pick, proposed)
+    stats.observe({ ...pick, sourceId: '77' })
+    stats.observe({ ...pick, homeMixKey: 'other' }, true)
+    stats.observe({ ...pick, flowEntry: 'other' })
+    expect(stats.snapshot()).toMatchObject({ originalsReplaced: 0, originalsPlayed: 0, mbRankedQueued: 0 })
+    for (let i = 0; i < 50; i++) stats.observe(pick)
+    expect(stats.snapshot()).toMatchObject({ originalsReplaced: 1, originalsPlayed: 0, mbRankedQueued: 1 })
+    stats.observe(pick, true)
+    stats.observe(pick, true)
+    expect(stats.snapshot()).toMatchObject({ originalsReplaced: 1, originalsPlayed: 1, mbRankedPlayed: 1, scPlayed: 1 })
+  })
+
+  it('tracks actual score changes, catalog-assisted original picks and failures without duplicate counts', async () => {
+    vi.useFakeTimers()
+    const ipc = vi.mocked(invoke)
+    try {
+      const taste = buildFlowTaste([{ key: 'local:7', title: 'Other', artist: 'Someone', genre: null, seconds: 180, tags: ['ambient'] }], [])
+      ipc.mockResolvedValueOnce([recording])
+      warmFlowCatalog([copy])
+      await vi.advanceTimersByTimeAsync(6000)
+      warmFlowCatalog([copy])
+      expect(flowCatalogTags(copy.id)).toEqual(recording.tags)
+      expect(flowMetrics.snapshot()).toMatchObject({ mbChecks: 1, mbFoundTracks: 1, mbTaggedTracks: 1, mbRecoveredArtists: 1 })
+      const rank = (alternates: ScTrack[]) => blendFlow([], [], resolvePoolOriginals([candidate(copy, alternates)], () => true),
+        new Set(), 0, 0, taste)
+      const [tagged] = mixTracksToUnified(rank([]), 'mix')
+      flowMetrics.observe(tagged, true)
+      expect(flowMetrics.snapshot()).toMatchObject({ mbRankedTracks: 1, mbRankedQueued: 1, mbRankedPlayed: 1 })
+      const [replacement] = mixTracksToUnified(rank([original]), 'mix')
+      expect(replacement.sourceId).toBe(original.id)
+      expect(flowMetrics.snapshot()).toMatchObject({ originalsFound: 1, mbAssistedFound: 1, originalsReplaced: 0 })
+      flowMetrics.observe(replacement)
+      const preview = originalPreview([transientSoundCloudTrack(copy)], taste)
+      flowMetrics.observe(mixTracksToUnified(preview, 'mix')[0])
+      const tail = originalTail([pick, tagged], 0, taste, () => false)
+      flowMetrics.observe(tail![0], true)
+      expect(flowMetrics.snapshot()).toMatchObject({ originalsReplaced: 1, mbAssistedReplaced: 1, originalsPlayed: 1 })
+
+      ipc.mockResolvedValueOnce([{ ...recording, tags: [] }]).mockRejectedValueOnce('MusicBrainz throttled')
+      warmFlowCatalog([original])
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(flowMetrics.snapshot()).toMatchObject({ mbRequests: 3, mbMatches: 2, mbFoundTracks: 2, mbDetailErrors: 1,
+        mbErrors: 0, mbThrottled: 1 })
+      await vi.advanceTimersByTimeAsync(120_000)
+      ipc.mockRejectedValueOnce('MusicBrainz unavailable')
+      const failed = { ...copy, id: '401' }
+      warmFlowCatalog([failed])
+      await vi.advanceTimersByTimeAsync(120_001)
+      ipc.mockResolvedValueOnce([])
+      warmFlowCatalog([failed, { ...copy, id: '402' }])
+      await vi.advanceTimersByTimeAsync(10)
+      expect(flowMetrics.snapshot()).toMatchObject({ mbChecks: 4, mbCheckedTracks: 4, mbMatches: 2, mbMisses: 1, mbErrors: 1, mbNetworkErrors: 1 })
+      ipc.mockResolvedValue(undefined)
+      flushFlowMetrics()
+      flushFlowMetrics()
+      const lines = ipc.mock.calls.filter(([name]) => name === 'flow_metrics_log')
+      expect(lines).toHaveLength(1)
+      expect(lines[0][1]).toMatchObject({ snapshot: { seq: 1, mbCheckedTracks: 4, originalsReplaced: 1 } })
+      expect(JSON.stringify(lines)).not.toContain(original.title)
+      expect(JSON.stringify(lines)).not.toContain('soundcloud.com')
+    } finally { vi.useRealTimers(); ipc.mockReset() }
+  })
+})

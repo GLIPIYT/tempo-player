@@ -13,6 +13,14 @@ afterEach(() => {
 })
 
 describe('player layout and lyrics settings', () => {
+  it('enables MusicBrainz on first use and upgrade, while retaining a saved opt-out', () => {
+    for (const [raw, enabled] of [[null, true], ['{}', true], ['{"soundcloud":{}}', true],
+      ['{"soundcloud":{"flowMusicBrainz":false}}', false], ['{"soundcloud":{"flowMusicBrainz":true}}', true]] as const) {
+      vi.stubGlobal('localStorage', { getItem: () => raw })
+      expect(loadSettings().soundcloud.flowMusicBrainz).toBe(enabled)
+    }
+  })
+
   it('enables SoundCloud by default, respects opt-out and keeps existing profiles onboarded', () => {
     for (const value of [undefined, 'true', false, true]) {
       vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({

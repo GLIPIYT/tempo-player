@@ -1,4 +1,5 @@
 import { getSettings } from '../state/settings'
+import { flowMetrics } from '../features/home/flowMetrics'
 import { localTrackToUnified } from '../providers/localProvider'
 import { scTrackToUnified } from '../providers/soundcloudProvider'
 import { getKnownSoundCloudTrack, rememberSoundCloudSourceTrack } from '../soundcloud/cacheMetadata'
@@ -28,11 +29,11 @@ export function mixTracksToUnified(tracks: Track[], homeMixKey: string): Unified
   const prefs = getSettings().soundcloud
   const flowSpacing = prefs.mixSoundCloudIntoFlow && globalThis.navigator?.onLine !== false ? prefs.flowLocalTracks : -1
   const batch = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
-  return tracks.map((track, i) => ({
+  return tracks.map((track, i) => flowMetrics.stage({
     ...trackToUnified(track), homeMixKey, flowSpacing, flowEntry: batch + '-' + i,
     flowPick: flowSpacing >= 0 && track.source === 'soundcloud' && (flowSpacing === 0 || track.id < 0 ||
       !!track.provenance?.recommendationId?.startsWith('flow:')),
-  }))
+  }, track))
 }
 
 export function scTracksToUnified(ts: ScTrack[]): UnifiedTrack[] {
