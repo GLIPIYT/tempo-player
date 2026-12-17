@@ -1,6 +1,6 @@
 import './wideSilk.css'
 
-// Use the central Silk's paint servers so the three folds catch the same light.
+// The central Silk defines the shared gradients so all three folds catch the same light.
 export default function WideSilk() {
   return (
     <div className="wide-silk" aria-hidden="true">

@@ -5194,7 +5194,7 @@ dependencies = [
 
 [[package]]
 name = "tempo"
-version = "1.7.0-beta"
+version = "1.7.0-beta2"
 dependencies = [
  "base64 0.22.1",
  "biquad",

@@ -1,6 +1,6 @@
 [package]
 name = "tempo"
-version = "1.7.0-beta"
+version = "1.7.0-beta2"
 description = "Tempo - local-first desktop music player"
 edition = "2021"
 

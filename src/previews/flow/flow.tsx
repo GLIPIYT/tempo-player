@@ -10,7 +10,6 @@ import { added, favorites, mixes, picks, recent, time, type Mix } from './music'
 import { ru } from '../../i18n/ru'
 import { wrapped } from '../../components/home/flow/songs'
 import FlowHero from '../../components/home/flow/FlowHero'
-import WideSilk from './WideSilk'
 import './flow.css'
 
 type Panel = 'mixes' | 'songs' | 'settings' | 'added' | 'create'
@@ -158,7 +157,6 @@ function Home() {
     </header>
     {results ? (results.length ? <List songs={results} actions={actions} /> : <p>Треки не найдены</p>) : <>
       <FlowHero t={key => ru[key] ?? key} mix={mix} index={index} playing={inMix && session.playing}
-        backdrop={<WideSilk />}
         dislike={rated && <Icon className="flow-down" label="Дизлайк в потоке" onClick={() => actions.select(mix.songs, index + 1)}>
           <ThumbsDown size={19} />
         </Icon>}
