@@ -35,6 +35,7 @@ const fields: Record<SettingsSectionId, readonly Group[]> = {
     card('SoundCloud', ['Sign in to SoundCloud', 'Sign out of SoundCloud', 'аккаунт авторизация']),
     card('My flow', ['Mix SoundCloud recommendations into My flow', 'Мой поток рекомендации саундклауд'],
       ['Library tracks per SoundCloud pick', 'частота треков в потоке'],
+      ['Look up tracks on MusicBrainz', 'жанры теги метаданные ISRC'],
       ['Excluded from My flow', 'Restore to My flow', 'дизлайки исключения']),
     card('SoundCloud capture', 'Choose capture blocks automatically', 'Concurrent capture blocks'),
   ],

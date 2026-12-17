@@ -18,6 +18,7 @@ export interface ScTrack {
   hasProtected?: boolean
   uploaderId?: string | null
   uploaderName?: string | null
+  uploaderVerified?: boolean
   metadataArtist?: string | null
   genre?: string | null
   tags?: string[] | null

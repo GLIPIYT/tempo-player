@@ -7,6 +7,7 @@ import type { StarterPlan } from './flowStarter'
 
 export interface FlowCandidate {
   track: ScTrack
+  alternates?: readonly ScTrack[]
   group: string
   seeds: string[]
   origins: string[]

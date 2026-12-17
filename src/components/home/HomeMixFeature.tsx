@@ -18,6 +18,7 @@ import { dislikeInFlow } from '../common/dislikeInFlow'
 import { useLikes } from '../../hooks/useLikes'
 import { useFlowTaste } from '../../features/home/flowFeedback'
 import { flowKey } from '../../features/home/flowTaste'
+import { originalFor, originalLink, useFlowOriginals } from '../../features/home/flowOriginals'
 import { GuideFlowContext } from '../onboarding/flowContext'
 import Modal from '../common/Modal'
 import { useMixReorder } from './useMixReorder'
@@ -133,6 +134,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const t = useT()
   const { settings } = useSettings()
   const current = usePlayerField('currentTrack')
+  const originals = useFlowOriginals()
   const { navigate } = useNav()
   const artistRequest = useRef(0)
   useEffect(() => () => { artistRequest.current++ }, [])
@@ -158,6 +160,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const view = useMemo(() => {
     if (!mix || !preview) return null
     const session = playingMix(preview, current, queue)
+    const queuedFlow = new Map(queue.filter(entry => entry.flowEntry).map(entry => [entry.flowEntry, entry]))
     const seen = new Set<string>()
     const coverKey = (track: Track) => {
       const key = flowKey(track)
@@ -172,12 +175,19 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
       subtitle: mix.kind === 'artist' ? t('Artist mix')
         : mix.kind === 'custom' ? mix.description || t('Custom mix') : t(mix.description),
       tint: '#b7acff',
-      songs: session.tracks.map(track => ({
-        id: coverKey(track), artist: track.artistName || t('Unknown artist'),
-        image: track.coverPath, title: track.title, videoId: track.source === 'youtube' ? track.externalId : null,
-      })),
+      songs: session.tracks.map(track => {
+        const cloud = mix.kind === 'flow' && track.source === 'soundcloud'
+        const match = cloud && originals ? originalFor(track.externalId) : undefined
+        return {
+          id: coverKey(track), artist: match?.artist || track.artistName || t('Unknown artist'),
+          image: track.coverPath, title: match?.title ?? track.title, videoId: track.source === 'youtube' ? track.externalId : null,
+          songUrl: cloud ? originalLink(track, queuedFlow.get(track.flowEntry)) : undefined,
+          catalogId: cloud && settings.soundcloud.flowMusicBrainz ? track.externalId : undefined,
+          original: !!match,
+        }
+      }),
     }
-  }, [mix, preview, current, queue, t])
+  }, [mix, preview, current, queue, t, originals, settings.soundcloud.flowMusicBrainz])
 
   const endless = mix?.kind === 'flow' && !!view?.active
   const pendingNext = useRef<string | null>(null)
@@ -234,7 +244,9 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
         const request = ++artistRequest.current
         const sc = track.source === 'soundcloud'
         const queued = sc ? queue[mixQueueIndex(queue, mix.key, track)] : undefined
-        const target = await resolveFlowArtistView(track.artistName, sc ? track.externalId : null, queued?.artistSourceId)
+        const match = sc ? originalFor(track.externalId) : undefined
+        const target = await resolveFlowArtistView(match?.artist ?? track.artistName, match?.id ?? (sc ? track.externalId : null),
+          match?.uploaderId ?? queued?.artistSourceId)
         if (request === artistRequest.current) navigate(target)
       } : undefined}
     />

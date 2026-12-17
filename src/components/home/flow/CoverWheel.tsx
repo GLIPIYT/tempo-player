@@ -4,6 +4,9 @@ import { WheelGrab } from '../../library/wheelMotion'
 import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
 import { useCoverTint } from './coverTint'
 import { arcSlots, wrapped, type FlowSong } from './songs'
+import { openExternalUrl } from '../../../utils/externalLinks'
+import { toast } from '../../common/Toast'
+import { useCatalogInfo } from '../../../features/home/flowCatalog'
 
 export type ArtworkProps = { item: FlowSong; active: boolean }
 export type WheelOptions = {
@@ -114,6 +117,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
 
   const centre = Math.round(position)
   const song = songs[wrapped(centre, size)]
+  const catalogInfo = useCatalogInfo(song.catalogId)
   const art = useCoverTint(song, visible, onTint)
   const playLabel = t(playing ? 'Pause' : 'Play mix')
   return <>
@@ -156,7 +160,11 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
       })}
     </div>
     <div className="flow-caption" key={song.id} aria-live="polite">
-      <strong>{song.title}</strong>
+      {song.songUrl ? <button type="button" className="flow-song-link"
+        title={t(song.original ? 'Open original on SoundCloud' : 'Open on SoundCloud') + catalogInfo}
+        onClick={() => void openExternalUrl(song.songUrl!).catch(() => toast.show(t('Could not open external link'), 'error'))}>
+        {song.title}
+      </button> : <strong>{song.title}</strong>}
       <span>{onArtist && song.artist !== t('Unknown artist')
         ? <button type="button" className="flow-artist" title={song.artist} onClick={() => onArtist(wrapped(centre, size))}>{song.artist}</button>
         : song.artist}</span>

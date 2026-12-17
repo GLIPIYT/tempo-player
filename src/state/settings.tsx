@@ -175,6 +175,7 @@ export interface AppSettings {
     cacheBeforePlay: boolean
     recommendationPreviewAnalysis: boolean
     mixSoundCloudIntoFlow: boolean
+    flowMusicBrainz: boolean
     flowLocalTracks: number
   }
   ytdlp: {
@@ -250,7 +251,7 @@ export const defaultSettings: AppSettings = {
   audio: { normalize: false, crossfadeSec: 0, equalizer: DEFAULT_EQUALIZER_SETTINGS },
   // off by default: streaming starts immediately, which is what most people
   // expect from a search result
-  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2 },
+  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: false },
   // Empty by default: most people already have yt-dlp on PATH, and asking for
   // a path before anything works would be a poor first impression.
   ytdlp: { path: '' },
@@ -493,6 +494,7 @@ export function loadSettings(): AppSettings {
         cacheBeforePlay: parsed.soundcloud?.cacheBeforePlay ?? defaultSettings.soundcloud.cacheBeforePlay,
         recommendationPreviewAnalysis: parsed.soundcloud?.recommendationPreviewAnalysis === true,
         mixSoundCloudIntoFlow: parsed.soundcloud?.mixSoundCloudIntoFlow !== false,
+        flowMusicBrainz: parsed.soundcloud?.flowMusicBrainz === true,
         flowLocalTracks: clampInt(parsed.soundcloud?.flowLocalTracks, [0, 10], 2),
       },
       ytdlp: { ...defaultSettings.ytdlp, ...parsed.ytdlp },

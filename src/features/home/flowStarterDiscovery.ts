@@ -4,6 +4,7 @@ import type { ScTrack } from '../../types/models'
 import { duplicateConfidence, normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
 import { hasSupportedRecommendationTitle } from '../recommendations/title'
 import { directStream } from './flowPlaylistCache'
+import { chooseOriginal } from './flowCredits'
 
 const normalize = (s?: string | null) => normalizeRecordingText(s ?? '').replace(/ё/g, 'е')
 const credit = (track: ScTrack) => track.metadataArtist?.split(/\s*(?:,|;|\s+feat\.?\s+|\s+ft\.?\s+)\s*/iu)[0]?.trim()
@@ -35,6 +36,8 @@ async function findRecording(seed: ScTrack, artist: string): Promise<ScTrack[]> 
   const name = normalize(artist)
   const query = normalize(seed.title).startsWith(name + ' - ') ? seed.title : artist + ' ' + seed.title
   const tracks = await api.scSearchTracks(query.slice(0, 170), 16, 0)
+  const original = chooseOriginal(seed, tracks.filter(directStream))
+  if (original) return [original]
   for (const track of tracks) {
     if (track.id === seed.id || !directStream(track)) continue
     const exactPrefix = normalize(titleArtist(track)) === name

@@ -51,6 +51,8 @@ pub struct ScTrack {
     #[serde(default)]
     pub uploader_name: Option<String>,
     #[serde(default)]
+    pub uploader_verified: bool,
+    #[serde(default)]
     pub metadata_artist: Option<String>,
     #[serde(default)]
     pub genre: Option<String>,
@@ -297,6 +299,7 @@ fn map_track(item: &Value) -> Option<ScTrack> {
         has_protected: protected_duration.is_some(),
         uploader_id: item.pointer("/user/id").and_then(Value::as_i64).map(|id| id.to_string()),
         uploader_name: item.pointer("/user/username").and_then(Value::as_str).map(str::to_string),
+        uploader_verified: item.pointer("/user/verified").and_then(Value::as_bool).unwrap_or(false),
         metadata_artist: item.get("metadata_artist").and_then(Value::as_str)
             .or_else(|| item.pointer("/publisher_metadata/artist").and_then(Value::as_str))
             .filter(|s| !s.trim().is_empty()).map(str::to_string),
@@ -1582,7 +1585,7 @@ mod tests {
             id: "42".into(), title: "genre match".into(), artist: "artist".into(), duration_ms: 180_000,
             artwork_url: None, artist_avatar_url: None, permalink_url: None, streamable: true,
             has_progressive: true, has_hls: false, has_protected: false, uploader_id: None,
-            uploader_name: None, metadata_artist: None, genre: genre.map(str::to_string),
+            uploader_name: None, uploader_verified: false, metadata_artist: None, genre: genre.map(str::to_string),
             tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()), description: None, bpm: None, isrc: None,
         }
     }

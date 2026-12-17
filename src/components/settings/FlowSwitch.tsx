@@ -28,6 +28,14 @@ export default function FlowSwitch() {
       format={value => String(value)}
       onCommit={flowLocalTracks => update({ soundcloud: { flowLocalTracks } })} />}
     <div className="set-note">{enabled && t('At zero, only SoundCloud tracks play.') + ' '}{t('Offline, My flow plays music saved on this computer.')}</div>
+    {(enabled || target?.field === 'Look up tracks on MusicBrainz') && <>
+      <div className="set-row" data-setting="Look up tracks on MusicBrainz">
+        <span className="set-row-label">{t('Look up tracks on MusicBrainz')}</span>
+        <SettingsSwitch label={t('Look up tracks on MusicBrainz')} checked={settings.soundcloud.flowMusicBrainz}
+          onClick={() => update({ soundcloud: { flowMusicBrainz: !settings.soundcloud.flowMusicBrainz } })} />
+      </div>
+      <div className="set-note">{t('Sends the artist and title or ISRC of public SoundCloud tracks to MusicBrainz for tags and recording details.')}</div>
+    </>}
     {excluded.length > 0 && <button type="button" data-setting="Excluded from My flow" className="btn btn-ghost flow-excluded-open" onClick={() => setManaging(true)}>
       <ThumbsDown size={14} />{t('Excluded from My flow')} · {excluded.length}
     </button>}

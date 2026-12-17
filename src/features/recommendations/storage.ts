@@ -64,6 +64,7 @@ export function compactScTrack(track: ScTrack): ScTrack {
     streamable: track.streamable, hasProgressive: track.hasProgressive, hasHls: track.hasHls,
     hasProtected: track.hasProtected,
     uploaderId: text(track.uploaderId, 64), uploaderName: text(track.uploaderName, 128),
+    uploaderVerified: track.uploaderVerified === true,
     metadataArtist: text(track.metadataArtist, 128), genre: text(track.genre, 96), isrc: text(track.isrc, 32),
     tags: track.tags?.slice(0, 16).map(tag => tag.slice(0, 64)) ?? null,
     bpm: Number.isFinite(track.bpm) && track.bpm! >= 30 && track.bpm! <= 300 ? track.bpm : null,

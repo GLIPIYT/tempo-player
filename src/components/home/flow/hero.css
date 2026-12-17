@@ -101,7 +101,7 @@
 .flow-caption span { color: #c2bfc9; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .flow-caption span::before { content: '·'; margin-right: 8px; }
 .flow-caption span:has(.flow-artist) { display: flex; align-items: baseline; }
-.flow-caption .flow-artist {
+.flow-caption :is(.flow-artist, .flow-song-link) {
   min-width: 0;
   padding: 0;
   border: 0;
@@ -112,7 +112,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.flow-caption .flow-artist:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.flow-caption .flow-song-link { flex-shrink: 2; font-weight: 700; }
+.flow-caption :is(.flow-artist, .flow-song-link):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 @keyframes title-in { from { opacity: 0; transform: translateY(5px); } }
 .arc {
   position: absolute;

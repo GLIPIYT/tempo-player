@@ -8,6 +8,7 @@ import { flowMode, libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
 import { useFlowTaste } from './flowFeedback'
 import { usePlayerField } from '../../player/usePlayer'
 import { fromQueue } from './mixOrder'
+import { originalPreview, useFlowOriginals } from './flowOriginals'
 
 const subscribeNetwork = (notify: () => void) => {
   window.addEventListener('online', notify)
@@ -32,6 +33,7 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   const current = usePlayerField('currentTrack')
   const queue = usePlayerField('queue')
   const active = current?.homeMixKey === 'mix'
+  const originals = useFlowOriginals()
   const restored = useMemo(() => active ? queue.filter(item => item.homeMixKey === 'mix').map(item => ({
     ...fromQueue(item), flowEntry: item.flowEntry,
   })) : [], [active, queue])
@@ -65,7 +67,8 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
     // Do not tear down the wheel while a like, cache write or new session
     // re-ranks the next batch. A dislike must take effect synchronously.
     const reuse = batch?.mode === mode && (batch.base === base || batch.tracks.length > 0)
-    const tracks = restored.length ? restored : reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
+    const preview = reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
+    const tracks = restored.length ? restored : mode >= 0 && originals ? originalPreview(preview, feedback) : preview
     if (!tracks.length && data && mode >= 0 && batch?.mode !== mode) return undefined
     // Keep Flow selected when the last eligible recording is excluded.
     // Falling back to the hourly mix here would show the same song again.
@@ -75,5 +78,5 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
       description: mode < 0 ? 'Music from your library' : mode === 0 || (!restored.length && !base.length && tracks.length > 0) ? 'Only SoundCloud' : 'Your music with SoundCloud picks',
       tracks,
     }
-  }, [mode, base, batch, data, t, feedback, restored])
+  }, [mode, base, batch, data, t, feedback, restored, originals])
 }

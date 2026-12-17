@@ -8,7 +8,10 @@ import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued } fr
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
-import { getFlowTaste, rememberFlowPass, useFlowTaste } from './flowFeedback'
+import { getFlowTaste, recentFlowStreams, rememberFlowPass, useFlowTaste } from './flowFeedback'
+import { recentRecordings } from './flowRecency'
+import { flowSource, originalTail, useFlowOriginals, warmOriginals } from './flowOriginals'
+import { warmFlowCatalog } from './flowCatalog'
 
 const LOOKAHEAD = 9
 
@@ -54,6 +57,21 @@ export default function FlowBridge() {
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
   const current = queue[index]
+  const originals = useFlowOriginals()
+  useEffect(() => {
+    if (mode < 0 || current?.homeMixKey !== 'mix') return
+    const upcoming = queue.slice(index, index + 10).filter(item => item.homeMixKey === 'mix'
+      && item.flowPick && item.dbId == null && item.source === 'soundcloud')
+    if (!upcoming.length) return
+    function check() {
+      if ((recommendationService.getSnapshot().retryAt ?? 0) > Date.now()) return
+      warmOriginals(upcoming)
+      warmFlowCatalog(upcoming.flatMap(item => flowSource(item) ?? []))
+    }
+    check()
+    const timer = setInterval(check, 12_000)
+    return () => clearInterval(timer)
+  }, [queue, current, index, mode])
   useEffect(() => {
     if (current?.homeMixKey === 'mix') rememberFlowPass(current)
   }, [current])
@@ -73,6 +91,17 @@ export default function FlowBridge() {
     }
     const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
     const changed = upcoming.some(entry => entry.flowSpacing !== mode)
+    if (!changed && mode >= 0 && current?.homeMixKey === 'mix' && originals) {
+      let played: ReturnType<typeof recentRecordings> | undefined
+      const replacement = originalTail(queue, index, feedback, track => {
+        played ??= recentRecordings(recentFlowStreams(), queue.slice(0, index + 1), recommendationService.flowRecordingGroup)
+        return played(track)
+      })
+      if (replacement) {
+        playerController.extendFlow(replacement, true)
+        return
+      }
+    }
     // Home can be played before the first recommendation response arrives.
     // Backfill the stream once picks are available, keeping the playing song.
     const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(LOOKAHEAD, mode)
@@ -147,6 +176,6 @@ export default function FlowBridge() {
       void refill().catch(() => { if (stillCurrent()) later() })
     }, refresh || upcoming.length < 4 || pending.current ? 0 : 100)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback])
+  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current])
   return null
 }

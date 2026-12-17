@@ -1453,7 +1453,7 @@ class RecommendationService {
       const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
         .filter(key => !feedback?.blocked.has(key) && !feedback?.blocked.has(origins.get(key) ?? key))
       return {
-        track: item.track, group: this.group(item.groupKey), seeds,
+        track: item.track, alternates: item.alternates, group: this.group(item.groupKey), seeds,
         origins: [...new Set(seeds.map(key => origins.get(key) ?? this.group(key)))],
         affinity: candidateScore(item, profile),
       }

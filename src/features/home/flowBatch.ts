@@ -8,6 +8,8 @@ import { recentRecordings } from './flowRecency'
 import { flowSourceIds } from './flowPlaylists'
 import { starterFlow } from './flowStarter'
 import { likedArtistTracks } from './flowStarterDiscovery'
+import { resolvePoolOriginals, warmOriginals } from './flowOriginals'
+import { warmFlowCatalog } from './flowCatalog'
 import { cachedFlowSets, directStream } from './flowPlaylistCache'
 
 const none: Track[] = []
@@ -185,7 +187,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const allowed = (item: FlowCandidate) => !pool.recent(item.track, item.group)
     && !feedback.isBlocked(item.track, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
-  let candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
+  let candidates: FlowCandidate[] = recommendationService.getFlowCandidates(feedback).filter(allowed)
   const starting = !base.length && flowSourceIds.length > 0
     && ((feedback.positiveCount < 20 && pool.sparse) || candidates.length < 6)
   if (refresh && candidates.length < 12) {
@@ -208,7 +210,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
       .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track)
         && feedback.seedStrength(track) >= 0
         && (!('sourceId' in track) || feedback.seedStrength(track) > 0 || track.flowEntry?.startsWith('first-')))
-      .sort((a, b) => feedback.seedStrength(b) - feedback.seedStrength(a))
+      .sort((a, b) => (feedback.seedStrength(b) + feedback.timeScore(b)) - (feedback.seedStrength(a) + feedback.timeScore(a)))
     const seeds = new Set(sources.map(track => 'sourceId' in track ? track.sourceId : track.externalId)
       .filter((id): id is string => !!id))
     for (const id of starter?.seedIds ?? []) seeds.add(id)
@@ -252,6 +254,16 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
       if (candidates.length >= 12) break
     }
   }
+  const raw = candidates
+  candidates = resolvePoolOriginals(candidates, allowed)
+  // Keep the starter position and language/mood channel on substitutions.
+  if (starter) {
+    const directions = new Map(raw.map(item => [item.group, starter.plan.picks.get(item.track.id)]))
+    for (const item of candidates) {
+      const direction = directions.get(item.group)
+      if (direction) starter.plan.picks.set(item.track.id, direction)
+    }
+  }
   const matches = candidates.length && data.total > data.mixLibrary.length ? await matchLibrary(candidates, data.total) : none
   let preceding = 0
   for (let i = previous.length - 1; i >= 0; i--) {
@@ -268,6 +280,10 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const result = !base.length && pool.sparse ? ranked.slice(0, 8) : coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
   for (const item of candidates) if (chosen.has(item.track.id)) rememberSoundCloudTrack(item.track)
+  if (canRequest && result.length) {
+    warmOriginals(result)
+    warmFlowCatalog(candidates.filter(item => !chosen.has(item.track.id)).map(item => item.track))
+  }
   if (refresh && feedback.positiveCount && candidates.length > chosen.size) {
     recommendationService.warmFlowAudio(candidates.filter(item => !chosen.has(item.track.id) && directStream(item.track))
       .slice(0, 8).map(item => item.track))

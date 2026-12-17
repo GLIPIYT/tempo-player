@@ -3,6 +3,8 @@ import { useSyncExternalStore } from 'react'
 import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import type { ListeningEvent } from '../recommendations/types'
 import { buildFlowTaste, flowArtistName, flowTags, sameFlowArtist, type FlowArtist, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
+import type { FlowTimeEvent } from './flowTime'
+import { flowCatalogTags } from './flowCatalog'
 
 const STORAGE = 'tempo.flow.feedback.v1'
 const ARTISTS = 'tempo.flow.artistLikes.v1'
@@ -52,6 +54,7 @@ const hints = new Map(saved.hints)
 const likes = new Map<number, FlowVote>()
 let dislikes = saved.dislikes
 const listening = new Map<string, ListeningVote & { at: number }>()
+const timeListening = new Map<string, FlowTimeEvent>()
 // The native queue trims its played prefix to 24 entries. Remember recent
 // streams separately, including quick skips that carry no taste weight.
 const recentStreams = new Map<string, { at: number; row: FlowVote }>()
@@ -86,7 +89,7 @@ export const useFlowDislikes = () => useSyncExternalStore(subscribe, () => disli
 export const useFlowArtists = () => useSyncExternalStore(subscribe, () => artistLikes)
 
 function publish() {
-  taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes)
+  taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes, timeListening.values())
   for (const listener of listeners) listener()
 }
 export function resetFlowListening() {
@@ -94,6 +97,7 @@ export function resetFlowListening() {
   discardedBefore = 0
   recentStreams.clear()
   listening.clear()
+  timeListening.clear()
   publish()
 }
 
@@ -109,9 +113,11 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
       discardedBefore = 0
       recentStreams.clear()
       listening.clear()
+      timeListening.clear()
       changed = true
     }
     const at = event.startedAt
+    if (!Number.isFinite(at) || at > now || now - at > 60 * DAY) continue
     const duration = event.durationSec ?? event.track.durationSec ?? 0
     const key = event.trackKey
     const track = event.track
@@ -122,23 +128,38 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     }
     const skipped = event.endReason === 'next' || event.endReason === 'select'
     if ((!skipped && event.endReason !== 'end') || event.elapsedSec < 1.5 || duration < 20
-      || !Number.isFinite(event.coveredSec) || now - at > 60 * 86400000) continue
-    const prior = listening.get(key)
-    if (at <= discardedBefore || (prior && prior.at >= at)) continue
+      || !Number.isFinite(event.coveredSec)) continue
     // Unique source seconds exclude seeking, waiting and replayed fragments.
     const share = Math.min(1, event.coveredSec / duration)
     const weight = share >= .65 ? .12 + .28 * ((share - .65) / .35)
       : skipped && share < .45 ? -.48 * (1 - share / .45) : 0
     if (!weight) continue
+    // The same song can be a morning favourite and an evening skip.
+    // Only collapse repeated plays within the same local hour.
+    const date = new Date(at)
+    const timeKey = JSON.stringify([track.provenance?.recordingGroup ?? key,
+      date.getFullYear(), date.getMonth(), date.getDate(), date.getHours()])
+    const updateTime = (timeListening.get(timeKey)?.at ?? 0) < at
+    const updateGeneral = at > discardedBefore && (listening.get(key)?.at ?? 0) < at
+    if (!updateTime && !updateGeneral) continue
     const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '), seconds: duration,
-      genre: track.traits?.genre ?? null, seedIds: track.provenance?.seedIds?.slice(0, 2),
-      tags: flowTags(track.traits?.tags), bpm: track.traits?.bpm ?? undefined }
+      genre: track.traits?.genre ?? null, group: track.provenance?.recordingGroup, seedIds: track.provenance?.seedIds?.slice(0, 2),
+      tags: flowTags([...(track.source === 'soundcloud' ? flowCatalogTags(track.sourceId) ?? [] : []), ...(track.traits?.tags ?? [])]),
+      bpm: track.traits?.bpm ?? undefined }
+    if (updateTime) {
+      timeListening.set(timeKey, { key, row, at, value: weight })
+      changed = true
+    }
+    if (!updateGeneral) continue
     const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
     listening.set(key, { row, value, at })
     changed = true
   }
   trimRecent()
   if (!changed) return
+  if (timeListening.size > 1200) {
+    for (const [key] of [...timeListening].sort((a, b) => b[1].at - a[1].at).slice(1200)) timeListening.delete(key)
+  }
   if (listening.size > 300) {
     for (const [key, entry] of [...listening].sort((a, b) => b[1].at - a[1].at).slice(300)) {
       discardedBefore = Math.max(discardedBefore, entry.at)
@@ -166,7 +187,8 @@ function evidence(track: FlowInput) {
   const sc = getKnownSoundCloudTrack(row.key.slice('soundcloud:'.length))
   const hint = hints.get(row.key)
   row.genre ||= sc?.genre || hint?.genre || null
-  row.tags ??= flowTags(sc?.tags) ?? hint?.tags
+  const catalog = flowCatalogTags(row.key.slice('soundcloud:'.length))
+  row.tags = flowTags([...(catalog ?? []), ...(row.tags ?? sc?.tags ?? hint?.tags ?? [])])
   row.bpm ??= sc?.bpm ?? hint?.bpm
   row.seedIds ??= hint?.seedIds
   const credits = [sc?.metadataArtist, sc?.artist, sc?.uploaderName, ...(hint?.aliases ?? [])]

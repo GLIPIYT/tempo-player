@@ -4,6 +4,9 @@ export type FlowSong = {
   artist: string
   image: string | null
   videoId?: string | null
+  songUrl?: string
+  catalogId?: string | null
+  original?: boolean
 }
 
 export type FlowMix = { key?: string; title: string; subtitle: string; tint: string; songs: FlowSong[] }

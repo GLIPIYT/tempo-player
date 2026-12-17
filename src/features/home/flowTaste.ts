@@ -1,5 +1,6 @@
 import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { normalizeRecordingText } from '../recommendations/identity'
+import { buildFlowTime, type FlowTimeEvent } from './flowTime'
 
 // Only these fields are needed from a liked library row. Never retain artwork,
 // paths, audio or the player's queue in the taste profile.
@@ -145,7 +146,8 @@ const affinity = (map: Counts, key: string, prior: number) => {
 
 export type ListeningVote = { row: FlowVote; value: number }
 export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = [],
-  artistLikes: readonly FlowArtist[] = []) {
+  artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = []) {
+  const time = buildFlowTime(timeEvents)
   const preferred = new Set(artistLikes.map(artist => flowArtistName(artist.name)).filter(Boolean))
   const accounts = new Set(artistLikes.flatMap(artist => artist.scId ? [artist.scId] : []))
   const blocked = new Set<string>()
@@ -163,9 +165,19 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const tags: Counts = new Map(), tempos: Counts = new Map()
   const cache = new WeakMap<FlowInput, Traits>()
   const scores = new WeakMap<FlowInput, number>()
+  const timeRows = new WeakMap<FlowInput, FlowVote>()
+  function timeRow(track: FlowInput) {
+    let row = timeRows.get(track)
+    if (!row) { row = flowVote(track); timeRows.set(track, row) }
+    return row
+  }
+  function timeScore(track: FlowInput) {
+    if (blocked.size && blockingKey(track)) return 0
+    return time.score(timeRow(track))
+  }
   function traits(track: FlowInput) {
     let result = cache.get(track)
-    if (!result) { result = describe(flowVote(track)); cache.set(track, result) }
+    if (!result) { result = voteTraits(timeRow(track)); cache.set(track, result) }
     return result
   }
   function match(recording: string | null, seconds: number | null) {
@@ -224,9 +236,9 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   const isBlocked = (track: FlowInput, group?: string) => !!blockingKey(track, group)
   function score(track: FlowInput) {
-    if (!blocked.size && !liked.size && !engagement.size && !artistLikes.length) return 0
+    if (!blocked.size && !liked.size && !engagement.size && !artistLikes.length) return timeScore(track)
     const cached = scores.get(track)
-    if (cached != null) return cached
+    if (cached != null) return cached + timeScore(track)
     const info = traits(track)
     const artist = info.artists.reduce((total, name, i) => total + affinity(artists, name, 2) * (i === 0 ? 1 : .45), 0)
     const genre = info.genres.reduce((sum, name) => sum + affinity(genres, name, 6), 0) / Math.max(1, info.genres.length)
@@ -241,7 +253,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
       + Math.max(-.52, Math.min(.52, tagScore * .48)) + tempo * .32 + (engagement.get(flowKey(track)) ?? 0)))
       + (preferredArtist ? 1.15 : 0)
     scores.set(track, result)
-    return result
+    return result + timeScore(track)
   }
   const artistKey = (track: FlowInput) => traits(track).artists[0] ?? ''
   const recordingKey = (track: FlowInput) => traits(track).recording
@@ -262,7 +274,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     for (const key of blocked) yield [key, -1]
     yield* engagement
   }
-  return { isBlocked, blockingKey, score, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
+  return { isBlocked, blockingKey, score, timeScore, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

@@ -1,4 +1,5 @@
 mod child;
+mod flow_catalog;
 #[cfg(debug_assertions)]
 mod dev_perf;
 mod commands;
@@ -258,6 +259,7 @@ pub fn run() {
             commands::set_taskbar_progress,
             commands::sc_popular_tracks,
             commands::sc_search_tracks,
+            flow_catalog::flow_catalog,
             commands::sc_search_playlists,
             commands::sc_search_artists,
             commands::sc_related_tracks,
