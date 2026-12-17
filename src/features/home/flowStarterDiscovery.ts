@@ -1,4 +1,5 @@
 import { api } from '../../api/client'
+import { flowTags, type FlowArtist } from './flowTaste'
 import type { ScTrack } from '../../types/models'
 import { duplicateConfidence, normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
 import { hasSupportedRecommendationTitle } from '../recommendations/title'
@@ -83,13 +84,32 @@ let nextLookup = 0
 
 function request(key: string, fetch: () => Promise<ScTrack[]>) {
   const work = fetch().then(tracks => {
-    const compact = tracks.map(track => ({ ...track, description: undefined, tags: undefined }))
+    const compact = tracks.map(track => ({ ...track, description: undefined, tags: flowTags(track.tags) }))
     pages.set(key, { tracks: compact, expires: Date.now() + (tracks.length ? 6 : 1) * 3600_000 })
   }).catch(error => {
     if (/\b429\b/.test(String(error))) nextLookup = Date.now() + 15 * 60_000
     pages.set(key, { tracks: [], expires: Date.now() + 10 * 60_000 })
   }).finally(() => { pending.delete(key) })
   pending.set(key, work)
+}
+
+// Warm a single explicitly liked SC profile in the same rate budget as
+// starter discovery. Never send local artist names to a search service here.
+export function likedArtistTracks(likes: readonly FlowArtist[], canRequest: boolean) {
+  const now = Date.now()
+  for (const [key, page] of pages) if (now >= page.expires) pages.delete(key)
+  const artists = likes.filter(item => item.scId).slice(0, 24)
+  if (canRequest && !pending.size && now >= nextLookup) {
+    const id = artists.find(item => !pages.has('liked:' + item.scId))?.scId
+    if (id) {
+      nextLookup = now + 60_000
+      request('liked:' + id, async () => {
+        const tracks = await api.scArtistTracks(id, 32, 0)
+        return tracks.filter(track => track.uploaderId === id && eligible(track)).slice(0, 16)
+      })
+    }
+  }
+  return () => artists.flatMap(item => pages.get('liked:' + item.scId)?.tracks ?? [])
 }
 
 // At most one artist page and one recording search per window, shared by

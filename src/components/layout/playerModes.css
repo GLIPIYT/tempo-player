@@ -121,6 +121,9 @@ html .app-shell > .qpanel {
 .pb-horizontal .pb-right {
   max-width: 34cqw;
 }
+.pb-horizontal .pb-right {
+  justify-self: end;
+}
 .pb-slot:has(.pb-speed-control) {
   position: relative;
 }

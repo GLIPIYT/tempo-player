@@ -2,6 +2,7 @@ import { api } from '../../api/client'
 import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
 import type { ScTrack } from '../../types/models'
 import { flowSourceIds } from './flowPlaylists'
+import { flowTags } from './flowTaste'
 
 const HOUR = 3600_000
 const REFRESH = 12 * HOUR
@@ -65,7 +66,7 @@ async function fetchPage(id: string) {
       // Sample the whole set instead of always playing the first page.
       const index = count < maxTracks ? count : Math.floor(Math.random() * (count + 1))
       count++
-      if (index < maxTracks) selected[index] = { ...track, description: undefined, tags: undefined }
+      if (index < maxTracks) selected[index] = { ...track, description: undefined, tags: flowTags(track.tags) }
     }
     const page = { time: Date.now(), tracks: selected }
     pages.set(id, page)

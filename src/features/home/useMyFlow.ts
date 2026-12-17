@@ -6,6 +6,8 @@ import type { HourMix } from '../../utils/hourMixes'
 import { recommendationService } from '../recommendations/service'
 import { flowMode, libraryBatch, libraryPool, makeFlowBatch } from './flowBatch'
 import { useFlowTaste } from './flowFeedback'
+import { usePlayerField } from '../../player/usePlayer'
+import { fromQueue } from './mixOrder'
 
 const subscribeNetwork = (notify: () => void) => {
   window.addEventListener('online', notify)
@@ -27,7 +29,16 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   const mode = useFlowMode()
   const t = useT()
   const feedback = useFlowTaste()
-  const pool = useMemo(() => data && libraryPool(data, hour?.tracks ?? picks, feedback), [data, hour, picks, feedback])
+  const current = usePlayerField('currentTrack')
+  const queue = usePlayerField('queue')
+  const active = current?.homeMixKey === 'mix'
+  const restored = useMemo(() => active ? queue.filter(item => item.homeMixKey === 'mix').map(item => ({
+    ...fromQueue(item), flowEntry: item.flowEntry,
+  })) : [], [active, queue])
+  // FlowBridge already maintains the playing queue. Do not fetch a competing
+  // preview each time a listening session finishes while Home is visible.
+  const pool = useMemo(() => !restored.length && data ? libraryPool(data, hour?.tracks ?? picks, feedback) : null,
+    [restored, data, hour, picks, feedback])
   const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool, [], mode) : [], [pool, mode])
   const hasData = !!data
   const [retry, setRetry] = useState(0)
@@ -54,15 +65,15 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
     // Do not tear down the wheel while a like, cache write or new session
     // re-ranks the next batch. A dislike must take effect synchronously.
     const reuse = batch?.mode === mode && (batch.base === base || batch.tracks.length > 0)
-    const tracks = reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
+    const tracks = restored.length ? restored : reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
     if (!tracks.length && data && mode >= 0 && batch?.mode !== mode) return undefined
     // Keep Flow selected when the last eligible recording is excluded.
     // Falling back to the hourly mix here would show the same song again.
     if (!tracks.length && !((mode === 0 || feedback.blocked.size) && data && (data.total || data.played.length))) return null
     return {
       key: 'mix', kind: 'flow', title: t('My flow'),
-      description: mode < 0 ? 'Music from your library' : mode === 0 || (!base.length && tracks.length > 0) ? 'Only SoundCloud' : 'Your music with SoundCloud picks',
+      description: mode < 0 ? 'Music from your library' : mode === 0 || (!restored.length && !base.length && tracks.length > 0) ? 'Only SoundCloud' : 'Your music with SoundCloud picks',
       tracks,
     }
-  }, [mode, base, batch, data, t, feedback])
+  }, [mode, base, batch, data, t, feedback, restored])
 }

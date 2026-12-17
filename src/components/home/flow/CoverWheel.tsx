@@ -10,6 +10,8 @@ export type WheelOptions = {
   t: (key: string) => string
   Artwork?: ComponentType<ArtworkProps>
   onTrackMenu?: (event: MouseEvent, index: number) => void
+  onArtist?: (index: number) => void
+  endless?: boolean
 }
 
 type Props = WheelOptions & {
@@ -21,7 +23,7 @@ type Props = WheelOptions & {
   onTint: (color: string | null) => void
 }
 
-export default function CoverWheel({ songs, index, visible, playing, choose, onTint, t, Artwork, onTrackMenu }: Props) {
+export default function CoverWheel({ songs, index, visible, playing, choose, onTint, t, Artwork, onTrackMenu, onArtist, endless }: Props) {
   const [position, paint] = useState(index)
   const cursor = useRef(index)
   const frame = useRef(0)
@@ -68,10 +70,10 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
       cursor.current = anchor < 0 ? index : anchor + (cursor.current - centre)
       paint(cursor.current)
     }
-    if (reordered || !visible || wrapped(target.current, size) !== index) {
-      settle(closestTurn(cursor.current, index, size))
+    if (reordered || !visible || (endless ? target.current : wrapped(target.current, size)) !== index) {
+      settle(endless ? index : closestTurn(cursor.current, index, size))
     }
-  }, [index, size, visible, settle, songs])
+  }, [index, size, visible, settle, songs, endless])
 
   function move(event: PointerEvent<HTMLDivElement>) {
     if (grab.current?.pointer !== event.pointerId) return
@@ -84,6 +86,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
       dragged.current = true
     }
     cursor.current += travel
+    if (endless) cursor.current = Math.min(size - 1, Math.max(0, cursor.current))
     if (!frame.current) frame.current = requestAnimationFrame(() => {
       frame.current = 0
       paint(cursor.current)
@@ -99,10 +102,11 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
     delete event.currentTarget.dataset.dragging
     dragged.current = !released || !click
     if (!released || click) {
-      settle(closestTurn(cursor.current, index, size))
+      settle(endless ? index : closestTurn(cursor.current, index, size))
       return
     }
-    const end = coastTarget(cursor.current, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : speed, size)
+    const coast = coastTarget(cursor.current, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : speed, size)
+    const end = endless ? Math.min(size - 1, Math.max(0, coast)) : coast
     settle(end, true)
     const next = wrapped(end, size)
     if (next !== index) choose(next)
@@ -137,6 +141,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
         }
       }}>
       {visible && arcSlots(songs, centre).map(({ offset, song: item }) => {
+        if (endless && centre + offset >= size) return null
         const pose = arcPose(offset + centre - position, size)
         return <button type="button" className="arc-song" key={item.id} ref={offset === 0 ? art : undefined} data-slot={Math.abs(offset)}
           tabIndex={offset === 0 ? 0 : -1}
@@ -151,7 +156,10 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
       })}
     </div>
     <div className="flow-caption" key={song.id} aria-live="polite">
-      <strong>{song.title}</strong><span>{song.artist}</span>
+      <strong>{song.title}</strong>
+      <span>{onArtist && song.artist !== t('Unknown artist')
+        ? <button type="button" className="flow-artist" title={song.artist} onClick={() => onArtist(wrapped(centre, size))}>{song.artist}</button>
+        : song.artist}</span>
     </div>
   </>
 }

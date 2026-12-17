@@ -6,6 +6,7 @@ import ScArtwork from '../components/common/ScArtwork'
 import EditorialDetailLayout from '../components/common/EditorialDetailLayout'
 import CollectionArtistTabs from '../components/common/CollectionArtistTabs'
 import CollectionFavoriteButton from '../components/common/CollectionFavoriteButton'
+import ArtistLikeButton from '../components/common/ArtistLikeButton'
 import CollectionPlayButton from '../components/common/CollectionPlayButton'
 import CollectionShuffleButton from '../components/common/CollectionShuffleButton'
 import OnlineCollectionTracks from '../components/common/OnlineCollectionTracks'
@@ -160,7 +161,8 @@ export default function ScArtistPage({ artistId, fallback }: { artistId: string;
       actions={
         <>
           <CollectionPlayButton disabled={!canPlay} onClick={() => play()} />
-          <CollectionFavoriteButton disabled={busy} onClick={() => void keep()} />
+          <ArtistLikeButton name={artist.username} scId={artist.id} />
+          <CollectionFavoriteButton artist disabled={busy} onClick={() => void keep()} />
           <CollectionShuffleButton disabled={!canPlay} onPlay={play} />
           {artist.permalinkUrl && (
             <button type="button" className="collection-icon-action" title={t('Open on SoundCloud')} aria-label={t('Open on SoundCloud')}

@@ -2,13 +2,16 @@ import { invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import type { ListeningEvent } from '../recommendations/types'
-import { buildFlowTaste, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
+import { buildFlowTaste, flowArtistName, flowTags, sameFlowArtist, type FlowArtist, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
 
 const STORAGE = 'tempo.flow.feedback.v1'
-type MetadataHint = Pick<FlowVote, 'genre' | 'aliases' | 'seedIds'>
+const ARTISTS = 'tempo.flow.artistLikes.v1'
+type MetadataHint = Pick<FlowVote, 'genre' | 'aliases' | 'seedIds' | 'tags' | 'bpm'>
 type Saved = { dislikes: FlowVote[]; hints: [string, MetadataHint][] }
 function validHint(row: MetadataHint) {
   return !!row && (row.genre == null || typeof row.genre === 'string')
+    && (row.tags == null || (Array.isArray(row.tags) && row.tags.length <= 8 && row.tags.every(v => typeof v === 'string')))
+    && (row.bpm == null || Number.isFinite(row.bpm))
     && (row.seedIds == null || (Array.isArray(row.seedIds) && row.seedIds.length <= 2 && row.seedIds.every(v => typeof v === 'string')))
     && (row.aliases == null || (Array.isArray(row.aliases) && row.aliases.every(v => typeof v === 'string')))
 }
@@ -26,6 +29,23 @@ function read(): Saved {
 }
 
 const saved = read()
+function readArtists(): FlowArtist[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(ARTISTS) ?? '[]')
+    if (Array.isArray(data)) return data.filter(a => typeof a?.name === 'string' && flowArtistName(a.name)
+      && (a.scId == null || typeof a.scId === 'string'))
+  } catch { /* An unreadable preference should not interrupt playback. */ }
+  return []
+}
+let artistLikes = readArtists()
+export function toggleFlowArtist(artist: FlowArtist) {
+  if (!flowArtistName(artist.name)) return
+  const remaining = artistLikes.filter(item => !sameFlowArtist(item, artist))
+  const next = remaining.length === artistLikes.length ? [artist, ...artistLikes] : remaining
+  localStorage.setItem(ARTISTS, JSON.stringify(next))
+  artistLikes = next
+  publish()
+}
 // Likes themselves always belong to the library. SC streaming metadata can
 // carry a genre that isn't present in the downloaded file's tags.
 const hints = new Map(saved.hints)
@@ -36,13 +56,25 @@ const listening = new Map<string, ListeningVote & { at: number }>()
 // streams separately, including quick skips that carry no taste weight.
 const recentStreams = new Map<string, { at: number; row: FlowVote }>()
 const DAY = 86_400_000
+const HISTORY_LIMIT = 320
+function trimRecent() {
+  if (recentStreams.size <= HISTORY_LIMIT) return
+  for (const [key] of [...recentStreams].sort((a, b) => b[1].at - a[1].at).slice(HISTORY_LIMIT)) recentStreams.delete(key)
+}
+// A fast skip may happen before audio starts, with no listening event at all.
+// Avoid reshuffling that cover back in without treating this as a negative vote.
+export function rememberFlowPass(track: FlowInput) {
+  const row = flowVote(track)
+  recentStreams.set(row.key, { at: Date.now(), row })
+  trimRecent()
+}
 export function recentFlowStreams() {
   const cutoff = Date.now() - DAY
-  return [...recentStreams.values()].filter(item => item.at >= cutoff).map(item => item.row)
+  return [...recentStreams.values()].filter(item => item.at >= cutoff).sort((a, b) => a.at - b.at).map(item => item.row)
 }
 let historyGeneration = -1
 let discardedBefore = 0
-let taste = buildFlowTaste(likes.values(), dislikes, listening.values())
+let taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes)
 const listeners = new Set<() => void>()
 function subscribe(notify: () => void) {
   listeners.add(notify)
@@ -51,9 +83,10 @@ function subscribe(notify: () => void) {
 export const getFlowTaste = () => taste
 export const useFlowTaste = () => useSyncExternalStore(subscribe, getFlowTaste)
 export const useFlowDislikes = () => useSyncExternalStore(subscribe, () => dislikes)
+export const useFlowArtists = () => useSyncExternalStore(subscribe, () => artistLikes)
 
 function publish() {
-  taste = buildFlowTaste(likes.values(), dislikes, listening.values())
+  taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes)
   for (const listener of listeners) listener()
 }
 export function resetFlowListening() {
@@ -82,7 +115,7 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     const duration = event.durationSec ?? event.track.durationSec ?? 0
     const key = event.trackKey
     const track = event.track
-    if (track.source === 'soundcloud' && event.endReason !== 'error' && now - at <= DAY
+    if (event.endReason !== 'error' && now - at <= DAY
       && at > (recentStreams.get(key)?.at ?? 0)) {
       recentStreams.set(key, { at, row: { key, title: track.title, artist: track.artists.join(', '),
         seconds: duration, genre: null, group: track.provenance?.recordingGroup } })
@@ -97,15 +130,14 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     const weight = share >= .65 ? .12 + .28 * ((share - .65) / .35)
       : skipped && share < .45 ? -.48 * (1 - share / .45) : 0
     if (!weight) continue
-    const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '),
-      seconds: duration, genre: track.traits?.genre ?? null, seedIds: track.provenance?.seedIds?.slice(0, 2) }
+    const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '), seconds: duration,
+      genre: track.traits?.genre ?? null, seedIds: track.provenance?.seedIds?.slice(0, 2),
+      tags: flowTags(track.traits?.tags), bpm: track.traits?.bpm ?? undefined }
     const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
     listening.set(key, { row, value, at })
     changed = true
   }
-  if (recentStreams.size > 64) {
-    for (const [key] of [...recentStreams].sort((a, b) => b[1].at - a[1].at).slice(64)) recentStreams.delete(key)
-  }
+  trimRecent()
   if (!changed) return
   if (listening.size > 300) {
     for (const [key, entry] of [...listening].sort((a, b) => b[1].at - a[1].at).slice(300)) {
@@ -117,7 +149,13 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
 }
 
 function save(next: FlowVote[]) {
-  localStorage.setItem(STORAGE, JSON.stringify({ dislikes: next, hints: [...hints] }))
+  // Metadata is recoverable. Give explicit ratings priority over cached tags.
+  while (hints.size > 512) hints.delete(hints.keys().next().value!)
+  try {
+    localStorage.setItem(STORAGE, JSON.stringify({ dislikes: next, hints: [...hints] }))
+  } catch {
+    localStorage.setItem(STORAGE, JSON.stringify({ dislikes: next, hints: [] }))
+  }
   dislikes = next
   publish()
 }
@@ -128,6 +166,8 @@ function evidence(track: FlowInput) {
   const sc = getKnownSoundCloudTrack(row.key.slice('soundcloud:'.length))
   const hint = hints.get(row.key)
   row.genre ||= sc?.genre || hint?.genre || null
+  row.tags ??= flowTags(sc?.tags) ?? hint?.tags
+  row.bpm ??= sc?.bpm ?? hint?.bpm
   row.seedIds ??= hint?.seedIds
   const credits = [sc?.metadataArtist, sc?.artist, sc?.uploaderName, ...(hint?.aliases ?? [])]
   row.aliases = [...new Set(credits.filter((v): v is string => !!v && v !== row.artist))].slice(0, 4)
@@ -184,8 +224,8 @@ export function updateFlowLike(id: number, liked: boolean, source: FlowInput | u
   if (!row) { publish(); return }
   const blockedKey = liked && source ? taste.blockingKey(source) : undefined
   const next = blockedKey ? dislikes.filter(item => item.key !== blockedKey) : dislikes
-  if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length || row.seedIds?.length)) {
-    hints.set(row.key, { genre: row.genre, aliases: row.aliases, seedIds: row.seedIds })
+  if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length || row.seedIds?.length || row.tags?.length || row.bpm)) {
+    hints.set(row.key, { genre: row.genre, aliases: row.aliases, seedIds: row.seedIds, tags: row.tags, bpm: row.bpm })
   } else if (!liked) hints.delete(row.key)
   if (next !== dislikes || row.key.startsWith('soundcloud:')) {
     try { save(next); return } catch { /* The library like itself has already succeeded. */ }

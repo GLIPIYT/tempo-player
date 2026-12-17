@@ -9,6 +9,23 @@ export function playHomeMix(mix: HourMix, tracks = mix.tracks, index = 0) {
   playerController.playTracks(mixTracksToUnified(tracks, mix.key), index)
 }
 
+// The guide shows the same active Flow queue and cover as Home. Starting it
+// should resume that exact entry, including its playback position.
+export function startMyFlow(mix: HourMix | null | undefined) {
+  const snapshot = playerController.getSnapshot()
+  const current = snapshot.currentTrack
+  const queued = snapshot.queue[snapshot.queueIndex]
+  if (current?.homeMixKey === 'mix' && queued?.homeMixKey === 'mix'
+    && current.source === queued.source && current.sourceId === queued.sourceId
+    && current.flowEntry === queued.flowEntry) {
+    if (!snapshot.isPlaying && !snapshot.preparing) void playerController.toggle()
+    return true
+  }
+  if (!mix?.tracks.length) return false
+  playHomeMix(mix)
+  return true
+}
+
 export function selectMixTrack(mix: HourMix, tracks: Track[], index: number) {
   const track = tracks[index]
   if (!track) return

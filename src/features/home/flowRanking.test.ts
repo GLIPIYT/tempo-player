@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { Track } from '../../types/models'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
 import { recentRecordings } from './flowRecency'
-import { flowVote } from './flowTaste'
+import { buildFlowTaste, flowVote } from './flowTaste'
+import { flowAcoustics } from '../recommendations/profile'
 import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
 import { mixTracksToUnified } from '../../utils/unified'
@@ -24,6 +25,46 @@ const songs = Array.from({ length: 24 }, (_, i) => song(i + 1, { playCount: 14 }
 const likes = new Set<number>()
 
 describe('My flow', () => {
+  it('collapses reuploads in the same batch without suppressing a remix', () => {
+    const uploads = [1, 2, 3].map(id => ({
+      ...pick(id), track: { ...pick(id).track, title: 'CUPSIZE — опиат' + (id === 3 ? ' (remix)' : '') },
+    }))
+    const result = blendFlow([], [], uploads, likes, 0, 0, buildFlowTaste([], []))
+    expect(result.map(track => track.title).sort()).toEqual(['CUPSIZE — опиат', 'CUPSIZE — опиат (remix)'])
+  })
+
+  it('favours liked artists by account or credit without liking songs or overriding a dislike', () => {
+    const fromAccount = { ...pick(9).track, uploaderId: '44' }
+    const repost = { ...pick(10).track, title: 'CUPSIZE — опиат' }
+    const taste = buildFlowTaste([], [], [], [{ name: 'cupsize', scId: '44' }])
+    expect(taste.score(fromAccount)).toBeGreaterThan(taste.score(pick(11).track))
+    expect(taste.score(repost)).toBeGreaterThan(0)
+    expect(taste.liked.size).toBe(0)
+    const blocked = buildFlowTaste([], [flowVote(repost)], [], taste.artistLikes)
+    expect(blendFlow([], [], [{ ...pick(10), track: repost }], likes, 0, 0, blocked)).toEqual([])
+  })
+
+  it('uses tempo and tags as soft preferences without treating generic tags as evidence', () => {
+    const seed = { ...pick(101).track, tags: ['dream pop', 'music'], bpm: 115 }
+    const taste = buildFlowTaste([flowVote(seed)], [])
+    const other = pick(102).track
+    expect(taste.score({ ...other, tags: ['dream-pop'] })).toBeGreaterThan(taste.score(other))
+    expect(taste.score({ ...other, bpm: 120 })).toBeGreaterThan(taste.score({ ...other, bpm: 165 }))
+    expect(taste.score({ ...other, tags: ['music'], bpm: 0 })).toBe(taste.score(other))
+  })
+
+  it('compares cached audio to both positive and negative votes and leaves unknown audio neutral', () => {
+    const features = new Map(['like', 'skip', 'a', 'b'].map((trackKey, i) => [trackKey, {
+      trackKey, revision: 1, updatedAt: 1, data: { audio: { sonara: {
+        version: 2, windowSchema: 1, windows: [Array(48).fill(i % 2), Array(48).fill(i % 2)],
+      } } },
+    }]))
+    const score = flowAcoustics(features, [['like', 1], ['skip', -1]])
+    expect(score('a')).toBeGreaterThan(0)
+    expect(score('b')).toBeLessThan(0)
+    expect(score('unknown')).toBe(0)
+  })
+
   it('keeps recent SoundCloud likes and alternate uploads out of future picks after queue trimming', () => {
     const liked = Array.from({ length: 18 }, (_, i) => song(i + 1, {
       source: 'soundcloud', externalId: String(i + 1), artistName: 'Artist', title: 'Song ' + i,

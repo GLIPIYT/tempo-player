@@ -17,7 +17,7 @@ export interface RowActions {
 export function HomeLike({ track }: { track: Track }) {
   const t = useT()
   const likes = useLikes()
-  const liked = likes.isLiked(track.id)
+  const liked = likes.isLiked(track.id, track)
   const label = t(liked ? 'Remove from Likes' : 'Add to Likes')
   return <button type="button" className="home-like" aria-label={label} title={label} aria-pressed={liked}
     onClick={() => likes.toggle(track.id, track)}>

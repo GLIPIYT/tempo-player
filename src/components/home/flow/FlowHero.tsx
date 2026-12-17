@@ -20,7 +20,7 @@ type Props = WheelOptions & {
   onSectionMenu?: (event: MouseEvent) => void
 }
 
-export default function FlowHero({ like, dislike, mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu }: Props) {
+export default function FlowHero({ like, dislike, mix, index, motion, playing, choose, shuffle, open, onMixMenu, onSectionMenu, t, Artwork, onTrackMenu, onArtist, endless }: Props) {
   const section = useRef<HTMLElement>(null)
   const light = useRef<HTMLDivElement>(null)
   const [coverTint, setCoverTint] = useState<string | null>(null)
@@ -90,7 +90,7 @@ export default function FlowHero({ like, dislike, mix, index, motion, playing, c
       </header>
       {size > 0 ? <CoverWheel key={`wheel:${mix.key ?? mix.title}`} songs={mix.songs}
         index={index} visible={visible} playing={playing} choose={choose} onTint={setCoverTint} t={t}
-        Artwork={Artwork} onTrackMenu={onTrackMenu} />
+        Artwork={Artwork} onTrackMenu={onTrackMenu} onArtist={onArtist} endless={endless} />
         : <p className="flow-empty">{t(mix.key === 'mix' ? 'No flow tracks yet. Add music or change your flow settings.' : 'No tracks match this rule. Try widening the filters.')}</p>}
       <div className="flow-foot">
         <button type="button" className="mix-menu" onClick={() => open('mixes')} aria-label={t('Choose a mix')}

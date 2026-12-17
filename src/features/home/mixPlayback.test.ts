@@ -1,12 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Track, UnifiedTrack } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
-import { selectMixTrack } from './mixPlayback'
+import { selectMixTrack, startMyFlow } from './mixPlayback'
 
 const player = vi.hoisted(() => ({
   getSnapshot: vi.fn(),
   playTracks: vi.fn(),
   playQueueIndex: vi.fn(),
+  toggle: vi.fn(),
 }))
 vi.mock('../../player/controller', () => ({ playerController: player }))
 vi.mock('../../utils/unified', () => ({
@@ -29,6 +30,18 @@ describe('Home mix playback', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     player.getSnapshot.mockReturnValue({ queue, currentTrack: queue[1] })
+  })
+
+  it('resumes the restored Flow entry instead of replacing its queue or jumping to the first song', () => {
+    const currentTrack = { ...queue[3], homeMixKey: 'mix', flowEntry: 'restored-4' }
+    const restored = { queue: [queue[0], currentTrack], currentTrack, queueIndex: 1, isPlaying: false }
+    player.getSnapshot.mockReturnValue(restored)
+    expect(startMyFlow({ ...mix, key: 'mix', kind: 'flow' })).toBe(true)
+    player.getSnapshot.mockReturnValue({ ...restored, isPlaying: true })
+    expect(startMyFlow(null)).toBe(true)
+    expect(player.toggle).toHaveBeenCalledTimes(1)
+    expect(player.playTracks).not.toHaveBeenCalled()
+    expect(player.playQueueIndex).not.toHaveBeenCalled()
   })
 
   it('reuses the right entries even with manual additions and matching ids from other sources', () => {

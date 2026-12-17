@@ -230,6 +230,8 @@ html.theme-gradient .collection-card-play { background: var(--tempo-gradient); }
 }
 .collection-favorite > svg { width: 21px; height: 21px; flex: none; }
 .collection-icon-action.collection-favorite { width: 35px; height: 35px; }
+.collection-favorite .artist-favorite-star { color: #ffcd42; }
+html[data-theme-mode='light'] .collection-favorite .artist-favorite-star { color: #b77900; }
 .collection-playlists-air .collection-catalog-actions .btn-primary { color: #fff; }
 html[data-bright-wallpaper='true']:not([data-theme-mode='light']) .collection-detail-surface .adaptive-text-outline,
 html[data-bright-wallpaper='true']:not([data-theme-mode='light']) .collection-detail-surface .adaptive-text-outline-soft { text-shadow: none; }

@@ -14,6 +14,14 @@ export type FlowVote = {
   group?: string
   aliases?: string[]
   seedIds?: string[]
+  tags?: string[]
+  bpm?: number
+}
+
+export type FlowArtist = { name: string; scId?: string }
+export function flowTags(tags?: string[] | null) {
+  if (!Array.isArray(tags)) return undefined
+  return tags.slice(0, 8).filter(t => typeof t === 'string').map(t => t.slice(0, 42))
 }
 
 export function flowKey(track: FlowInput) {
@@ -27,18 +35,28 @@ export function flowVote(track: FlowInput): FlowVote {
   if ('durationMs' in track) return {
     key, title: track.title, artist: track.metadataArtist || track.artist, seconds: track.durationMs / 1000,
     genre: track.genre ?? null, aliases: [track.artist, track.uploaderName ?? ''],
+    tags: flowTags(track.tags), bpm: track.bpm ?? undefined,
   }
   const unified = 'sourceId' in track
   return {
     key, title: track.title, artist: unified ? track.artists.join(', ') : track.artistName ?? '',
     genre: unified ? track.traits?.genre ?? null : track.genre, seconds: track.durationSec,
     group: track.provenance?.recordingGroup, seedIds: track.provenance?.seedIds?.slice(0, 2),
+    tags: unified ? flowTags(track.traits?.tags) : undefined, bpm: unified ? track.traits?.bpm ?? undefined : undefined,
   }
 }
 
 const norm = (value: string) => normalizeRecordingText(value).replace(/ё/g, 'е')
 const token = (value: string) => norm(value).replace(/[^\p{L}\p{N}]+/gu, '')
 const unknown = new Set(['unknown', 'unknownartist', 'неизвестныйисполнитель', 'неизвестныйартист', 'variousartists'])
+export function flowArtistName(name: string) {
+  const key = token(norm(name).replace(/\s*-\s*topic$/u, ''))
+  return unknown.has(key) ? '' : key
+}
+export function sameFlowArtist(a: FlowArtist, b: FlowArtist) {
+  return a.scId && b.scId ? a.scId === b.scId : flowArtistName(a.name) === flowArtistName(b.name)
+}
+const ignoredTags = new Set(['music', 'soundcloud', 'new', 'song', 'track', 'original', 'audio', 'viral', 'fyp', 'tiktok', 'музыка'])
 const markers: [string, RegExp][] = [
   ['mashup', /^(?:mash[ ._-]*up|м[аэе]ш[ ._-]*ап)(?:ы)?$/u],
   ['fast', /^(?:(?:sped|speed)[ ._-]*up|nightcore|спид[ ._-]*ап|ускоренн(?:ая|ый|ое)|ускорение)$/u],
@@ -104,7 +122,11 @@ function describe(row: FlowVote) {
   const song = token(name.replace(/(?:sped|speed)[ ._-]*up/gu, 'speedup'))
   const credits = [...artists]
   const recording = credits.length && song ? JSON.stringify([credits[0], song, versions]) : null
-  return { artists: credits, genres, duration, versions, recording }
+  const tags = [...new Set((row.tags ?? []).map(token).filter(tag => tag.length > 1 && !ignoredTags.has(tag)
+    && !genres.includes(tag) && !artists.has(tag) && !markerFor(tag) && !/^\d+$/u.test(tag)))]
+  // Neighbouring 8 BPM bands overlap. Missing or implausible tempos are neutral.
+  const tempo = row.bpm && row.bpm >= 45 && row.bpm <= 230 ? Math.round(row.bpm / 8) : null
+  return { artists: credits, genres, duration, versions, recording, tags, tempo }
 }
 
 type Traits = ReturnType<typeof describe>
@@ -122,7 +144,10 @@ const affinity = (map: Counts, key: string, prior: number) => {
 }
 
 export type ListeningVote = { row: FlowVote; value: number }
-export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = []) {
+export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = [],
+  artistLikes: readonly FlowArtist[] = []) {
+  const preferred = new Set(artistLikes.map(artist => flowArtistName(artist.name)).filter(Boolean))
+  const accounts = new Set(artistLikes.flatMap(artist => artist.scId ? [artist.scId] : []))
   const blocked = new Set<string>()
   const groups = new Map<string, string>()
   const recordings = new Map<string, FlowVote[]>()
@@ -135,6 +160,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (seeds?.length) for (const key of seeds) bump(seedVotes, key, value * .35 / seeds.length)
   }
   const artists: Counts = new Map(), genres: Counts = new Map(), durations: Counts = new Map(), versions: Counts = new Map()
+  const tags: Counts = new Map(), tempos: Counts = new Map()
   const cache = new WeakMap<FlowInput, Traits>()
   const scores = new WeakMap<FlowInput, number>()
   function traits(track: FlowInput) {
@@ -149,6 +175,10 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     item.artists.forEach((name, i) => bump(artists, name, value * (i === 0 ? 1 : .55)))
     for (const genre of item.genres) bump(genres, genre, value / Math.sqrt(item.genres.length))
     for (const version of item.versions) bump(versions, version, value)
+    for (const tag of item.tags) bump(tags, tag, value / Math.sqrt(item.tags.length))
+    if (item.tempo != null) {
+      for (const i of [-1, 0, 1]) bump(tempos, String(item.tempo + i), value * (i === 0 ? 1 : .5))
+    }
     if (item.duration != null) {
       for (const i of [-1, 0, 1]) bump(durations, String(item.duration + i), value * (i === 0 ? 1 : .4))
     }
@@ -194,7 +224,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   const isBlocked = (track: FlowInput, group?: string) => !!blockingKey(track, group)
   function score(track: FlowInput) {
-    if (!blocked.size && !liked.size && !engagement.size) return 0
+    if (!blocked.size && !liked.size && !engagement.size && !artistLikes.length) return 0
     const cached = scores.get(track)
     if (cached != null) return cached
     const info = traits(track)
@@ -202,12 +232,19 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     const genre = info.genres.reduce((sum, name) => sum + affinity(genres, name, 6), 0) / Math.max(1, info.genres.length)
     const variant = info.versions.reduce((sum, name) => sum + affinity(versions, name, 3), 0) / Math.max(1, info.versions.length)
     const length = info.duration == null ? 0 : affinity(durations, String(info.duration), 10)
+    const tagScore = info.tags.reduce((sum, tag) => sum + affinity(tags, tag, 2), 0) / Math.max(1, Math.sqrt(info.tags.length))
+    const tempo = info.tempo == null ? 0 : affinity(tempos, String(info.tempo), 5)
+    const uploader = 'durationMs' in track ? track.uploaderId : 'sourceId' in track ? track.artistSourceId : null
+    const preferredArtist = (uploader && accounts.has(uploader)) || info.artists.some(name => preferred.has(name))
     // No single artist, duration or edit style can take over the whole feed.
-    const result = Math.max(-1.9, Math.min(1.45, artist * 1.05 + genre * .56 + variant * .9 + length * .25 + (engagement.get(flowKey(track)) ?? 0)))
+    const result = Math.max(-1.9, Math.min(1.45, artist * 1.05 + genre * .56 + variant * .9 + length * .25
+      + Math.max(-.52, Math.min(.52, tagScore * .48)) + tempo * .32 + (engagement.get(flowKey(track)) ?? 0)))
+      + (preferredArtist ? 1.15 : 0)
     scores.set(track, result)
     return result
   }
   const artistKey = (track: FlowInput) => traits(track).artists[0] ?? ''
+  const recordingKey = (track: FlowInput) => traits(track).recording
   function seedStrength(track: FlowInput) {
     const key = flowKey(track)
     return liked.has(key) ? 1 : engagement.get(key) ?? 0
@@ -220,7 +257,12 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   // Skips can narrow the choices, but cannot by themselves establish what
   // the user likes. Keep the starter mix until there is positive evidence.
   const positiveCount = liked.size + [...engagement.values()].filter(value => value > 0).length
-  return { isBlocked, blockingKey, score, artistKey, seedStrength, liked, blocked, channelVote, positiveCount }
+  function* acousticVotes(): Generator<[string, number]> {
+    for (const key of liked) yield [key, 1]
+    for (const key of blocked) yield [key, -1]
+    yield* engagement
+  }
+  return { isBlocked, blockingKey, score, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

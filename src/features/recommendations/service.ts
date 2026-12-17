@@ -10,7 +10,7 @@ import { compactScTrack, FEED_CACHE_TTL_MS, FEED_LIMITS, MAX_PENDING_RECOMMENDAT
   type FeedCandidate, type SeedFrontier, type StoredRecommendationState } from './storage'
 import type { RecordingIdentity, RecommendationContext, RecommendationFeature, RecommendationImpression, RecommendationSeed } from './types'
 import { RecommendationReceipts } from './receipts'
-import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
+import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, flowAcoustics, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
 import { seedSchedulingPool, selectRecommendationBatch } from './scheduling'
 import { detectLyricLanguages, type LyricEvidenceSource } from './language'
 import { analyzeCachedRecommendationTrack } from './audio'
@@ -1417,6 +1417,21 @@ class RecommendationService {
   // Cached streams are not necessarily tracks the listener chose to keep.
   manualFlowKeys = () => this.context?.manuallySavedTrackKeys ?? []
   flowRecordingGroup = (key: string) => this.group(key)
+  flowAudioScore = (votes: Iterable<readonly [string, number]>) => flowAcoustics(this.features, votes)
+  private nextFlowAnalysis = 0
+  warmFlowAudio = (tracks: ScTrack[]) => {
+    if (!getSettings().soundcloud.recommendationPreviewAnalysis || this.closing || Date.now() < this.nextFlowAnalysis
+      || this.audioQueue.size >= 6 || (this.getSnapshot().retryAt ?? 0) > Date.now()) return
+    // Sample runners-up for a future refill, never wait on analysis in the
+    // playback path or start a new round for every skipped song.
+    let queued = 0
+    for (const track of tracks) {
+      const before = this.audioQueue.size
+      this.queueAudioAnalysis(recommendationTrack(scTrackToUnified(track)))
+      if (this.audioQueue.size > before && ++queued >= 2) break
+    }
+    this.nextFlowAnalysis = Date.now() + 60_000
+  }
 
   // Read only. Flow never consumes the shelf, advances its cursors or
   // records impressions for tracks the user has not seen.

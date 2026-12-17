@@ -118,8 +118,12 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
   for (const { id, preference, discovery } of scores) {
     const tracks = sets.get(id)?.tracks
     if (!tracks?.length) continue
-    const shuffled = tracks.map(track => ({ track, random: jitter(track.id + ':' + position) }))
-      .sort((a, b) => b.random - a.random)
+    // Apply preferences before the per-channel limit, so an artist like can
+    // help even when there are few other signals and most candidates are cut.
+    const shuffled = tracks.map(track => {
+      const random = jitter(track.id + ':' + position)
+      return { track, random, priority: random + feedback.score(track) * .55 }
+    }).sort((a, b) => b.priority - a.priority)
     let accepted = 0
     for (const { track, random } of shuffled) {
       if (references.has(track.id) || feedback.isBlocked(track)) continue

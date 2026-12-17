@@ -8,9 +8,9 @@ import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued } fr
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
-import { getFlowTaste, useFlowTaste } from './flowFeedback'
+import { getFlowTaste, rememberFlowPass, useFlowTaste } from './flowFeedback'
 
-const LOOKAHEAD = 7
+const LOOKAHEAD = 9
 
 async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean) {
   const [data, hour] = await Promise.all([api.getHomePageData(), api.getHourPicks(30).catch(() => [])])
@@ -49,9 +49,14 @@ export default function FlowBridge() {
   const mode = useFlowMode()
   const feedback = useFlowTaste()
   const checkedLegacy = useRef(false)
+  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; work: ReturnType<typeof nextBatch> } | null>(null)
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
+  const current = queue[index]
+  useEffect(() => {
+    if (current?.homeMixKey === 'mix') rememberFlowPass(current)
+  }, [current])
   useEffect(() => {
     if (index < 0 || !queue.some(entry => entry.homeMixKey === 'mix')) return
     // A parked queue can be restored long after a vote. Prune only generated
@@ -99,7 +104,7 @@ export default function FlowBridge() {
     // Keep a smaller reserve while learning, without replacing covers the
     // listener can already see or reordering their manual queue additions.
     const learning = (upcoming[0] ?? queue[index])?.provenance?.recommendationId?.startsWith('flow:starter:')
-    if (!refresh && upcoming.length >= (learning ? 4 : LOOKAHEAD)) return
+    if (!refresh && upcoming.length >= (learning ? 6 : LOOKAHEAD)) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {
@@ -112,7 +117,18 @@ export default function FlowBridge() {
       // provider fills in an initially local-only stream.
       const keep = enrich && !legacy ? upcoming.slice(0, 5) : []
       const previous = (refresh ? [...queue.slice(0, index + 1), ...keep] : queue).slice(-64)
-      const batch = await nextBatch(previous, mode, shuffle, legacy)
+      // Skips move the cursor, but ordinary appends exclude the entire queue.
+      // Reuse that request until the queue itself changes. The latest effect
+      // still owns the append and checks the current ratings and cursor.
+      const active = pending.current
+      const reuse = !refresh && active && active.queue === queue && active.mode === mode && active.shuffle === shuffle
+      const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy)
+      if (!refresh && !reuse) {
+        pending.current = { queue, mode, shuffle, work }
+        const clear = () => { if (pending.current?.work === work) pending.current = null }
+        void work.then(clear, clear)
+      }
+      const batch = (await work)?.filter(entry => !feedback.isBlocked(entry))
       if (!stillCurrent()) return
       if (legacy) {
         checkedLegacy.current = true
@@ -129,7 +145,7 @@ export default function FlowBridge() {
     // Coalesce rapid wheel gestures and slider updates.
     timer = setTimeout(() => {
       void refill().catch(() => { if (stillCurrent()) later() })
-    }, refresh || upcoming.length === 0 ? 0 : 150)
+    }, refresh || upcoming.length < 4 || pending.current ? 0 : 100)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback])
   return null

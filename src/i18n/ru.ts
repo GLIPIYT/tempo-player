@@ -47,6 +47,8 @@ export const ru: Record<string, string> = {
   'Excluded from My flow': 'Исключены из «Моего потока»',
   'Restore to My flow': 'Вернуть в поток',
   'Could not save your rating': 'Не удалось сохранить оценку',
+  'Like artist to hear them more in My flow': 'Лайкнуть исполнителя, чтобы чаще слышать его в «Моём потоке»',
+  'Unlike artist in My flow': 'Убрать лайк исполнителя в «Моём потоке»',
   'No flow tracks yet. Add music or change your flow settings.': 'Для потока пока нет треков. Добавьте музыку или измените настройки потока.',
   'Mixes': 'Подборки',
   'Open mix page': 'Открыть страницу подборки',

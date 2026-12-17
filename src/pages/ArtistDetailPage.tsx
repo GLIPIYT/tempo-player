@@ -14,6 +14,7 @@ import { tracksToUnified, trackToUnified } from '../utils/unified'
 import Cover from '../components/common/Cover'
 import EditorialDetailLayout from '../components/common/EditorialDetailLayout'
 import CollectionFavoriteButton from '../components/common/CollectionFavoriteButton'
+import ArtistLikeButton from '../components/common/ArtistLikeButton'
 import CollectionPlayButton from '../components/common/CollectionPlayButton'
 import CollectionShuffleButton from '../components/common/CollectionShuffleButton'
 import CollectionStatisticsButton from '../components/common/CollectionStatisticsButton'
@@ -178,7 +179,8 @@ export default function ArtistDetailPage({ artistId }: { artistId: number }) {
         {(albums.length > 0 || (tracks.data?.length ?? 0) > 0) && (
           <>
             <CollectionPlayButton disabled={!artistTracks.length} onClick={playAll} />
-            <CollectionFavoriteButton active={fav.data ?? false} onClick={() => {
+            <ArtistLikeButton name={artist.name} />
+            <CollectionFavoriteButton artist active={fav.data ?? false} onClick={() => {
               void api.toggleFavoriteArtist(artistId).then(() => { fav.reload(); bumpLibraryVersion() }).catch(() => {})
             }} />
             <CollectionShuffleButton disabled={!artistTracks.length} onPlay={playAll} />

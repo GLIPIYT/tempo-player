@@ -1,4 +1,4 @@
-import { memo, useContext, useMemo, useState, type MouseEvent } from 'react'
+import { memo, useContext, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ArrowUpRight, Check, Heart, Plus, ThumbsDown } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { Track } from '../../types/models'
@@ -7,6 +7,8 @@ import { formatCount } from '../../i18n/count'
 import { fmtTime } from '../../utils/format'
 import { HomeTrackRows } from './HomeTrackRows'
 import { useSettings } from '../../state/settings'
+import { useNav } from '../../state/nav'
+import { resolveFlowArtistView } from '../../utils/artistNavigation'
 import type { HourMix } from '../../utils/hourMixes'
 import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
@@ -22,7 +24,7 @@ import { useMixReorder } from './useMixReorder'
 import FlowHero from './flow/FlowHero'
 import { wrapped } from './flow/songs'
 import type { ArtworkProps } from './flow/CoverWheel'
-import { playingMix, shuffleMix } from '../../features/home/mixOrder'
+import { mixQueueIndex, playingMix, shuffleMix } from '../../features/home/mixOrder'
 import './homeMixFeature.css'
 
 interface HomeMixFeatureProps {
@@ -116,8 +118,9 @@ function MixPicker({ mixes, onReorder, onMixMenu, onCreateRule, selected, select
 function FlowHeart({ track }: { track: Track }) {
   const t = useT()
   const likes = useLikes()
-  const feedback = useFlowTaste()
-  const liked = likes.isLiked(track.id) || (track.id < 0 && feedback.liked.has(flowKey(track)))
+  // Streamed tracks can be recognised by their provider key after a restart.
+  useFlowTaste()
+  const liked = likes.isLiked(track.id, track)
   const label = t(liked ? 'Remove like' : 'Like')
   return <button type="button" className="tool flow-heart" data-guide="flow-like" title={label}
     aria-label={label} aria-pressed={liked} onClick={() => likes.toggle(track.id, track)}>
@@ -130,6 +133,9 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   const t = useT()
   const { settings } = useSettings()
   const current = usePlayerField('currentTrack')
+  const { navigate } = useNav()
+  const artistRequest = useRef(0)
+  useEffect(() => () => { artistRequest.current++ }, [])
   const queue = usePlayerField('queue')
   const playing = usePlayerField('isPlaying')
   const shuffle = usePlayerField('shuffle')
@@ -145,9 +151,9 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     return found ?? mixes[0]
   }, [touring, selected, current, mixes, t])
   const preview = useMemo(() => {
-    if (!mix || !shuffle || touring) return mix
+    if (!mix || !shuffle || touring || (mix.kind === 'flow' && current?.homeMixKey === mix.key)) return mix
     return { ...mix, tracks: shuffleMix(mix.tracks, mix.kind === 'flow', settings.soundcloud.flowLocalTracks) }
-  }, [mix, shuffle, touring, settings.soundcloud.flowLocalTracks])
+  }, [mix, shuffle, touring, current?.homeMixKey, settings.soundcloud.flowLocalTracks])
   // Manual edits to the queue should also update the order of the covers.
   const view = useMemo(() => {
     if (!mix || !preview) return null
@@ -173,6 +179,18 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     }
   }, [mix, preview, current, queue, t])
 
+  const endless = mix?.kind === 'flow' && !!view?.active
+  const pendingNext = useRef<string | null>(null)
+  useEffect(() => {
+    if (!pendingNext.current) return
+    if (!endless || !mix || !view || current?.flowEntry !== pendingNext.current) {
+      pendingNext.current = null
+    } else if (view.index + 1 < view.tracks.length) {
+      pendingNext.current = null
+      selectMixTrack(mix, view.tracks, view.index + 1)
+    }
+  }, [current, endless, mix, view])
+
   if (!view && props.loading) return <div className="tempo-flow home-flow-loading" aria-busy="true" aria-label={t('Loading…')} />
   if (!view || !mix) return <button type="button" className="btn" onClick={onCreateRule}>
     <Plus size={16} />{t('Your rule')}
@@ -180,6 +198,11 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
 
   function close() { open(null) }
   const choose = (cursor: number) => {
+    pendingNext.current = null
+    if (endless && cursor >= view.tracks.length && view.index === view.tracks.length - 1) {
+      pendingNext.current = current?.flowEntry ?? null
+      return
+    }
     const index = wrapped(cursor, view.tracks.length)
     if (view.active && index === view.index) void playerController.toggle()
     else selectMixTrack(mix, view.tracks, index)
@@ -190,7 +213,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   return <>
     <FlowHero mix={view} index={view.index} motion={motion} playing={view.active && playing}
       t={t} Artwork={MixArtwork}
-      choose={choose}
+      choose={choose} endless={endless}
       dislike={rated && <button type="button" className="tool flow-down" data-guide="flow-dislike"
         aria-label={t('Dislike')} title={t('Dislike in My flow')} onClick={() => dislikeInFlow(rated, t)}>
         <ThumbsDown size={19} />
@@ -202,9 +225,18 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
         else playHomeMix(mix, shuffleMix(source, mix.kind === 'flow', settings.soundcloud.flowLocalTracks))
       }}
       open={open}
-      onMixMenu={event => onMixMenu(event, mix)}
-      onSectionMenu={event => onSectionMenu(event, mix)}
+      onMixMenu={event => onMixMenu(event, preview ?? mix)}
+      onSectionMenu={event => onSectionMenu(event, preview ?? mix)}
       onTrackMenu={context}
+      onArtist={mix.kind === 'flow' ? async index => {
+        const track = view.tracks[index]
+        if (!track?.artistName) return
+        const request = ++artistRequest.current
+        const sc = track.source === 'soundcloud'
+        const queued = sc ? queue[mixQueueIndex(queue, mix.key, track)] : undefined
+        const target = await resolveFlowArtistView(track.artistName, sc ? track.externalId : null, queued?.artistSourceId)
+        if (request === artistRequest.current) navigate(target)
+      } : undefined}
     />
     {panel === 'mixes' && <MixPicker {...props} selected={mix.key}
       select={key => { select(key); close() }} close={close} />}

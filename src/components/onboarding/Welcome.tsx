@@ -7,7 +7,8 @@ import { useNav } from '../../state/nav'
 import { useSettings } from '../../state/settings'
 import { useT } from '../../i18n'
 import { playerController } from '../../player/controller'
-import { selectMixTrack } from '../../features/home/mixPlayback'
+import { usePlayerField } from '../../player'
+import { startMyFlow } from '../../features/home/mixPlayback'
 import { resolveBrandIcon } from '../../theme/brandIcon'
 import type { UnifiedTrack } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
@@ -25,6 +26,8 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
   const [failed, setFailed] = useState(false)
   const [first, setFirst] = useState<UnifiedTrack | null>(null)
   const [returning, setReturning] = useState(false)
+  const current = usePlayerField('currentTrack')
+  const flowActive = current?.homeMixKey === 'mix'
   const card = useRef<HTMLDivElement>(null)
   const profile = step === 'profile'
   const icon = resolveBrandIcon(settings.brandIconStyle, settings.theme)
@@ -77,18 +80,19 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
     ? settings.soundcloud.flowLocalTracks > 0 || first.source === 'soundcloud'
     : first.source === 'local' || !!first.dbId)
   const launch = () => {
-    if (flow?.tracks.length) selectMixTrack(flow, flow.tracks, 0)
-    else if (first && eligibleFirst) playerController.playTracks([{
-      ...first, homeMixKey: 'mix', flowEntry: 'first-' + Date.now(),
-      flowSpacing: settings.soundcloud.mixSoundCloudIntoFlow && navigator.onLine ? settings.soundcloud.flowLocalTracks : -1,
-      flowPick: first.source === 'soundcloud',
-    }])
-    else { setReturning(true); setStep('song'); return }
+    if (!startMyFlow(flow)) {
+      if (first && eligibleFirst) playerController.playTracks([{
+        ...first, homeMixKey: 'mix', flowEntry: 'first-' + Date.now(),
+        flowSpacing: settings.soundcloud.mixSoundCloudIntoFlow && navigator.onLine ? settings.soundcloud.flowLocalTracks : -1,
+        flowPick: first.source === 'soundcloud',
+      }])
+      else { setReturning(true); setStep('song'); return }
+    }
     navigate({ name: 'home' })
     finish()
   }
   if (step === 'tour') return <PlayerTour finish={finish} back={() => setStep('song')} launch={launch}
-    loading={flow === undefined} ready={!!flow?.tracks.length || !!eligibleFirst} single={(flow?.tracks.length ?? (first ? 1 : 0)) === 1} />
+    loading={flow === undefined && !flowActive} ready={flowActive || !!flow?.tracks.length || !!eligibleFirst} single={!flowActive && (flow?.tracks.length ?? (first ? 1 : 0)) === 1} />
 
   return <div className="onb-backdrop">
     <div className="tempo-welcome" ref={card} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="welcome-title">
@@ -124,7 +128,7 @@ export default function Welcome({ flow, finish }: { flow: HourMix | null | undef
       </div>
       <div className="welcome-foot">
         {!profile && <button className="icon-btn" aria-label={t('Back')} onClick={() => setStep('profile')}><ArrowLeft size={17} /></button>}
-        <button className="btn btn-primary" disabled={busy || (returning && !profile && !eligibleFirst && !flow?.tracks.length)}
+        <button className="btn btn-primary" disabled={busy || (returning && !profile && !flowActive && !eligibleFirst && !flow?.tracks.length)}
           onClick={() => {
             if (profile) { save(); setStep('song') }
             else if (returning) launch()

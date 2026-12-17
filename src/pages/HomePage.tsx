@@ -25,7 +25,7 @@ import { trackToUnified } from '../utils/unified'
 import { transientSoundCloudTrack } from '../utils/transientTracks'
 import HomeToolbar from '../components/home/HomeToolbar'
 import HomeMixFeature from '../components/home/HomeMixFeature'
-import { playHomeMix, selectMixTrack } from '../features/home/mixPlayback'
+import { playHomeMix, selectMixTrack, startMyFlow } from '../features/home/mixPlayback'
 import DeleteRuleDialog from '../components/common/DeleteRuleDialog'
 import { useCustomMixes } from '../features/mixes/useCustomMixes'
 import { presetFromMix } from '../features/mixes/presets'
@@ -214,7 +214,7 @@ export default function HomePage() {
               if (mix.kind === 'flow') {
                 event.preventDefault()
                 openContextMenu({ x: event.clientX, y: event.clientY, title: mix.title, items: [
-                  { id: 'flow', label: t('Start My flow'), icon: <Play size={13} />, disabled: !mix.tracks.length, onSelect: () => playHomeMix(mix) },
+                  { id: 'flow', label: t('Start My flow'), icon: <Play size={13} />, disabled: !mix.tracks.length, onSelect: () => { startMyFlow(mix) } },
                 ] })
                 return
               }
@@ -232,7 +232,7 @@ export default function HomePage() {
               openContextMenu({ x: event.clientX, y: event.clientY, title: mix.title, items })
             }}
             onSectionMenu={(event, mix) => sectionMenu(event, {
-              title: t('Mixes'), id: 'home.hour', tracks: mix.tracks, play: () => playHomeMix(mix),
+              title: t('Mixes'), id: 'home.hour', tracks: mix.tracks, play: () => { if (mix.kind === 'flow') startMyFlow(mix); else playHomeMix(mix) },
             })}
           />
         ) : null}

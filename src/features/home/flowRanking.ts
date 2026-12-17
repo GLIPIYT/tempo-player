@@ -11,6 +11,7 @@ export interface FlowCandidate {
   seeds: string[]
   origins: string[]
   affinity: number
+  sound?: number
 }
 
 const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
@@ -40,7 +41,7 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     const artist = norm(song.artistName)
     const title = norm(song.title)
     const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
-    const key = artist + '\n' + name
+    const key = feedback?.recordingKey(song) ?? artist + '\n' + name
     const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000 + (feedback?.score(song) ?? 0)
     const other = copies.get(key)
     if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
@@ -130,7 +131,10 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const title = norm(track.title).split(' - ').at(-1) ?? ''
     if (!titles.has(compact(title)) && !/[([]| - /u.test(norm(track.title))) continue
     const { key } = libraryRecording(track)
-    if (inFlow.has(sourceKey(track))) baseRecordings.add(key)
+    if (inFlow.has(sourceKey(track))) {
+      baseRecordings.add(key)
+      if (feedback) baseRecordings.add(feedback.recordingKey(track) ?? key)
+    }
     const rows = byRecording.get(key) ?? []
     rows.push(track)
     byRecording.set(key, rows)
@@ -143,9 +147,10 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const sc = item.track
     if (feedback?.isBlocked(sc, item.group)) return
     if (!canPlaySoundCloudTrack(sc) || sc.durationMs < 20_000 || !sc.title.trim()) return
-    const { key, artist, seconds } = identities[index]
-    if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || groups.has(item.group)) return
-    const copies = byRecording.get(key)?.filter(track => artist && sameLength(track.durationSec, seconds))
+    const { key: catalogKey, artist, seconds } = identities[index]
+    const key = feedback?.recordingKey(sc) ?? catalogKey
+    if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || baseRecordings.has(catalogKey) || groups.has(item.group)) return
+    const copies = byRecording.get(catalogKey)?.filter(track => artist && sameLength(track.durationSec, seconds))
     const local = copies?.find(track => track.source === 'local') ?? byId.get('soundcloud:' + sc.id) ?? copies?.[0]
     if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)) return
 
@@ -158,7 +163,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     // Existing taste affinity includes completion, language, tempo and audio
     // evidence when available. Bound it so a second independent seed matters.
     const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
-      + (feedback?.score(sc) ?? 0)
+      + (feedback?.score(sc) ?? 0) + (item.sound ?? 0)
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
     if (!pure && score < .78) return

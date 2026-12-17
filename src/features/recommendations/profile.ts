@@ -369,19 +369,53 @@ function sonaraWindows(feature: RecommendationContext['features'][number] | unde
     && window.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1))) return null
   return value.windows as number[][]
 }
+const weightSum = SONARA_WEIGHTS.reduce((acc, weight) => acc + weight, 0)
+function audioSimilarity(candidate: number[][], windows: number[][]) {
+  return candidate.reduce((acc, vector, index) => {
+    const distance = Math.sqrt(SONARA_WEIGHTS.reduce((value, weight, i) => value + weight * (vector[i] - windows[index][i]) ** 2, 0) / weightSum)
+    return acc + Math.max(0, 1 - distance / 0.38) / 2
+  }, 0)
+}
+
+// One bounded comparison set per refill. A track can be close to one of the
+// listener's favourite styles without being close to their average sound.
+export function flowAcoustics(features: ReadonlyMap<string, RecommendationContext['features'][number]>,
+  votes: Iterable<readonly [string, number]>) {
+  const refs: { key: string; windows: number[][]; vote: number }[] = []
+  let positives = 0, negatives = 0
+  for (const [key, vote] of votes) {
+    if (!vote || (vote > 0 ? positives : negatives) >= 10) continue
+    const windows = sonaraWindows(features.get(key))
+    if (!windows) continue
+    refs.push({ key, windows, vote })
+    if (vote > 0) positives++
+    else negatives++
+    if (positives >= 10 && negatives >= 10) break
+  }
+  return (key: string) => {
+    if (!refs.length) return 0
+    const candidate = sonaraWindows(features.get(key))
+    if (!candidate) return 0
+    let positive = 0, negative = 0
+    for (const ref of refs) {
+      if (ref.key === key) continue
+      const evidence = Math.max(0, audioSimilarity(candidate, ref.windows) - .35) * ref.vote
+      positive = Math.max(positive, evidence)
+      negative = Math.min(negative, evidence)
+    }
+    return positive + negative
+  }
+}
+
 export function acousticAffinity(candidateKey: string, profile: TasteProfile): number | null {
   const candidate = sonaraWindows(profile.features.get(candidateKey))
   if (!candidate) return null
   let sum = 0, total = 0
-  const weightSum = SONARA_WEIGHTS.reduce((acc, weight) => acc + weight, 0)
   for (const seed of profile.tracks) {
     if (seed.track.trackKey === candidateKey) continue
     const windows = sonaraWindows(profile.features.get(seed.track.trackKey))
     if (!windows) continue
-    const similarity = candidate.reduce((acc, vector, index) => {
-      const distance = Math.sqrt(SONARA_WEIGHTS.reduce((value, weight, i) => value + weight * (vector[i] - windows[index][i]) ** 2, 0) / weightSum)
-      return acc + Math.max(0, 1 - distance / 0.38) / 2
-    }, 0)
+    const similarity = audioSimilarity(candidate, windows)
     const weight = seed.weight * seed.confidence
     sum += similarity * weight; total += weight
   }

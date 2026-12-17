@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScTrack, UnifiedTrack } from '../types/models'
 
-const mocks = vi.hoisted(() => ({ listArtists: vi.fn(), scGetArtist: vi.fn() }))
+const mocks = vi.hoisted(() => ({ listArtists: vi.fn(), scGetArtist: vi.fn(), scSearchArtists: vi.fn() }))
 vi.mock('../api/client', () => ({ api: mocks }))
-import { resolveArtistView, resolveLocalArtistView } from './artistNavigation'
+import { resolveArtistView, resolveFlowArtistView, resolveLocalArtistView } from './artistNavigation'
 import { getKnownSoundCloudTrack, rememberSoundCloudSourceTrack, rememberSoundCloudTrack } from '../soundcloud/cacheMetadata'
 
 const track = (overrides: Partial<UnifiedTrack> = {}): UnifiedTrack => ({
@@ -20,6 +20,13 @@ describe('artist navigation', () => {
     vi.stubGlobal('navigator', { onLine: true })
   })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+  it('uses a restored SC id directly and avoids an unrelated uploader or a fuzzy result', async () => {
+    await expect(resolveFlowArtistView('Artist', '12345', '42')).resolves.toMatchObject({ name: 'sc-artist', id: '42' })
+    expect(mocks.scSearchArtists).not.toHaveBeenCalled()
+    mocks.scSearchArtists.mockResolvedValue([{ username: 'Artist Fan', id: '43', verified: true }])
+    await expect(resolveFlowArtistView('Artist')).resolves.toEqual({ name: 'artist', id: 7 })
+  })
 
   it('opens a known online SoundCloud artist without waiting for verification or local lookup', async () => {
     mocks.scGetArtist.mockReturnValue(new Promise(() => {}))
