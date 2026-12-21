@@ -163,13 +163,13 @@ export function originalLink(track: Track, queued?: UnifiedTrack) {
 
 // Only replace generated discoveries. Saved files and ordinary library picks
 // retain their playback identity, even when a better public link was found.
-export function originalPreview(tracks: Track[], taste: FlowTaste) {
+export function originalPreview(tracks: Track[], taste: FlowTaste, recent?: (track: ScTrack) => boolean) {
   const ids = new Set(tracks.filter(track => track.source === 'soundcloud').map(track => track.externalId))
   return tracks.flatMap(track => {
     if (track.source !== 'soundcloud' || track.id >= 0) return [track]
     const original = originalFor(track.externalId)
     if (!original) return [track]
-    if (ids.has(original.id) || taste.isBlocked(original)) return []
+    if (ids.has(original.id) || taste.isBlocked(original) || recent?.(original)) return []
     if (!directStream(original)) return [track]
     ids.add(original.id)
     rememberSoundCloudTrack(original)

@@ -70,6 +70,7 @@ describe('SoundCloud recording credits in My flow', () => {
     expect(originalTail([queue[0], { ...queue[1], dbId: 7 }], 0, taste, () => false)).toBeUndefined()
     expect(originalTail(queue, 0, buildFlowTaste([], [flowVote(original)]), () => false)).toEqual([])
     expect(originalPreview([transientSoundCloudTrack(repost)], taste)[0].externalId).toBe(original.id)
+    expect(originalPreview([transientSoundCloudTrack(repost)], taste, track => track.id === original.id)).toEqual([])
   })
 
   it('links to protected originals without putting them into the playback queue', () => {

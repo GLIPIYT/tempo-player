@@ -59,20 +59,41 @@ const timeListening = new Map<string, FlowTimeEvent>()
 // streams separately, including quick skips that carry no taste weight.
 const recentStreams = new Map<string, { at: number; row: FlowVote }>()
 const DAY = 86_400_000
-const HISTORY_LIMIT = 320
+// A daily listener should not get the same opening set just because they
+// arrived a few minutes later than yesterday. Retain compact identities only.
+const ROTATION_WINDOW = 7 * DAY
+export const FLOW_HISTORY_LIMIT = 768
+let evictedThrough = 0
+let rotationRevision = 0
+const rotationListeners = new Set<() => void>()
+function rotationChanged() {
+  rotationRevision++
+  for (const listener of rotationListeners) listener()
+}
+function subscribeRotation(listener: () => void) {
+  rotationListeners.add(listener)
+  return () => { rotationListeners.delete(listener) }
+}
+export const useFlowRotation = (active: boolean) => useSyncExternalStore(subscribeRotation, () => active ? -1 : rotationRevision)
 function trimRecent() {
-  if (recentStreams.size <= HISTORY_LIMIT) return
-  for (const [key] of [...recentStreams].sort((a, b) => b[1].at - a[1].at).slice(HISTORY_LIMIT)) recentStreams.delete(key)
+  if (recentStreams.size <= FLOW_HISTORY_LIMIT) return
+  const oldest = [...recentStreams].sort((a, b) => a[1].at - b[1].at)
+  for (const [key, item] of oldest.slice(0, oldest.length - FLOW_HISTORY_LIMIT)) {
+    recentStreams.delete(key)
+    evictedThrough = Math.max(evictedThrough, item.at)
+  }
 }
 // A fast skip may happen before audio starts, with no listening event at all.
 // Avoid reshuffling that cover back in without treating this as a negative vote.
 export function rememberFlowPass(track: FlowInput) {
   const row = flowVote(track)
+  const previous = recentStreams.get(row.key)
   recentStreams.set(row.key, { at: Date.now(), row })
   trimRecent()
+  if (!previous || Date.now() - previous.at > 1000) rotationChanged()
 }
 export function recentFlowStreams() {
-  const cutoff = Date.now() - DAY
+  const cutoff = Date.now() - ROTATION_WINDOW
   return [...recentStreams.values()].filter(item => item.at >= cutoff).sort((a, b) => a.at - b.at).map(item => item.row)
 }
 let historyGeneration = -1
@@ -95,9 +116,11 @@ function publish() {
 export function resetFlowListening() {
   historyGeneration++
   discardedBefore = 0
+  evictedThrough = 0
   recentStreams.clear()
   listening.clear()
   timeListening.clear()
+  rotationChanged()
   publish()
 }
 
@@ -106,26 +129,37 @@ export function resetFlowListening() {
 export function learnFlowListening(events: readonly ListeningEvent[]) {
   const now = Date.now()
   let changed = false
+  let rotated = false
   for (const event of events) {
-    if (!event.finished || event.generation < historyGeneration) continue
+    if (event.generation < historyGeneration) continue
     if (event.generation > historyGeneration) {
+      // Initial hydration can race a user starting playback. Only an actual
+      // history reset may discard skips already observed in this process.
+      if (historyGeneration !== -1) {
+        recentStreams.clear()
+        evictedThrough = 0
+      }
       historyGeneration = event.generation
       discardedBefore = 0
-      recentStreams.clear()
       listening.clear()
       timeListening.clear()
       changed = true
+      rotated = true
     }
     const at = event.startedAt
     if (!Number.isFinite(at) || at > now || now - at > 60 * DAY) continue
     const duration = event.durationSec ?? event.track.durationSec ?? 0
     const key = event.trackKey
     const track = event.track
-    if (event.endReason !== 'error' && now - at <= DAY
+    if (event.endReason !== 'error' && now - at <= ROTATION_WINDOW
+      && (event.finished || event.elapsedSec > 0)
+      && at > evictedThrough
       && at > (recentStreams.get(key)?.at ?? 0)) {
       recentStreams.set(key, { at, row: { key, title: track.title, artist: track.artists.join(', '),
         seconds: duration, genre: null, group: track.provenance?.recordingGroup } })
+      rotated = true
     }
+    if (!event.finished) continue
     const skipped = event.endReason === 'next' || event.endReason === 'select'
     if ((!skipped && event.endReason !== 'end') || event.elapsedSec < 1.5 || duration < 20
       || !Number.isFinite(event.coveredSec)) continue
@@ -156,6 +190,7 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
     changed = true
   }
   trimRecent()
+  if (rotated) rotationChanged()
   if (!changed) return
   if (timeListening.size > 1200) {
     for (const [key] of [...timeListening].sort((a, b) => b[1].at - a[1].at).slice(1200)) timeListening.delete(key)

@@ -201,7 +201,9 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     }
   }, [current, endless, mix, view])
 
-  if (!view && props.loading) return <div className="tempo-flow home-flow-loading" aria-busy="true" aria-label={t('Loading…')} />
+  // Don't briefly offer the hourly mix in place of a pending Flow preview.
+  const waitingForFlow = !selected && !current?.homeMixKey && mix?.kind !== 'flow'
+  if (props.loading && (!view || waitingForFlow)) return <div className="tempo-flow home-flow-loading" aria-busy="true" aria-label={t('Loading…')} />
   if (!view || !mix) return <button type="button" className="btn" onClick={onCreateRule}>
     <Plus size={16} />{t('Your rule')}
   </button>

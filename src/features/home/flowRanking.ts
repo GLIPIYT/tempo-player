@@ -6,6 +6,7 @@ import { flowKey, type FlowTaste } from './flowTaste'
 import type { StarterPlan } from './flowStarter'
 import { beforeCatalog } from './flowCatalog'
 import { flowMetrics } from './flowMetrics'
+import { flowVariation } from './flowVariation'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -30,7 +31,7 @@ const weight = (track: Track, liked: ReadonlySet<number>) => {
 
 // Prioritize the hour's songs and fill sparse histories from the user's own
 // library. Prefer a local copy to another upload of the same recording.
-export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste) {
+export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
@@ -46,7 +47,8 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     const title = norm(song.title)
     const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
     const key = feedback?.recordingKey(song) ?? artist + '\n' + name
-    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000 + (feedback?.score(song) ?? 0)
+    const variation = rotation === undefined ? 0 : .38 * flowVariation(rotation + '/' + sourceKey(song))
+    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000 + (feedback?.score(song) ?? 0) + variation
     const other = copies.get(key)
     if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
       ranked[other].score = Math.max(ranked[other].score, score)
@@ -99,7 +101,7 @@ function sameLength(a: number | null, b: number | null) {
 }
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
-  spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan) {
+  spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan, rotation?: string) {
   const pure = spacing === 0
   if (pure) base = []
   else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
@@ -193,6 +195,11 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0] })
   })
 
+  // Keep the relevance threshold and the best version of each recording
+  // independent of variation.
+  if (rotation !== undefined) for (const pick of pool.values()) {
+    pick.score += .5 * flowVariation(rotation + '/' + pick.id)
+  }
   const result: Track[] = []
   const used = new Set<string>()
   const usedSeeds = new Map<string, number>()

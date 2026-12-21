@@ -4,7 +4,7 @@ import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { mixTracksToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
-import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued } from './flowBatch'
+import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued, sampleFlowLibrary } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
@@ -17,13 +17,10 @@ import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 const LOOKAHEAD = 9
 
 async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean) {
-  const [data, hour] = await Promise.all([api.getHomePageData(), api.getHourPicks(30).catch(() => [])])
-  // Sample a different slice on large libraries. Do not fetch the full catalog.
-  if (mode !== 0 && data.total > data.mixLibrary.length) {
-    const offset = Math.floor(Math.random() * Math.max(1, data.total - 96))
-    const page = await api.libraryTracks('', 96, offset, 'added', 'all', 'all').catch(() => [])
-    data.mixLibrary = [...page, ...data.mixLibrary]
-  }
+  const [data, hour] = await Promise.all([
+    api.getHomePageData().then(home => mode === 0 ? home : sampleFlowLibrary(home, previous.at(-1)?.flowEntry ?? 'start')),
+    api.getHourPicks(30).catch(() => []),
+    recommendationService.prepareFlowHistory()])
   const pool = libraryPool(data, hour, getFlowTaste(), previous)
   if (starterOnly && !pool.sparse) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)

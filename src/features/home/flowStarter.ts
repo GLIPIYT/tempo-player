@@ -4,6 +4,7 @@ import { expandReferences } from './flowStarterDiscovery'
 import { flowPlaylists, flowSourceIds } from './flowPlaylists'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
+import { flowVariation as jitter } from './flowVariation'
 
 type Sets = ReturnType<typeof cachedFlowSets>
 type Channel = { id: string; tags: string[] }
@@ -18,15 +19,6 @@ export interface StarterPlan {
 const channels: Channel[] = flowSourceIds.map(id => ({
   id, tags: Object.entries(flowPlaylists[id]).map(([axis, value]) => axis + ':' + value),
 }))
-
-// Stable within a session so arriving metadata never shuffles the idle wheel.
-const salt = Math.floor(Math.random() * 0x7fffffff)
-function jitter(key: string) {
-  let hash = salt
-  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619)
-  hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b)
-  return (hash >>> 0) / 0x100000000
-}
 
 function channelScores(sets: Sets, feedback: FlowTaste, locale: string | null) {
   // A track may be in both a genre and a mood playlist. Give it only one

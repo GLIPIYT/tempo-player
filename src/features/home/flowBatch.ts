@@ -11,6 +11,7 @@ import { likedArtistTracks } from './flowStarterDiscovery'
 import { resolvePoolOriginals, warmOriginals } from './flowOriginals'
 import { warmFlowCatalog } from './flowCatalog'
 import { cachedFlowSets, directStream } from './flowPlaylistCache'
+import { flowVariation } from './flowVariation'
 
 const none: Track[] = []
 let lastLookup: { key: string; time: number; result: Promise<Track[]> } | null = null
@@ -41,6 +42,24 @@ export function flowMode(enabled: boolean, localCount: number, online = navigato
 
 const MIN_STREAM_LIBRARY = 12
 
+// Home carries the newest 300 rows, which can consist almost entirely of
+// yesterday's stream cache. Read two small, non-overlapping slices further
+// back. Leave the shared Home data (and Recently added) untouched.
+export async function sampleFlowLibrary(data: HomePageData, rotation: string): Promise<HomePageData> {
+  const first = data.mixLibrary.length
+  const tail = data.total - first
+  if (tail <= 0) return data
+  const parts = tail > 128 ? 2 : 1
+  const pages = await Promise.all(Array.from({ length: parts }, (_, i) => {
+    const start = first + Math.floor(tail * i / parts)
+    const end = first + Math.floor(tail * (i + 1) / parts)
+    const count = Math.min(128 / parts, end - start)
+    const offset = start + Math.floor(flowVariation(rotation + ':' + i) * (end - start - count + 1))
+    return api.libraryTracks('', count, offset, 'added', 'all', 'all').catch(() => none)
+  }))
+  return { ...data, mixLibrary: [...pages.flat(), ...data.mixLibrary] }
+}
+
 export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste(), previous: UnifiedTrack[] = []) {
   const liked = new Set(data.likedTracks.map(track => track.id))
   const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
@@ -58,12 +77,13 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
   const offline = [...history.filter(available), ...library]
   const local = offline.filter(kept)
   const played = recentFlowStreams()
+  const rotationKey = played.at(-1)?.key ?? 'start'
   const recent = recentRecordings(played, previous, recommendationService.flowRecordingGroup)
   // A small local library must not loop while new discoveries are available.
   const rotation = local.filter(track => !recent(track))
   const sparse = rotation.every(track => track.source === 'soundcloud')
     && new Set(rotation.map(sourceKey)).size < MIN_STREAM_LIBRARY
-  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, recent, played,
+  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played,
     hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
@@ -95,12 +115,12 @@ export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: Uni
     : fresh(pool.offline, recent, last && queueKey(last))
   const hour = pool.hour.filter(track => !recent.has(sourceKey(track)) && !pool.recent(track)
     && (mode < 0 || pool.kept(track)))
-  return flowBase(hour, local, pool.liked, pool.feedback)
+  return flowBase(hour, local, pool.liked, pool.feedback, pool.rotationKey)
 }
 
 let relatedCache: { key: string; time: number; result: Promise<FlowCandidate[]> } | null = null
 let starterRelated: { time: number; rows: FlowCandidate[] } | undefined
-let relatedOffset = 0
+let relatedOffset = Math.floor(flowVariation('related') * 12)
 
 // A first listen may precede the taste profile. Use the actual seed instead
 // of requesting a generic chart. Multiple seeds still corroborate a match.
@@ -140,15 +160,15 @@ function related(ids: string[], curated: boolean) {
 
 // Give the first batch a chance to include discoveries, but never make it
 // wait for a slow search when the curated tracks are ready to play.
-async function collectDiscoveries(request: Promise<FlowCandidate[]>, starter: Awaited<ReturnType<typeof starterFlow>>) {
-  if (!starter) return request
+async function collectDiscoveries(request: Promise<FlowCandidate[]>, starter: Awaited<ReturnType<typeof starterFlow>>, readyCount: number) {
+  if (!starter && !readyCount) return request
   let rows: FlowCandidate[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
-  const ready = Promise.all([request.then(result => { rows = result }), starter.pending])
-  const budget = starter.candidates.length >= 4 ? 350 : 1800
+  const ready = Promise.all([request.then(result => { rows = result }), starter?.pending])
+  const budget = readyCount + (starter?.candidates.length ?? 0) >= 4 ? 350 : 1800
   try {
     await Promise.race([ready, new Promise<void>(resolve => { timer = setTimeout(resolve, budget) })])
-    return [...starter.extras(), ...rows]
+    return [...(starter?.extras() ?? []), ...rows]
   } finally { clearTimeout(timer) }
 }
 
@@ -187,14 +207,14 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const allowed = (item: FlowCandidate) => !pool.recent(item.track, item.group)
     && !feedback.isBlocked(item.track, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
-  let candidates: FlowCandidate[] = recommendationService.getFlowCandidates(feedback).filter(allowed)
+  let candidates: FlowCandidate[] = recommendationService.getFlowCandidates(feedback, pool.recent)
   const starting = !base.length && flowSourceIds.length > 0
     && ((feedback.positiveCount < 20 && pool.sparse) || candidates.length < 6)
   if (refresh && candidates.length < 12) {
     const active = recommendationService.activate()
     if (starting) void active.catch(() => undefined)
     else await active
-    candidates = recommendationService.getFlowCandidates(feedback).filter(allowed)
+    candidates = recommendationService.getFlowCandidates(feedback, pool.recent)
   }
   const canRequest = (recommendationService.getSnapshot().retryAt ?? 0) <= Date.now()
   const artistTracks = likedArtistTracks(feedback.artistLikes, canRequest)
@@ -203,7 +223,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     : undefined
   if (starter) candidates = candidates.filter(item => directStream(item.track))
   let discovery: Promise<FlowCandidate[]> = Promise.resolve([])
-  if (candidates.length < 4 && (refresh || !candidates.length || starter) && canRequest) {
+  if (candidates.length < (base.length ? 6 : 12) && canRequest) {
     // Don't use a skipped song as the starting point for related music.
     // Unplayed entries further down the queue are not evidence of taste.
     const sources = [...pool.history, ...previous.slice().reverse()]
@@ -216,7 +236,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     for (const id of starter?.seedIds ?? []) seeds.add(id)
     discovery = related([...seeds], !!starter)
   }
-  const more = await collectDiscoveries(discovery, starter)
+  const more = await collectDiscoveries(discovery, starter, candidates.length + base.length)
   candidates.push(...more.filter(item => (!starter || directStream(item.track))
     && allowed(item) && item.seeds.every(key => feedback.channelVote(key) >= 0)))
   const artistCounts = new Map<string, number>()
@@ -275,7 +295,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const spacing = !base.length ? 0 : mode
   const audioScore = recommendationService.flowAudioScore(feedback.acousticVotes())
   candidates = candidates.map(item => ({ ...item, sound: audioScore('soundcloud:' + item.track.id) }))
-  const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked, spacing, preceding, feedback, starter?.plan)
+  const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked, spacing, preceding, feedback, starter?.plan, pool.rotationKey)
   // A short first batch lets the next refill react after just a few songs.
   const result = !base.length && pool.sparse ? ranked.slice(0, 8) : coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
@@ -292,10 +312,13 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
   const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
   const unused = known.filter(track => !pool.recent(track))
-  if (unused.length) return flowBase([], unused, pool.liked, feedback)
+  if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey)
   // Only after exhausting discovery, try the oldest part of the listening
   // window. Never relax the queue exclusion, even for an alternate upload.
   const cooling = recentRecordings(pool.played.slice(-64), previous, recommendationService.flowRecordingGroup)
   const reserve = (mode === 0 ? known : pool.local).filter(track => !recent.has(sourceKey(track)) && !cooling(track))
-  return flowBase([], reserve, pool.liked, feedback).slice(0, 1)
+  const oldest = new Map(pool.played.map((row, i) => [row.key, i]))
+  const eligible = reserve.filter(track => oldest.has(sourceKey(track)))
+    .sort((a, b) => oldest.get(sourceKey(a))! - oldest.get(sourceKey(b))!)
+  return flowBase([], eligible.slice(0, 8), pool.liked, feedback, pool.rotationKey).slice(0, 1)
 }

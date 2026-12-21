@@ -907,6 +907,12 @@ class RecommendationService {
     await this.flush()
   }
 
+  // Flow must restore listening history before offering a playable preview.
+  // Do not wait for activate() to fetch new pages from SoundCloud.
+  hasFlowHistory = () => this.initialized
+  prepareFlowHistory = async () => {
+    if (!this.closing) await this.initialize().catch(() => undefined)
+  }
   activate = async () => {
     if (this.closing) return
     this.active = true
@@ -1435,7 +1441,7 @@ class RecommendationService {
 
   // Read only. Flow never consumes the shelf, advances its cursors or
   // records impressions for tracks the user has not seen.
-  getFlowCandidates = (feedback?: import('../home/flowTaste').FlowTaste) => {
+  getFlowCandidates = (feedback?: import('../home/flowTaste').FlowTaste, alreadyPlayed?: (track: ScTrack, group: string) => boolean) => {
     const now = Date.now()
     const profile = this.profile
     if (!profile || !this.initialized) return []
@@ -1444,10 +1450,17 @@ class RecommendationService {
       .map(event => this.group(event.trackKey)))
     const origins = new Map(this.frontier.map(seed =>
       [seed.seed.track.trackKey, seed.seedId ? 'soundcloud:' + seed.seedId : this.group(seed.seed.track.trackKey)]))
-    const pool = [...this.published, ...this.candidates].filter(item => {
+    // Apply exclusions before ranking and truncating. Otherwise yesterday's
+    // top 144 can hide the entire pool of fresh recordings underneath them.
+    const seen = new Set<string>()
+    const pool = [...this.published, ...this.candidates, ...this.discoveryPool].filter(item => {
       const group = this.group(item.groupKey)
-      return !feedback?.isBlocked(item.track, group) && playable(item.track) && !recent.has(group) && !this.isReserved(group) && this.skipCooldownUntil(group) <= now
-        && this.skipCooldownUntil(keyOf(item.track)) <= now && !this.radioSeen.has(group)
+      const key = keyOf(item.track)
+      if (seen.has(key) || !playable(item.track) || recent.has(group) || this.isReserved(group)
+        || this.skipCooldownUntil(group) > now || this.skipCooldownUntil(key) > now || this.radioSeen.has(group)
+        || alreadyPlayed?.(item.track, group) || feedback?.isBlocked(item.track, group)) return false
+      seen.add(key)
+      return true
     })
     return pool.map(item => {
       const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
