@@ -81,7 +81,7 @@ export function ScPlaylistCard({ playlist, editorial = false, onPlay }: { playli
     >
       <span className="sc-card-art">
         <CacheBadge kind="playlist" scId={playlist.id}>
-          <ScArtwork url={playlist.artworkUrl} title={playlist.title} />
+          <ScArtwork url={playlist.artworkUrl} title={playlist.title} loading="lazy" />
         </CacheBadge>
       </span>
       <span className="card-title">{playlist.title}</span>
@@ -147,7 +147,7 @@ export function ScArtistRow({ artist }: { artist: ScArtist }) {
     >
       <span className="arow-art">
         <CacheBadge kind="artist" scId={artist.id}>
-          <ScArtwork url={artist.avatarUrl} title={artist.username} />
+          <ScArtwork url={artist.avatarUrl} title={artist.username} loading="lazy" />
         </CacheBadge>
       </span>
       <span className="arow-name">

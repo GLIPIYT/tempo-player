@@ -474,6 +474,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
     title: track?.title ?? '',
     visible: false,
   })
+  const manualArtistRef = useRef<HTMLInputElement | null>(null)
   const [searching, setSearching] = useState(false)
   const [pinned, setPinned] = useState<LyricsOverride | null>(null)
   const [editedVersion, setEditedVersion] = useState<PersistedEditedVersion | null>(null)
@@ -855,10 +856,10 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
         : pinned && sameExactPin(candidate, pinned) ? activeOverrideDocument(pinned) : null
       const sourceArtist = overlayCandidate.isEditedVersion
         ? overlayCandidate.savedSourceArtist || tr.artists[0] || null
-        : overlayCandidate.savedSourceArtist ?? searchedAs?.artist ?? tr.artists[0] ?? null
+        : overlayCandidate.savedSourceArtist ?? (candidate.artistName?.trim() || null) ?? searchedAs?.artist ?? tr.artists[0] ?? null
       const sourceTitle = overlayCandidate.isEditedVersion
         ? overlayCandidate.savedSourceTitle || tr.title
-        : overlayCandidate.savedSourceTitle ?? searchedAs?.title ?? tr.title
+        : overlayCandidate.savedSourceTitle ?? (candidate.trackName?.trim() || null) ?? searchedAs?.title ?? tr.title
       try {
         await api.setLyricsOverride({
           trackId: tr.dbId,
@@ -952,7 +953,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
     async (artist: string, title: string) => {
       const a = artist.trim()
       const tt = title.trim()
-      if (!a || !tt) return
+      if (!tt) return
       const request = ++candidateRequest.current
       const searchTrackKey = trackKey
       setSearching(true)
@@ -967,7 +968,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
           : searchTrack ? EmbeddedTagsLyricsProvider.getLyrics(searchTrack).catch(() => null) : Promise.resolve(null)
         const [savedLocalLyrics, out] = await Promise.all([
           savedLocalLyricsRequest,
-          fetchOnlineLyricsCandidates(a, tt, searchTrack, { forceRefresh: true }),
+          fetchOnlineLyricsCandidates(a, tt, a ? searchTrack : undefined, { forceRefresh: true }),
         ])
         if (currentTrackKey.current !== searchTrackKey || request !== candidateRequest.current) return
         setCandidatesTrackKey(searchTrackKey)
@@ -1033,8 +1034,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
       provider: source?.provider ?? pinned?.provider ?? 'manual',
       artist: source?.artistName?.trim()
         || (source?.provider === pinned?.provider ? pinned?.sourceArtist : null)
-        || searchedAs?.artist
-        || track?.artists[0]
+        || (searchedAs ? searchedAs.artist : track?.artists[0])
         || '',
       title: source?.trackName?.trim()
         || (source?.provider === pinned?.provider ? pinned?.sourceTitle : null)
@@ -1129,14 +1129,31 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
   const manualForm = (
     <div className="lyr-manual">
       <div className="lyr-manual-row">
-        <input
-          className="lyr-manual-input"
-          value={manualSearch.artist}
-          onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
-          onChange={(e) => dispatchManualSearch({ type: 'artistChanged', value: e.target.value })}
-          placeholder={t('Artist')}
-          aria-label={t('Artist')}
-        />
+        <div className="lyr-manual-artist">
+          <input
+            ref={manualArtistRef}
+            className="lyr-manual-input"
+            value={manualSearch.artist}
+            onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
+            onChange={(e) => dispatchManualSearch({ type: 'artistChanged', value: e.target.value })}
+            placeholder={t('Artist')}
+            aria-label={t('Artist (optional)')}
+          />
+          {manualSearch.artist && (
+            <button
+              type="button"
+              className="lyr-manual-clear"
+              aria-label={t('Clear artist')}
+              title={t('Clear artist')}
+              onClick={() => {
+                dispatchManualSearch({ type: 'artistChanged', value: '' })
+                manualArtistRef.current?.focus()
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
         <input
           className="lyr-manual-input"
           value={manualSearch.title}
@@ -1146,10 +1163,11 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
           aria-label={t('Title')}
         />
       </div>
+      <span className="lyr-manual-hint">{t('Artist (optional)')}</span>
       <button
         className="lyr-manual-btn"
         onClick={() => void handleManualSearch(manualSearch.artist, manualSearch.title)}
-        disabled={searching || !manualSearch.artist.trim() || !manualSearch.title.trim()}
+        disabled={searching || !manualSearch.title.trim()}
       >
         <Search size={14} />
         {searching ? t('Searching…') : t('Search')}

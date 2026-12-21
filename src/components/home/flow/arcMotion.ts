@@ -1,4 +1,4 @@
-import { wrapped } from './songs'
+import { captionChanged, wrapped, type FlowSong } from './songs'
 
 // A track is one unit of travel. Keep the centre under the pointer at every
 // breakpoint, then decrease the horizontal spacing as the arc curves upwards.
@@ -30,6 +30,28 @@ export function closestTurn(position: number, index: number, length: number) {
   const centre = Math.round(position)
   const forward = wrapped(index - centre, length)
   return centre + (forward > length / 2 ? forward - length : forward)
+}
+
+// The left neighbour of the first preview cover is the last song. Once
+// playback starts, the queue uses absolute indices and can grow mid-turn.
+// Rebase the starting point, keeping the destination at its real queue index.
+export function arcTravel(previous: FlowSong[], songs: FlowSong[], position: number, index: number, endless: boolean) {
+  const centre = Math.round(position)
+  const old = previous[wrapped(centre, previous.length)]
+  const matches = (song: FlowSong) => !captionChanged(old, song)
+  const moved = !matches(songs[wrapped(centre, songs.length)])
+  const anchor = moved ? songs.findIndex(matches) : centre
+  if (moved && anchor < 0) return { start: index, end: index }
+  const start = position + (anchor - centre)
+  const end = closestTurn(start, index, songs.length)
+  // A new ranking or a restored queue is not a request to scroll through
+  // every song between two unrelated selections.
+  const distance = end - anchor
+  const previousDestination = previous[wrapped(centre + distance, previous.length)]
+  if (Math.abs(distance) > 5 || (moved && (!endless || captionChanged(previousDestination, songs[index])))) {
+    return { start: index, end: index }
+  }
+  return endless ? { start: start + (index - end), end: index } : { start, end }
 }
 
 export function coastTarget(position: number, speed: number, length: number) {

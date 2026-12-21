@@ -87,6 +87,7 @@ export default function YtCard({
       <span className="sc-card-art">
         <ScArtwork
           url={thumbnailUrl}
+          loading="lazy"
           fallbackUrls={fallbackUrls}
           title={name ?? ''}
           pending={pending}

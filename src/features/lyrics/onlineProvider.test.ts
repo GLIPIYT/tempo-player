@@ -48,6 +48,15 @@ describe('online lyrics candidate lookup', () => {
     expect(candidates[0].result).toEqual({ kind: 'plain', text: 'Fetched lyrics' })
   })
 
+  it('sends a title-only manual search without substituting an artist', async () => {
+    vi.mocked(api.fetchOnlineLyricsAll).mockResolvedValue([result('Fetched lyrics')])
+
+    const candidates = await fetchOnlineLyricsCandidates('', 'Search title', undefined, { forceRefresh: true })
+
+    expect(api.fetchOnlineLyricsAll).toHaveBeenCalledWith('', 'Search title', null, null)
+    expect(candidates[0]?.result).toEqual({ kind: 'plain', text: 'Fetched lyrics' })
+  })
+
   it('does not cache an empty result, so a later lookup can recover', async () => {
     vi.mocked(api.fetchOnlineLyricsAll)
       .mockResolvedValueOnce([])

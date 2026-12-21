@@ -27,6 +27,7 @@ import { requestTrackCacheForSource } from '../soundcloud/cacheJobs'
 import { toast } from '../components/common/Toast'
 import EmptyState from '../components/common/EmptyState'
 import TrackSourceIcon from '../components/common/TrackSourceIcon'
+import TrackNumber, { isCurrent } from '../components/common/TrackNumber'
 import DeletePlaylistDialog from '../components/common/DeletePlaylistDialog'
 import TrackMenu, { type TrackMenuHandle } from '../components/common/TrackMenu'
 import { beginTrackDrag } from '../dnd/trackDrag'
@@ -42,6 +43,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
   const count = useFormatCount()
   const player = usePlayerActions()
   const currentTrack = usePlayerField('currentTrack')
+  const isPlaying = usePlayerField('isPlaying')
   const version = useLibraryVersion()
   const detail = useAsync(() => api.getPlaylist(playlistId), [playlistId, version])
   const lists = useAsync(() => api.listPlaylists(), [version])
@@ -343,7 +345,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
           {shownItems.map((p) => {
             const i = items.indexOf(p)
             const t = p.track
-            const playing = currentTrack?.source === t.source && currentTrack.sourceId === (t.source === 'local' ? String(t.id) : t.externalId)
+            const playing = isCurrent(t, currentTrack)
             const dragging = dragFromPos === p.position
             const before = dropEdge !== null && dropEdge.pos === p.position && !dropEdge.after && !dragging
             const after = dropEdge !== null && dropEdge.pos === p.position && dropEdge.after && !dragging
@@ -390,7 +392,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
                 }}
               >
                 <div className="tl-index">
-                  <span className="tl-num">{i + 1}</span>
+                  <TrackNumber index={i} active={playing && isPlaying} />
                   <button
                     className="tl-play"
                     aria-label={`${playAria} ${t.title}`}

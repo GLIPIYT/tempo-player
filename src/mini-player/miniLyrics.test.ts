@@ -9,6 +9,7 @@ const overlay = vi.hoisted(() => ({
   close: vi.fn(async () => {}),
   setIgnoreCursorEvents: vi.fn(),
   setAlwaysOnTop: vi.fn(),
+  primaryMonitor: vi.fn(async () => ({ scaleFactor: 1, position: { x: 0, y: 0 }, size: { width: 1280, height: 800 } })),
 }))
 vi.mock('@tauri-apps/api/window', () => ({
   LogicalPosition: class {
@@ -23,7 +24,7 @@ vi.mock('@tauri-apps/api/window', () => ({
       public height: number
     ) {}
   },
-  primaryMonitor: async () => ({ scaleFactor: 1, position: { x: 0, y: 0 }, size: { width: 1280, height: 800 } }),
+  primaryMonitor: overlay.primaryMonitor,
   currentMonitor: async () => null,
 }))
 vi.mock('@tauri-apps/api/webviewWindow', () => ({
@@ -72,4 +73,23 @@ it('waits for the transparent view, forwards only the latest line, hides in gaps
   expect(overlay.show).toHaveBeenCalledTimes(2)
   await syncMiniLyrics({ ...prefs, enabled: false }, null)
   expect(overlay.close).toHaveBeenCalledTimes(1)
+})
+
+it('drops obsolete frames while the monitor query is pending', async () => {
+  const prefs = { enabled: true, position: 1, size: 23 }
+  const line = { ...prefs, lineId: 'b|1', text: 'first', motion: 'smooth' as const, textColor: '#ffffff', glow: 65, opacity: 88 }
+  overlay.emitTo.mockClear()
+  await syncMiniLyrics(prefs, null)
+  await setMiniLyricsReady()
+  let release!: () => void
+  const monitor = { scaleFactor: 1, position: { x: 0, y: 0 }, size: { width: 1280, height: 800 } }
+  overlay.primaryMonitor.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(monitor) }))
+  const first = syncMiniLyrics(prefs, line)
+  await vi.waitFor(() => expect(release).toBeDefined())
+  const second = syncMiniLyrics(prefs, { ...line, lineId: 'b|2', text: 'second' })
+  const last = syncMiniLyrics(prefs, { ...line, lineId: 'b|3', text: 'last' })
+  release()
+  await Promise.all([first, second, last])
+  expect(overlay.emitTo).toHaveBeenCalledExactlyOnceWith('mini-lyrics', 'mini-player:lyrics', expect.objectContaining({ text: 'last' }))
+  await syncMiniLyrics({ ...prefs, enabled: false }, null)
 })

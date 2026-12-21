@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useSettings } from '../../state/settings'
 import { visible } from '../../features/arrangement/model'
 import { Search, Settings, X } from 'lucide-react'
 import { useNav } from '../../state/nav'
 import { useT } from '../../i18n'
 import { searchStore } from '../../utils/searchStore'
+import { useSearchQuery } from '../../hooks/useSearchQuery'
 
 export default function TopBar() {
   const { view, navigate } = useNav()
@@ -12,46 +13,23 @@ export default function TopBar() {
   const { settings: { arrangement } } = useSettings()
   const settingsVisible = visible(arrangement, 'blocks').some(group =>
     (group === 'personal' || group === 'navigation') && visible(arrangement, group).includes('settings'))
-  const [value, setValue] = useState(searchStore.get())
-  const timerRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current != null) window.clearTimeout(timerRef.current)
-    }
-  }, [])
+  const value = useSearchQuery()
 
   const goToSearch = () => {
     if (view.name !== 'search') navigate({ name: 'search' })
   }
 
-  const flushNow = () => {
-    if (timerRef.current != null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    searchStore.set(value)
-    goToSearch()
-  }
-
   const onChange = (next: string) => {
-    setValue(next)
-    if (timerRef.current != null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null
-      searchStore.set(next)
-    }, 250)
+    // Each search provider already debounces its own requests.
+    searchStore.set(next)
     if (next.trim().length > 0) goToSearch()
   }
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') flushNow()
+    if (e.key === 'Enter') goToSearch()
   }
 
   const onClear = () => {
-    if (timerRef.current != null) window.clearTimeout(timerRef.current)
-    timerRef.current = null
-    setValue('')
     searchStore.set('')
   }
 
@@ -60,6 +38,7 @@ export default function TopBar() {
       <div className="topbar-search">
         <Search size={15} className="topbar-search-icon" />
         <input
+          id="tempo-catalog-search"
           value={value}
           placeholder={t('Search tracks, albums, artists')}
           spellCheck={false}

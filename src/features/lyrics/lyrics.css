@@ -913,6 +913,45 @@
   gap: 8px;
 }
 
+.lyr-manual-artist {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.lyr-manual-artist .lyr-manual-input {
+  width: 100%;
+  padding-right: 30px;
+}
+
+.lyr-manual-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.lyr-manual-clear:hover,
+.lyr-manual-clear:focus-visible {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.lyr-manual-hint {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .lyr-manual-input {
   flex: 1;
   min-width: 0;

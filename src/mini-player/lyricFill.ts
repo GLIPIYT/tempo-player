@@ -2,7 +2,13 @@ import type { LyricSegment } from '../features/lyrics/timingResolver'
 import type { LyricTextFillMode } from '../state/settings'
 import { wordStartsFromWidths } from '../features/lyrics/wordFill'
 
-export type LyricClock = { position: number; rate: number; atMs: number }
+export type LyricClock = {
+  position: number
+  rate: number
+  atMs: number
+  correction?: number
+  correctionMs?: number
+}
 export type LyricFill = LyricClock & Pick<LyricSegment, 'timeSec' | 'endTimeSec' | 'wordTimings'> & {
   mode: LyricTextFillMode
   color: string
@@ -13,7 +19,20 @@ export type LyricFill = LyricClock & Pick<LyricSegment, 'timeSec' | 'endTimeSec'
 // The two WebViews have separate performance time origins. Send one wall-clock
 // anchor per cue and correct it on pause, buffering, speed changes or seeks.
 export function lyricClockAt(clock: LyricClock, now: number): number {
-  return clock.position + Math.max(0, now - clock.atMs) * clock.rate / 1000
+  const elapsed = Math.max(0, now - clock.atMs)
+  const correction = clock.correctionMs ? (clock.correction ?? 0) * Math.min(1, elapsed / clock.correctionMs) : 0
+  return clock.position + elapsed * clock.rate / 1000 + correction
+}
+
+/** Ease small clock differences while applying seeks and transport changes immediately. */
+export function anchorLyricClock(previous: LyricClock | undefined, position: number, rate: number, now: number): LyricClock {
+  if (!previous || rate <= 0 || previous.rate !== rate) return { position, rate, atMs: now }
+  const displayed = lyricClockAt(previous, now)
+  const correction = position - displayed
+  if (Math.abs(correction) > 0.25) return { position, rate, atMs: now }
+  // Keep the displayed clock moving forward even when correcting a negative drift.
+  const correctionMs = Math.max(240, Math.abs(correction) * 1500 / rate)
+  return { position: displayed, rate, atMs: now, correction, correctionMs }
 }
 
 export function needsClockSync(clock: LyricClock, position: number, rate: number, now: number): boolean {

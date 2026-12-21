@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type MouseEvent, type ComponentType } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { WheelGrab } from '../../library/wheelMotion'
-import { arcPitch, arcPose, closestTurn, coastTarget } from './arcMotion'
+import { arcPitch, arcPose, arcTravel, closestTurn, coastTarget } from './arcMotion'
 import { useCoverTint } from './coverTint'
 import { arcSlots, captionChanged, wrapped, type FlowSong } from './songs'
 import { openExternalUrl } from '../../../utils/externalLinks'
@@ -63,19 +63,11 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
     const previous = previousSongs.current
     previousSongs.current = songs
     if (grab.current) return
-    // Keep the actual centre cover anchored if shuffle or a queue edit moves
-    // it to a new slot. A fresh native snapshot may have identical contents.
-    const centre = Math.round(cursor.current)
-    const oldId = previous[wrapped(centre, previous.length)].id
-    const reordered = songs[wrapped(centre, size)].id !== oldId
-    if (reordered) {
-      const anchor = songs.findIndex(item => item.id === oldId)
-      cursor.current = anchor < 0 ? index : anchor + (cursor.current - centre)
-      paint(cursor.current)
-    }
-    if (reordered || !visible || (endless ? target.current : wrapped(target.current, size)) !== index) {
-      settle(endless ? index : closestTurn(cursor.current, index, size))
-    }
+    const { start, end } = arcTravel(previous, songs, cursor.current, index, !!endless)
+    if (start === cursor.current && target.current === end && visible) return
+    cursor.current = start
+    paint(start)
+    settle(end)
   }, [index, size, visible, settle, songs, endless])
 
   function move(event: PointerEvent<HTMLDivElement>) {
@@ -158,7 +150,7 @@ export default function CoverWheel({ songs, index, visible, playing, choose, onT
         }
       }}>
       {visible && arcSlots(songs, centre).map(({ offset, song: item }) => {
-        if (endless && centre + offset >= size) return null
+        if (endless && centre < size && centre + offset >= size) return null
         const pose = arcPose(offset + centre - position, size)
         return <button type="button" className="arc-song" key={item.id} ref={offset === 0 ? art : undefined} data-slot={Math.abs(offset)}
           tabIndex={offset === 0 ? 0 : -1}

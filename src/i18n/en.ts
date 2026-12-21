@@ -341,6 +341,7 @@ export const en: Record<string, string> = {
   'Clip progress to text': 'Clip progress to text',
   'Back to sources': 'Back to sources',
   'Artist (optional)': 'Artist (optional)',
+  'Clear artist': 'Clear artist',
   'Artist unavailable': 'Artist unavailable',
   'Apply to editor': 'Apply to editor',
   'Could not search lyrics. Check your connection and try again.': 'Could not search lyrics. Check your connection and try again.',

@@ -3,8 +3,8 @@ import type { CurrentLyrics } from '../features/lyrics/lyricsService'
 import { resolveLyricTiming } from '../features/lyrics/timingResolver'
 import { defaultSettings } from '../state/settings'
 import type { UnifiedTrack } from '../types/models'
-import { lyricClockAt, wordIntervals, wordProgress } from './lyricFill'
-import { createMiniLyricsFeed } from './miniLyricsPlayback'
+import { anchorLyricClock, lyricClockAt, wordIntervals, wordProgress } from './lyricFill'
+import { createMiniLyricsFeed, nextLyricBoundary } from './miniLyricsPlayback'
 
 const track: UnifiedTrack = {
   source: 'local', sourceId: '1', dbId: 1, title: 'song', artists: ['artist'], album: null, durationSec: 20,
@@ -28,6 +28,40 @@ const prefs = { ...defaultSettings.miniPlayer, enabled: true, miniLyricsEnabled:
 afterEach(() => vi.unstubAllGlobals())
 
 describe('on-screen lyrics', () => {
+  it('schedules cue and gap boundaries at the active speed, and stops while paused or buffering', () => {
+    const feed = createMiniLyricsFeed()
+    expect(nextLyricBoundary(lyrics.timing, 0)).toBe(2)
+    feed.next(prefs, playback, lyrics, 0, 0)
+    expect(feed.nextBoundaryDelay()).toBe(2000)
+    feed.next(prefs, { ...playback, playbackRate: 2 }, lyrics, 3, 0)
+    expect(feed.nextBoundaryDelay()).toBe(1500)
+    feed.next(prefs, playback, lyrics, 7, 0)
+    expect(feed.nextBoundaryDelay()).toBe(3000)
+    feed.next(prefs, { ...playback, isPlaying: false }, lyrics, 7, 0)
+    expect(feed.nextBoundaryDelay()).toBeNull()
+    feed.next(prefs, { ...playback, bufferPct: 0 }, lyrics, 7, 0)
+    expect(feed.nextBoundaryDelay()).toBeNull()
+  })
+
+  it('does not flash the preceding line when a native sample trails the interpolated clock', () => {
+    const feed = createMiniLyricsFeed()
+    expect(feed.next(prefs, playback, lyrics, 10.02, 0)?.text).toBe('Новый день')
+    expect(feed.next(prefs, playback, lyrics, 9.96, 20)).toBeUndefined()
+    // A real backward seek and a paused seek are both applied immediately.
+    expect(feed.next(prefs, playback, lyrics, 3, 40)?.text).toBe('Тихие шаги')
+    expect(feed.next(prefs, { ...playback, isPlaying: false }, lyrics, 1, 60)).toBeNull()
+  })
+
+  it('eases small clock corrections without reversing, and snaps on seeks and pauses', () => {
+    const original = { position: 2, rate: 1, atMs: 0 }
+    const adjusted = anchorLyricClock(original, 2.85, 1, 1000)
+    expect(lyricClockAt(adjusted, 1000)).toBe(3)
+    expect(lyricClockAt(adjusted, 1120)).toBeCloseTo(3.045)
+    expect(lyricClockAt(adjusted, 1240)).toBeCloseTo(3.09)
+    expect(lyricClockAt(anchorLyricClock(original, 8, 1, 1000), 1000)).toBe(8)
+    expect(lyricClockAt(anchorLyricClock(original, 2.85, 0, 1000), 2000)).toBe(2.85)
+  })
+
   it('distinguishes gaps from unchanged frames and rejects stale lyrics', () => {
     const feed = createMiniLyricsFeed()
     expect(feed.next(prefs, playback, lyrics, 2)?.text).toBe('Тихие шаги')

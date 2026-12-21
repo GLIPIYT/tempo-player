@@ -33,6 +33,13 @@ let lastGeometry: Geometry | null = null
 let sent: MiniLyricsPayload | null = null
 let exitingId: string | null = null
 let operation = Promise.resolve()
+let revision = 0
+let dirty = false
+let scheduled = false
+let geometryKey = ''
+let geometryCheckedAt = 0
+let cachedGeometry: Geometry | null = null
+let readyGeneration = 0
 
 function enqueue(work: () => Promise<void>): Promise<void> {
   operation = operation.then(work).catch((error) => console.warn('[tempo mini lyrics]', error))
@@ -40,25 +47,39 @@ function enqueue(work: () => Promise<void>): Promise<void> {
 }
 
 export function setMiniLyricsExpanded(height: number): Promise<void> {
-  return enqueue(async () => {
-    miniHeight = Number.isFinite(height) && height > 0 ? height : 0
-    await applyLatest()
-  })
+  miniHeight = Number.isFinite(height) && height > 0 ? height : 0
+  return scheduleApply()
 }
 
 export function setMiniLyricsReady(): Promise<void> {
-  return enqueue(async () => {
-    ready = true
-    sent = null
-    await applyLatest()
-  })
+  ready = true
+  readyGeneration++
+  sent = null
+  return scheduleApply()
 }
 
 export function syncMiniLyrics(nextPrefs: MiniLyricsPrefs, payload: MiniLyricsPayload | null): Promise<void> {
+  prefs = nextPrefs
+  latest = payload
+  return scheduleApply()
+}
+
+// Window operations can take longer than a clock tick. Keep only the newest
+// requested frame while an IPC call is in flight.
+function scheduleApply(): Promise<void> {
+  revision++
+  dirty = true
+  if (scheduled) return operation
+  scheduled = true
   return enqueue(async () => {
-    prefs = nextPrefs
-    latest = payload
-    await applyLatest()
+    try {
+      while (dirty) {
+        dirty = false
+        await applyLatest(revision)
+      }
+    } finally {
+      scheduled = false
+    }
   })
 }
 
@@ -106,21 +127,24 @@ async function ensureWindow(): Promise<WebviewWindow> {
   return win
 }
 
-async function geometryFor(position: number, fontSize: number): Promise<Geometry | null> {
+async function geometryFor(position: number, fontSize: number, height: number): Promise<Geometry | null> {
   const monitor = (await primaryMonitor()) ?? (await currentMonitor())
   if (!monitor) return null
   const scale = monitor.scaleFactor || 1
   const area = monitor.workArea ?? { position: monitor.position, size: monitor.size }
-  return lyricBounds(area, scale, position, fontSize, miniHeight)
+  return lyricBounds(area, scale, position, fontSize, height)
 }
 
-async function applyLatest(): Promise<void> {
+async function applyLatest(currentRevision: number): Promise<void> {
   if (!prefs?.enabled) {
     if (win) {
       await win.close().catch(() => {})
       win = null
       ready = visible = false
       lastGeometry = null
+      geometryKey = ''
+      geometryCheckedAt = 0
+      cachedGeometry = null
       exitingId = null
       sent = null
     }
@@ -128,15 +152,30 @@ async function applyLatest(): Promise<void> {
   }
   if (!latest?.text.trim()) {
     if (win && visible && ready && sent) {
+      const outgoing = sent
       await win.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, null)
-      exitingId = sent.lineId
+      exitingId = outgoing.lineId
       sent = null
     }
     return
   }
   const target = await ensureWindow()
+  if (revision !== currentRevision) return
   if (!ready) return // retain the latest state until the webview registers its listener
-  const geometry = await geometryFor(prefs.position, prefs.size)
+  const key = `${prefs.position}|${prefs.size}|${miniHeight}`
+  const now = Date.now()
+  // Recheck the work area periodically, without querying the monitor on every
+  // clock correction or line transition.
+  let geometry = cachedGeometry
+  if (key !== geometryKey || now - geometryCheckedAt > 3000 || !geometry) {
+    geometry = await geometryFor(prefs.position, prefs.size, miniHeight)
+    if (geometry) {
+      cachedGeometry = geometry
+      geometryKey = key
+      geometryCheckedAt = now
+    }
+    if (revision !== currentRevision) return
+  }
   if (!geometry) return
   if (
     !lastGeometry ||
@@ -148,15 +187,21 @@ async function applyLatest(): Promise<void> {
     await target.setSize(new LogicalSize(geometry.width, geometry.height))
     await target.setPosition(new LogicalPosition(geometry.x, geometry.y))
     lastGeometry = geometry
+    if (revision !== currentRevision) return
   }
   if (latest !== sent) {
-    await target.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, latest)
+    const frame = latest
+    const generation = readyGeneration
+    await target.emitTo(MINI_LYRICS_LABEL, MINI_LYRICS_EVENT, frame)
     exitingId = null
-    sent = latest
+    sent = generation === readyGeneration ? frame : null
+    if (revision !== currentRevision) return
   }
   if (!visible) {
     await target.setIgnoreCursorEvents(true)
+    if (revision !== currentRevision) return
     await target.setAlwaysOnTop(true)
+    if (revision !== currentRevision) return
     await target.show()
     visible = true
   }

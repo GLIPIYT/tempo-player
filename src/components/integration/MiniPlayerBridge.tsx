@@ -119,6 +119,7 @@ export default function MiniPlayerBridge(): null {
   const volumeBeforeMuteRef = useRef(0.8)
   const positionRef = useRef(0)
   const lyricsFeed = useMemo(createMiniLyricsFeed, [])
+  const lyricsBoundaryTimer = useRef<number | null>(null)
 
   const buildState = (): MiniPlayerState => {
     const snap = playerController.getSnapshot()
@@ -176,10 +177,22 @@ export default function MiniPlayerBridge(): null {
   }
 
   const syncLyrics = useCallback((position: number): void => {
+    if (lyricsBoundaryTimer.current !== null) window.clearTimeout(lyricsBoundaryTimer.current)
+    lyricsBoundaryTimer.current = null
     const prefs = settingsRef.current.miniPlayer
+    // Native clock samples can arrive between display updates. Interpolate from
+    // the controller's clock so a cue boundary is reached between samples.
+    const mediaPosition = 'getDisplayPosition' in playerController
+      ? playerController.getDisplayPosition() : position
     const frame = lyricsFeed.next(
-      prefs, playerController.getSnapshot(), lyricsService.getCurrent(), position, Date.now(), settingsRef.current.theme,
+      prefs, playerController.getSnapshot(), lyricsService.getCurrent(), mediaPosition, Date.now(), settingsRef.current.theme,
     )
+    const delay = lyricsFeed.nextBoundaryDelay()
+    if (delay !== null && 'getDisplayPosition' in playerController) {
+      lyricsBoundaryTimer.current = window.setTimeout(() => {
+        syncLyrics(playerController.getSnapshot().position)
+      }, delay)
+    }
     if (frame === undefined) return
     void syncMiniLyrics({
       enabled: prefs.enabled && prefs.miniLyricsEnabled,
@@ -355,6 +368,8 @@ export default function MiniPlayerBridge(): null {
     return () => {
       stopLyrics()
       stopClock?.()
+      if (lyricsBoundaryTimer.current !== null) window.clearTimeout(lyricsBoundaryTimer.current)
+      lyricsBoundaryTimer.current = null
       window.removeEventListener(LYRICS_RATE_CHANGED, rateChanged)
     }
   }, [enabled, miniLyricsEnabled, settings.miniPlayer, lyricsFeed, syncLyrics])
