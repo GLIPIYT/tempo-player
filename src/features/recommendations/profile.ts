@@ -1,4 +1,5 @@
 import { normalizeRecordingText } from './identity'
+import { skipStreaks } from './listeningSignals'
 import type { FeedCandidate } from './storage'
 import type { LanguageEvidence, RecommendationContext, RecommendationSeed, RecommendationTrack } from './types'
 
@@ -184,17 +185,12 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
     const track = tracks.get(day.trackKey)
     if (track) addDay(track, day.at, Math.min(1, day.weight), 0.7, 'listen', false)
   }
-  const skips = new Map<string, number[]>()
+  const skips = skipStreaks(context.sessions, canonical, now)
   // Latest unique session revision only; checkpoint growth replaces earlier coverage.
   const sessions = new Map(context.sessions.map(event => [event.id, event]))
   for (const event of sessions.values()) {
     if (event.endReason === 'error') continue
     const duration = event.durationSec ?? 0, coverage = duration > 0 ? Math.min(1, event.coveredSec / duration) : 0
-    const group = canonical(event.trackKey)
-    if (event.finished && ['next', 'select'].includes(event.endReason ?? '')
-      && event.elapsedSec < Math.min(30, duration > 0 ? duration * 0.2 : 30)) {
-      skips.set(group, [...(skips.get(group) ?? []), event.startedAt])
-    }
     if (duration <= 0 || coverage < 0.5 || event.elapsedSec < Math.min(30, duration * 0.8)) continue
     const shortWeight = duration < 15 ? 0.1 : 1
     addDay(event.track, event.startedAt, coverage * shortWeight * (event.startReason === 'autoplay' ? 0.7 : 1), duration < 15 ? 0.1 : 0.9,
@@ -237,9 +233,9 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
   }
   const tasteTracks: TasteTrack[] = []
   for (const [group, item] of records) {
-    const times = (skips.get(group) ?? []).sort((a, b) => a - b)
-    const rapid = times.filter((at, index) => index > 0 && at - times[index - 1] <= 24 * 60 * 60_000 && at > now - 14 * DAY).length
-    const weight = (0.7 * item.long / Math.max(1, longTotal) + 0.3 * item.session / Math.max(1, sessionTotal)) * Math.pow(0.65, Math.min(3, rapid))
+    const streak = skips.get(group)
+    const penalty = streak && streak.lastSkip > now - 14 * DAY ? Math.max(0, streak.days - 1) : 0
+    const weight = (0.7 * item.long / Math.max(1, longTotal) + 0.3 * item.session / Math.max(1, sessionTotal)) * Math.pow(0.65, Math.min(3, penalty))
     if (weight <= 0) continue
     const bucket: SeedBucket = item.discovery && item.at >= now - 30 * DAY ? 'discovery'
       : item.at >= sessionStart && !currentLikes.has(group) ? 'recent' : 'steady'

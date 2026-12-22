@@ -1,6 +1,7 @@
 import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { normalizeRecordingText } from '../recommendations/identity'
 import { buildFlowTime, type FlowTimeEvent } from './flowTime'
+import type { FlowContext } from './flowContext'
 
 // Only these fields are needed from a liked library row. Never retain artwork,
 // paths, audio or the player's queue in the taste profile.
@@ -146,7 +147,7 @@ const affinity = (map: Counts, key: string, prior: number) => {
 
 export type ListeningVote = { row: FlowVote; value: number }
 export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = [],
-  artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = []) {
+  artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = [], context?: FlowContext) {
   const time = buildFlowTime(timeEvents)
   const preferred = new Set(artistLikes.map(artist => flowArtistName(artist.name)).filter(Boolean))
   const accounts = new Set(artistLikes.flatMap(artist => artist.scId ? [artist.scId] : []))
@@ -235,10 +236,14 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     return match(traits(track).recording, 'durationMs' in track ? track.durationMs / 1000 : track.durationSec)
   }
   const isBlocked = (track: FlowInput, group?: string) => !!blockingKey(track, group)
+  function contextScore(track: FlowInput) {
+    return context && !isBlocked(track) ? context.score(timeRow(track)) : 0
+  }
   function score(track: FlowInput) {
-    if (!blocked.size && !liked.size && !engagement.size && !artistLikes.length) return timeScore(track)
+    const current = timeScore(track) + contextScore(track)
+    if (!blocked.size && !liked.size && !engagement.size && !artistLikes.length) return current
     const cached = scores.get(track)
-    if (cached != null) return cached + timeScore(track)
+    if (cached != null) return cached + current
     const info = traits(track)
     const artist = info.artists.reduce((total, name, i) => total + affinity(artists, name, 2) * (i === 0 ? 1 : .45), 0)
     const genre = info.genres.reduce((sum, name) => sum + affinity(genres, name, 6), 0) / Math.max(1, info.genres.length)
@@ -253,7 +258,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
       + Math.max(-.52, Math.min(.52, tagScore * .48)) + tempo * .32 + (engagement.get(flowKey(track)) ?? 0)))
       + (preferredArtist ? 1.15 : 0)
     scores.set(track, result)
-    return result + timeScore(track)
+    return result + current
   }
   const artistKey = (track: FlowInput) => traits(track).artists[0] ?? ''
   const recordingKey = (track: FlowInput) => traits(track).recording
@@ -265,6 +270,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (blocked.has(key)) return -1
     if (liked.has(key)) return 1
     return (engagement.get(key) ?? 0) + Math.max(-.5, Math.min(.5, seedVotes.get(key) ?? 0))
+      + (context?.vote(key) ?? 0) * .45
   }
   // Skips can narrow the choices, but cannot by themselves establish what
   // the user likes. Keep the starter mix until there is positive evidence.
@@ -274,7 +280,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     for (const key of blocked) yield [key, -1]
     yield* engagement
   }
-  return { isBlocked, blockingKey, score, timeScore, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
+  return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

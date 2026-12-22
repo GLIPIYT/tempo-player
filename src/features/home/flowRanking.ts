@@ -23,10 +23,12 @@ export interface FlowCandidate {
 const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
 const compact = (value: string) => norm(value).replace(/[^\p{L}\p{N}]/gu, '')
 export const sourceKey = flowKey
-const weight = (track: Track, liked: ReadonlySet<number>) => {
+const weight = (track: Track, liked: ReadonlySet<number>, feedback?: FlowTaste) => {
   const plays = Math.max(0, track.playCount)
-  // Saturation stops old broken counters and long repeat sessions dominating.
-  const completion = (plays + 2) / (plays + track.skipCount + 2)
+  // The legacy counter includes wheel taps and changing songs at 89%.
+  // Prefer actual listening evidence when available.
+  const skips = (feedback?.seedStrength(track) ?? 0) > 0 ? 0 : Math.max(0, track.skipCount - 1)
+  const completion = (plays + 2) / (plays + skips + 2)
   return Math.min(1, Math.log1p(plays) / Math.log(21)) * completion + (liked.has(track.id) ? .45 : 0)
 }
 
@@ -50,7 +52,7 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
     const key = feedback?.recordingKey(song) ?? artist + '\n' + name
     const variation = rotation === undefined ? 0 : .38 * flowVariation(rotation + '/' + sourceKey(song))
-    const score = (head.has(song) ? 2 : 0) + weight(song, liked) - i / 2000 + (feedback?.score(song) ?? 0) + variation
+    const score = (head.has(song) ? 2 : 0) + weight(song, liked, feedback) - i / 2000 + (feedback?.score(song) ?? 0) + variation
     const other = copies.get(key)
     if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
       ranked[other].score = Math.max(ranked[other].score, score)
@@ -127,7 +129,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     byId.set(id, track)
     const artist = norm(track.artistName)
     const genre = norm(track.genre)
-    const strength = weight(track, liked)
+    const strength = weight(track, liked, feedback)
     taste.set(id, strength)
     if (artist) {
       artists.add(artist)
@@ -164,7 +166,8 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || baseRecordings.has(catalogKey) || groups.has(item.group)) return
     const copies = byRecording.get(catalogKey)?.filter(track => artist && sameLength(track.durationSec, seconds))
     const local = copies?.find(track => track.source === 'local') ?? byId.get('soundcloud:' + sc.id) ?? copies?.[0]
-    if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)) return
+    if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)
+      && (feedback?.seedStrength(local) ?? 0) <= 0) return
 
     const confirmations = new Set(item.origins).size
     const seed = Math.max(0, ...item.seeds.map(id => feedback?.blocked.has(id) ? 0
@@ -181,7 +184,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (ranked) flowMetrics.mark('mbRankedTracks', sc.id)
     const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
       + tasteScore + (item.sound ?? 0)
-      + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked) : 0)
+      + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked, feedback) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
     if (!pure && score < .78) return
     groups.add(item.group)

@@ -1,6 +1,6 @@
 import { voteTraits, type FlowVote } from './flowTaste'
 
-export type FlowTimeEvent = { key: string; row: FlowVote; at: number; value: number }
+export type FlowTimeEvent = { key: string; row: FlowVote; at: number; value: number; temporary?: boolean }
 const LIMIT = 1200
 const MAX_AGE = 60 * 86400000
 const minute = (at: number) => {
@@ -51,7 +51,7 @@ export function buildFlowTime(events: Iterable<FlowTimeEvent>) {
       const clock = minute(now)
       for (const e of rows) {
         const age = now - e.at
-        if (age < 0 || age > MAX_AGE) continue
+        if (age < 0 || age > MAX_AGE || (e.temporary && age > 36 * 3600000)) continue
         const w = timeWeight(clock, minute(e.at)) * Math.exp(-age / (30 * 86400000)) * e.value
         if (!w) continue
         const localDay = day(e.at)

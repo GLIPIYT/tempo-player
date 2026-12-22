@@ -4,7 +4,7 @@ import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { mixTracksToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
-import { libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued, sampleFlowLibrary } from './flowBatch'
+import { FLOW_RESERVE, flowWindow, libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued, sampleFlowLibrary } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
@@ -15,9 +15,7 @@ import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 import { spreadShuffledArtists } from './flowArtists'
 
-const LOOKAHEAD = 9
-
-async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean) {
+async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean, refresh: boolean) {
   const [data, hour] = await Promise.all([
     api.getHomePageData().then(home => mode === 0 ? home : sampleFlowLibrary(home, previous.at(-1)?.flowEntry ?? 'start')),
     api.getHourPicks(30).catch(() => []),
@@ -28,18 +26,18 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
   const base = shuffle ? spreadShuffledArtists(shuffleMix(fresh), () => false, pool.artists) : fresh
   // Only loop a small library in device-only mode. Online, a short batch
   // can be followed by fresh discoveries instead of repeating its songs.
-  if (mode < 0 && base.length && base.length < LOOKAHEAD) {
+  if (mode < 0 && base.length && base.length < FLOW_RESERVE) {
     const rotation = libraryBatch(pool, [], mode)
     if (rotation.length) {
       let i = (rotation.indexOf(base.at(-1)!) + 1) % rotation.length
-      while (base.length < LOOKAHEAD + 1) {
+      while (base.length < FLOW_RESERVE) {
         base.push(rotation[i])
         i = (i + 1) % rotation.length
       }
     }
   }
   const tracks = await makeFlowBatch(data, pool, base, mode, previous, true)
-  return mixTracksToUnified(tracks, 'mix')
+  return mixTracksToUnified(flowWindow(tracks, refresh), 'mix')
 }
 
 // Independent of Home. Only queue edits, song changes and the actual flow
@@ -126,7 +124,7 @@ export default function FlowBridge() {
     }
     // Home can be played before the first recommendation response arrives.
     // Backfill the stream once picks are available, keeping the playing song.
-    const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(LOOKAHEAD, mode)
+    const enrich = !changed && mode > 0 && hasSuggestions && upcoming.length >= Math.max(FLOW_RESERVE, mode)
       && !upcoming.some(entry => entry.flowPick)
     // Older builds filled the library slots from auto-cached SoundCloud
     // previews. Reconsider that tail once, never the active item or a queue
@@ -149,13 +147,10 @@ export default function FlowBridge() {
         return
       }
     }
-    const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= LOOKAHEAD
+    const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= FLOW_RESERVE
       && upcoming.every(entry => !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
     const refresh = changed || enrich || legacy
-    // Keep a smaller reserve while learning, without replacing covers the
-    // listener can already see or reordering their manual queue additions.
-    const learning = (upcoming[0] ?? queue[index])?.provenance?.recommendationId?.startsWith('flow:starter:')
-    if (!refresh && upcoming.length >= (learning ? 6 : LOOKAHEAD)) return
+    if (!refresh && upcoming.length >= FLOW_RESERVE) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {
@@ -173,7 +168,7 @@ export default function FlowBridge() {
       // still owns the append and checks the current ratings and cursor.
       const active = pending.current
       const reuse = !refresh && active && active.queue === queue && active.mode === mode && active.shuffle === shuffle
-      const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy)
+      const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy, refresh)
       if (!refresh && !reuse) {
         pending.current = { queue, mode, shuffle, work }
         const clear = () => { if (pending.current?.work === work) pending.current = null }

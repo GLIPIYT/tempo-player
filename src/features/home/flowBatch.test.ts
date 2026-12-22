@@ -4,7 +4,7 @@ import { rememberSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import type { HomePageData, ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { getFlowTaste, recentFlowStreams, rememberFlowPass, resetFlowListening, learnFlowListening, FLOW_HISTORY_LIMIT } from './flowFeedback'
 import type { ListeningEvent } from '../recommendations/types'
-import { libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary } from './flowBatch'
+import { flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary } from './flowBatch'
 import { recommendationService } from '../recommendations/service'
 import * as starter from './flowStarter'
 
@@ -32,6 +32,14 @@ const data = { total: 2, mixLibrary: tracks, played: [], topTracks: [], likedTra
 
 describe('Flow rotation', () => {
   beforeEach(() => { vi.restoreAllMocks(); resetFlowListening(); sets.clear() })
+
+  it('keeps the initial wheel intact and only commits a short refill as taste changes', () => {
+    const planned = Array.from({ length: 30 }, (_, i) => song(i + 1))
+    expect(flowWindow(planned, true)).toEqual(planned.slice(0, 12))
+    expect(flowWindow(planned, false)).toEqual(planned.slice(0, 6))
+    expect(flowWindow(tracks, false)).toBe(tracks)
+    expect(planned).toHaveLength(30)
+  })
 
   it('looks beyond a full page by one artist even with a populated library', async () => {
     const candidate = (track: ScTrack) => ({ track, group: 'sc:' + track.id, affinity: 1, seeds: [], origins: [], alternates: [] })

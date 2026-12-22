@@ -1,9 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useSyncExternalStore } from 'react'
 import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
-import type { ListeningEvent } from '../recommendations/types'
-import { buildFlowTaste, flowArtistName, flowTags, sameFlowArtist, type FlowArtist, type ListeningVote, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
-import type { FlowTimeEvent } from './flowTime'
+import type { ListeningEvent, RecommendationContext } from '../recommendations/types'
+import { buildFlowTaste, flowArtistName, flowTags, sameFlowArtist, type FlowArtist, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
+import { DAY } from '../recommendations/listeningSignals'
+import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
+import { flowContext } from './flowContext'
+import { PlaylistLinks } from './flowConnections'
 import { flowCatalogTags } from './flowCatalog'
 
 const STORAGE = 'tempo.flow.feedback.v1'
@@ -53,12 +56,20 @@ export function toggleFlowArtist(artist: FlowArtist) {
 const hints = new Map(saved.hints)
 const likes = new Map<number, FlowVote>()
 let dislikes = saved.dislikes
-const listening = new Map<string, ListeningVote & { at: number }>()
-const timeListening = new Map<string, FlowTimeEvent>()
+const listening = new Map<string, FlowListen>()
+let playlists = new PlaylistLinks()
+export function prepareFlowPlaylists(groups: RecommendationContext['flowPlaylists']) {
+  return playlists.updated(groups ?? [])
+}
+const reactions = new Map<string, { row: FlowVote; at: number; value: number }>()
+function reactTo(row: FlowVote, value: number) {
+  reactions.delete(row.key)
+  if (value) reactions.set(row.key, { row, at: Date.now(), value })
+  while (reactions.size > 8) reactions.delete(reactions.keys().next().value!)
+}
 // The native queue trims its played prefix to 24 entries. Remember recent
 // streams separately, including quick skips that carry no taste weight.
 const recentStreams = new Map<string, { at: number; row: FlowVote }>()
-const DAY = 86_400_000
 // A daily listener should not get the same opening set just because they
 // arrived a few minutes later than yesterday. Retain compact identities only.
 const ROTATION_WINDOW = 7 * DAY
@@ -98,7 +109,7 @@ export function recentFlowStreams() {
 }
 let historyGeneration = -1
 let discardedBefore = 0
-let taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes)
+let taste = buildFlowTaste(likes.values(), dislikes, [], artistLikes)
 const listeners = new Set<() => void>()
 function subscribe(notify: () => void) {
   listeners.add(notify)
@@ -110,7 +121,11 @@ export const useFlowDislikes = () => useSyncExternalStore(subscribe, () => disli
 export const useFlowArtists = () => useSyncExternalStore(subscribe, () => artistLikes)
 
 function publish() {
-  taste = buildFlowTaste(likes.values(), dislikes, listening.values(), artistLikes, timeListening.values())
+  const now = Date.now()
+  const recent = [...listening.values()].sort((a, b) => b.at - a.at)
+  const { votes, timed } = summarizeListens(recent, now)
+  taste = buildFlowTaste(likes.values(), dislikes, votes, artistLikes, timed,
+    flowContext(recent, playlists, reactions.values(), now))
   for (const listener of listeners) listener()
 }
 export function resetFlowListening() {
@@ -119,33 +134,40 @@ export function resetFlowListening() {
   evictedThrough = 0
   recentStreams.clear()
   listening.clear()
-  timeListening.clear()
+  reactions.clear()
   rotationChanged()
   publish()
 }
 
 // Rehydrate from Tempo's existing listening log and update only at session
-// boundaries. The last qualified session wins, including after a replay.
-export function learnFlowListening(events: readonly ListeningEvent[]) {
+// boundaries. Live events can arrive before the first database snapshot.
+export function learnFlowListening(events: readonly ListeningEvent[],
+  links = playlists, generation?: number) {
+  if (generation != null && generation < historyGeneration) return
   const now = Date.now()
-  let changed = false
+  let changed = links !== playlists
+  playlists = links
   let rotated = false
-  for (const event of events) {
-    if (event.generation < historyGeneration) continue
-    if (event.generation > historyGeneration) {
+  function advance(next: number) {
+    if (next > historyGeneration) {
       // Initial hydration can race a user starting playback. Only an actual
       // history reset may discard skips already observed in this process.
       if (historyGeneration !== -1) {
         recentStreams.clear()
         evictedThrough = 0
+        reactions.clear()
       }
-      historyGeneration = event.generation
+      historyGeneration = next
       discardedBefore = 0
       listening.clear()
-      timeListening.clear()
       changed = true
       rotated = true
     }
+  }
+  if (generation != null) advance(generation)
+  for (const event of events) {
+    if (event.generation < historyGeneration) continue
+    advance(event.generation)
     const at = event.startedAt
     if (!Number.isFinite(at) || at > now || now - at > 60 * DAY) continue
     const duration = event.durationSec ?? event.track.durationSec ?? 0
@@ -159,44 +181,13 @@ export function learnFlowListening(events: readonly ListeningEvent[]) {
         seconds: duration, genre: null, group: track.provenance?.recordingGroup } })
       rotated = true
     }
-    if (!event.finished) continue
-    const skipped = event.endReason === 'next' || event.endReason === 'select'
-    if ((!skipped && event.endReason !== 'end') || event.elapsedSec < 1.5 || duration < 20
-      || !Number.isFinite(event.coveredSec)) continue
-    // Unique source seconds exclude seeking, waiting and replayed fragments.
-    const share = Math.min(1, event.coveredSec / duration)
-    const weight = share >= .65 ? .12 + .28 * ((share - .65) / .35)
-      : skipped && share < .45 ? -.48 * (1 - share / .45) : 0
-    if (!weight) continue
-    // The same song can be a morning favourite and an evening skip.
-    // Only collapse repeated plays within the same local hour.
-    const date = new Date(at)
-    const timeKey = JSON.stringify([track.provenance?.recordingGroup ?? key,
-      date.getFullYear(), date.getMonth(), date.getDate(), date.getHours()])
-    const updateTime = (timeListening.get(timeKey)?.at ?? 0) < at
-    const updateGeneral = at > discardedBefore && (listening.get(key)?.at ?? 0) < at
-    if (!updateTime && !updateGeneral) continue
-    const row: FlowVote = { key, title: track.title, artist: track.artists.join(', '), seconds: duration,
-      genre: track.traits?.genre ?? null, group: track.provenance?.recordingGroup, seedIds: track.provenance?.seedIds?.slice(0, 2),
-      tags: flowTags([...(track.source === 'soundcloud' ? flowCatalogTags(track.sourceId) ?? [] : []), ...(track.traits?.tags ?? [])]),
-      bpm: track.traits?.bpm ?? undefined }
-    if (updateTime) {
-      timeListening.set(timeKey, { key, row, at, value: weight })
-      changed = true
-    }
-    if (!updateGeneral) continue
-    const value = weight * Math.exp(-Math.max(0, now - at) / (30 * 86400000))
-    listening.set(key, { row, value, at })
-    changed = true
+    if (at > discardedBefore && collectListen(listening, event, now)) changed = true
   }
   trimRecent()
   if (rotated) rotationChanged()
   if (!changed) return
-  if (timeListening.size > 1200) {
-    for (const [key] of [...timeListening].sort((a, b) => b[1].at - a[1].at).slice(1200)) timeListening.delete(key)
-  }
-  if (listening.size > 300) {
-    for (const [key, entry] of [...listening].sort((a, b) => b[1].at - a[1].at).slice(300)) {
+  if (listening.size > 1200) {
+    for (const [key, entry] of [...listening].sort((a, b) => b[1].at - a[1].at).slice(1200)) {
       discardedBefore = Math.max(discardedBefore, entry.at)
       listening.delete(key)
     }
@@ -235,11 +226,13 @@ export function dislikeFlowTrack(track: FlowInput) {
   const previous = taste.blockingKey(track)
   if (previous) return previous
   const row = evidence(track)
+  reactTo(row, -1.2)
   save([row, ...dislikes])
   return row.key
 }
 
 export function restoreFlowTrack(key: string) {
+  reactions.delete(key)
   if (taste.blocked.has(key)) save(dislikes.filter(row => row.key !== key))
 }
 
@@ -279,6 +272,7 @@ export function updateFlowLike(id: number, liked: boolean, source: FlowInput | u
   if (liked && row) likes.set(id, row)
   else likes.delete(id)
   if (!row) { publish(); return }
+  reactTo(row, liked ? 1.2 : 0)
   const blockedKey = liked && source ? taste.blockingKey(source) : undefined
   const next = blockedKey ? dislikes.filter(item => item.key !== blockedKey) : dislikes
   if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length || row.seedIds?.length || row.tags?.length || row.bpm)) {

@@ -15,6 +15,13 @@ import { flowVariation } from './flowVariation'
 import { artistShortlist, artistTrail } from './flowArtists'
 
 const none: Track[] = []
+// Keep the five upcoming covers on the wheel stable, then consult the
+// current taste again instead of committing dozens of tracks in advance.
+export const FLOW_RESERVE = 6
+export function flowWindow<T>(tracks: T[], initial: boolean) {
+  const limit = initial ? FLOW_RESERVE * 2 : FLOW_RESERVE
+  return tracks.length <= limit ? tracks : tracks.slice(0, limit)
+}
 let lastLookup: { key: string; time: number; result: Promise<Track[]> } | null = null
 
 function matchLibrary(pool: FlowCandidate[], total: number) {
@@ -241,11 +248,12 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     // Unplayed entries further down the queue are not evidence of taste.
     const sources = [...pool.history, ...previous.slice().reverse()]
       .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track)
-        && feedback.seedStrength(track) >= 0
+        && feedback.seedStrength(track) >= 0 && feedback.channelVote(sourceKey(track)) >= 0
         && (!('sourceId' in track) || feedback.seedStrength(track) > 0 || track.flowEntry?.startsWith('first-')))
-      .sort((a, b) => (feedback.seedStrength(b) + feedback.timeScore(b)) - (feedback.seedStrength(a) + feedback.timeScore(a)))
-    const distinct = artistShortlist(sources, feedback.artistKey, 12)
-    const seeds = new Set(distinct.map(track => 'sourceId' in track ? track.sourceId : track.externalId)
+      .map(track => ({ track, score: feedback.seedStrength(track) + feedback.timeScore(track) + feedback.contextScore(track) }))
+      .sort((a, b) => b.score - a.score)
+    const distinct = artistShortlist(sources, item => feedback.artistKey(item.track), 12)
+    const seeds = new Set(distinct.map(({ track }) => 'sourceId' in track ? track.sourceId : track.externalId)
       .filter((id): id is string => !!id))
     for (const id of starter?.seedIds ?? []) seeds.add(id)
     discovery = related([...seeds], !!starter)

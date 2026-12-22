@@ -1,6 +1,7 @@
 import { api } from '../../api/client'
-import { learnFlowListening, resetFlowListening } from '../home/flowFeedback'
+import { learnFlowListening, prepareFlowPlaylists, resetFlowListening } from '../home/flowFeedback'
 import { artistShortlist } from '../home/flowArtists'
+import { skipStreaks } from './listeningSignals'
 import { onSoundcloudCacheReady } from '../../api/events'
 import { libraryVersion } from '../../utils/libraryVersion'
 import { getSettings } from '../../state/settings'
@@ -116,6 +117,7 @@ class RecommendationService {
   private aliases = new Map<string, string>()
   private cooldowns = new Map<string, number>()
   private skipCooldowns = new Map<string, number>()
+  private reviewedSkips = new Set<string>()
   private homeCooldownOverflow = new RecommendationReceipts(8192)
   private skipCooldownOverflow = new RecommendationReceipts(8192)
   private homeCooldownOverflowUntil = 0
@@ -246,6 +248,7 @@ class RecommendationService {
       this.seedLanguageCounts.clear()
       this.seedLanguageContextKey = ''
       this.skipCooldowns.clear()
+      this.reviewedSkips.clear()
       this.homeCooldownOverflow.clear()
       this.skipCooldownOverflow.clear()
       this.homeCooldownOverflowUntil = 0
@@ -346,7 +349,9 @@ class RecommendationService {
   private async applyContext(context: RecommendationContext) {
     const epoch = this.epoch
     this.generation = context.generation
-    learnFlowListening(context.sessions)
+    const links = await prepareFlowPlaylists(context.flowPlaylists)
+    if (epoch !== this.epoch) return
+    learnFlowListening(context.sessions, links, context.generation)
     const previousAliases = new Map(this.aliases)
     this.aliases.clear()
     // Samples are hints only; missing identities are resolved authoritatively.
@@ -389,15 +394,10 @@ class RecommendationService {
       const group = this.group(impression.recordingGroup ?? impression.trackKey)
       this.cooldowns.set(group, Math.max(this.cooldowns.get(group) ?? 0, impression.shownAt + 7 * DAY))
     }
-    const skips = new Map<string, number[]>()
-    for (const event of context.sessions) {
-      if (!event.finished || !['next', 'select'].includes(event.endReason ?? '') || event.startedAt < Date.now() - 30 * DAY) continue
-      if (event.elapsedSec >= Math.min(30, (event.durationSec ?? 120) * 0.2)) continue
-      const group = this.group(event.trackKey)
-      skips.set(group, [...(skips.get(group) ?? []), event.startedAt])
-    }
-    for (const [group, times] of skips) if (times.length >= 2) {
-      const until = Math.max(...times) + 14 * DAY
+    const skips = skipStreaks(context.sessions, key => this.group(key), Date.now())
+    this.reviewedSkips = new Set(skips.keys())
+    for (const [group, streak] of skips) if (streak.days >= 2) {
+      const until = streak.lastSkip + 14 * DAY
       this.skipCooldowns.set(group, until)
       this.cooldowns.set(group, Math.max(this.cooldowns.get(group) ?? 0, until))
     }
@@ -1558,6 +1558,9 @@ class RecommendationService {
       this.homeCooldownOverflowUntil > Date.now() && this.homeCooldownOverflow.has(key) ? this.homeCooldownOverflowUntil : 0)
   }
   private skipCooldownUntil(key: string) {
+    // A compact receipt may still contain an older penalty from before a
+    // successful replay. Prefer the actual events whenever we have them.
+    if (this.reviewedSkips.has(key)) return this.skipCooldowns.get(key) ?? 0
     return Math.max(this.skipCooldowns.get(key) ?? 0,
       this.skipCooldownOverflowUntil > Date.now() && this.skipCooldownOverflow.has(key) ? this.skipCooldownOverflowUntil : 0)
   }
