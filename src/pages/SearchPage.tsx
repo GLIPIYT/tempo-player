@@ -19,6 +19,7 @@ import { useAsync } from '../hooks/useAsync'
 import { playlistDisplayName } from '../utils/playlists'
 import { tracksToUnified } from '../utils/unified'
 import { canPlaySoundCloudTrack } from '../soundcloud/playability'
+import { soundCloudCover } from '../soundcloud/artwork'
 import { normalizeSearchText, normalizeProviderSearchQuery } from '../utils/searchText'
 import { YouTubeTracks } from '../features/search/YouTubeTracks'
 import { useYouTubeSearch } from '../features/search/useYouTubeSearch'
@@ -184,7 +185,7 @@ export default function SearchPage() {
       addCover(song.coverPath, song.title, () => player.playTracks(tracksToUnified(results.tracks), i), true,
         song.source === 'youtube' ? song.externalId : undefined))
     if (scRelevant) for (const song of scTracks.slice(0, 6)) {
-      if (canPlaySoundCloudTrack(song)) addCover(song.artworkUrl, song.title, () => playSoundCloud(scTracks, song), true)
+      if (canPlaySoundCloudTrack(song)) addCover(soundCloudCover(song), song.title, () => playSoundCloud(scTracks, song), true)
     }
     if (ytTrackMode) for (const song of ytHits.slice(0, 4)) {
       addCover(song.thumbnailUrl, song.title, () => player.playTracks([ytHitToUnified(song)], 0), true, song.id)

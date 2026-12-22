@@ -1965,7 +1965,7 @@ fn file_sc_track_for_library(
         &track.title,
         &track.artist,
         track.duration_ms,
-        track.artwork_url.as_deref(),
+        track.cover_url(),
     )?;
     let artist_name = track.artist.trim();
     let artist_id = match artist_override {
@@ -2503,7 +2503,7 @@ pub async fn sc_upsert_track(
         &track.title,
         &track.artist,
         track.duration_ms,
-        track.artwork_url.as_deref(),
+        track.cover_url(),
     )?;
     if let Some(cached_path) = crate::soundcloud_store::existing_cached_file(
         &state.db,

@@ -77,6 +77,17 @@ impl NativeQueue {
             self.items = self.base.clone();
             self.shuffled = false;
         }
+        // A queue saved by an older version may have the uploader picture
+        // but no cover, including on the active item before playback resumes.
+        for entry in self.base.iter_mut().chain(&mut self.items) {
+            let track = &mut entry.track;
+            if track["source"] == "soundcloud"
+                && track["coverPath"].as_str().is_none_or(|value| value.trim().is_empty())
+                && track["artistAvatarUrl"].as_str().is_some_and(crate::soundcloud::uploaded_avatar)
+            {
+                track["coverPath"] = track["artistAvatarUrl"].clone();
+            }
+        }
         self.index = self.index.filter(|index| *index < self.items.len());
         if self.items.is_empty() {
             self.index = None;

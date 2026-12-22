@@ -460,6 +460,16 @@ class RecommendationService {
       if (Number.isFinite(technicalRetry) && technicalRetry > Date.now()) this.emit({ retryAt: Math.max(this.snapshot.retryAt ?? 0, technicalRetry) })
       await this.applyContext(context)
       if (epoch !== this.epoch) return
+      // The compact queue can omit artwork to fit the storage budget. Use
+      // the exact track's catalog record before displaying restored cards.
+      if (stored) for (const item of [...this.published, ...this.candidates, ...this.discoveryPool, ...this.radioRecent]) {
+        if (item.track.artworkUrl) continue
+        const feature = this.features.get(keyOf(item.track))
+        const original = feature && catalogOf(feature).playable as ScTrack | undefined
+        if (original?.id !== item.track.id) continue
+        item.track = { ...item.track, artworkUrl: original.artworkUrl,
+          artistAvatarUrl: item.track.artistAvatarUrl || original.artistAvatarUrl }
+      }
       this.recoverDiscoveryPoolFromFeatures()
       this.candidates = this.candidates.filter(item => this.cooldownUntil(this.group(item.groupKey)) <= Date.now())
       this.published = this.published.filter(item => this.cooldownUntil(this.group(item.groupKey)) <= Date.now())

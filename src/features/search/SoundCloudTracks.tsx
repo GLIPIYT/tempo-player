@@ -15,6 +15,7 @@ import { scTrackToUnified, scTracksToUnified } from '../../utils/unified'
 import { ytdlpPath } from '../../providers/youtubeProvider'
 import { bumpLibraryVersion } from '../../utils/libraryVersion'
 import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
+import { soundCloudCover, uploaderArtwork } from '../../soundcloud/artwork'
 import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player'
 import TrackNumber from '../../components/common/TrackNumber'
@@ -46,7 +47,7 @@ export const SoundCloudTracks = memo(function SoundCloudTracks({ tracks, limit }
         }}>
         <button type="button" className="search-track" onClick={() => play(track)}>
           <TrackNumber index={index} active={active && playing} />
-          <ScArtwork url={track.artworkUrl} title={track.title} compact loading="lazy" />
+          <ScArtwork url={soundCloudCover(track)} fallbackUrl={uploaderArtwork(track)} title={track.title} compact loading="lazy" />
           <span className="sc-meta"><span className="sc-title">{track.title}</span><span className="sc-artist">{track.artist}</span></span>
           <span className="sc-duration">{playable ? fmtTime(track.durationMs / 1000) : <Lock size={13} />}</span>
         </button>
@@ -243,7 +244,7 @@ function ScRowMenu({ track, unified, onPlay, point }: ScRowMenuProps & { point: 
         : null}
       {creating ? (
         <CreatePlaylistDialog
-          initialCoverPath={track.artworkUrl}
+          initialCoverPath={soundCloudCover(track)}
           forTrack
           onClose={() => setCreating(false)}
           onCreate={createAndAdd}

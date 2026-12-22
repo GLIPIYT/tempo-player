@@ -566,6 +566,28 @@ INSERT OR IGNORE INTO track_audio_replacements(track_id)
 DROP TABLE track_audio_replacement_overrides;
 "#;
 
+// Older versions saved the audio without a cover when SC only supplied an
+// uploader picture. Recover artwork for that exact ID from the local catalog.
+const MIGRATION_29: &str = r#"
+WITH missing AS (
+    SELECT t.id, t.external_id,
+           CASE WHEN json_valid(f.data_json) THEN json_extract(f.data_json, '$.catalog.playable') END AS metadata
+      FROM tracks t JOIN recommendation_features f ON f.track_key = 'soundcloud:' || t.external_id
+     WHERE t.source = 'soundcloud' AND NULLIF(trim(t.cover_path), '') IS NULL
+), covers AS (
+    SELECT id, CASE
+        WHEN json_extract(metadata, '$.artworkUrl') GLOB 'https://i[0-9].sndcdn.com/artworks-*'
+            THEN json_extract(metadata, '$.artworkUrl')
+        WHEN json_extract(metadata, '$.artistAvatarUrl') GLOB 'https://i[0-9].sndcdn.com/avatars-*'
+            THEN json_extract(metadata, '$.artistAvatarUrl')
+        END AS url
+      FROM missing
+     WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.id') END = external_id
+)
+UPDATE tracks SET cover_path = covers.url FROM covers
+ WHERE tracks.id = covers.id AND covers.url IS NOT NULL;
+"#;
+
 const MIGRATIONS: &[&str] = &[
     MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7,
     MIGRATION_8, MIGRATION_9, MIGRATION_10, MIGRATION_11, MIGRATION_12, MIGRATION_13,
@@ -578,7 +600,7 @@ const MIGRATIONS: &[&str] = &[
     MIGRATION_21,
     MIGRATION_22, MIGRATION_23, MIGRATION_24,
     crate::native_audio::track_preferences::MIGRATION,
-    MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28,
+    MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29,
 ];
 
 pub struct Db {
@@ -1689,8 +1711,11 @@ impl Db {
                      title = CASE WHEN trim(?1) <> '' THEN ?1 ELSE title END, \
                      artist_name = CASE WHEN trim(?2) <> '' AND lower(trim(?2)) <> 'unknown' THEN ?2 ELSE artist_name END, \
                      duration_sec = CASE WHEN ?3 > 0 THEN ?3 ELSE duration_sec END, \
-                     cover_path = COALESCE(NULLIF(trim(?4), ''), cover_path) WHERE id = ?5",
-                    params![title, artist, duration_sec, artwork_url, id],
+                     cover_path = CASE WHEN ?6 AND NULLIF(trim(cover_path), '') IS NOT NULL \
+                         AND cover_path NOT GLOB 'https://i[0-9].sndcdn.com/avatars-*' THEN cover_path \
+                         ELSE COALESCE(NULLIF(trim(?4), ''), cover_path) END WHERE id = ?5",
+                    params![title, artist, duration_sec, artwork_url, id,
+                        artwork_url.is_some_and(crate::soundcloud::uploaded_avatar)],
                 ).map_err(db_err)?;
                 let new_title = if title.trim().is_empty() { saved_title } else { title.to_string() };
                 let new_artist = if artist.trim().is_empty() || artist.eq_ignore_ascii_case("unknown") { saved_artist } else { Some(artist.to_string()) };

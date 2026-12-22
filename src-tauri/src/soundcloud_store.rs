@@ -551,7 +551,7 @@ async fn ensure_cached_file_locked(
                 &track.title,
                 &track.artist,
                 track.duration_ms,
-                track.artwork_url.as_deref(),
+                track.cover_url(),
             )?;
         }
         let path = finalize_cached_file(&db, &dir, &covers_dir, track_id)?;
@@ -734,7 +734,7 @@ fn finalize_completed_download(
             &track.title,
             &track.artist,
             track.duration_ms,
-            track.artwork_url.as_deref(),
+            track.cover_url(),
         )?;
     }
     let finalized = finalize_cached_file(db, dir, covers_dir, track_id)?;

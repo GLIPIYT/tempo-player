@@ -4,6 +4,7 @@ import type { ScTrack } from '../../types/models'
 import { useT } from '../../i18n'
 import { beginTrackDrag, consumeDragClick } from '../../dnd/trackDrag'
 import { getTrackCacheProgress, subscribeTrackCacheProgress } from '../../soundcloud/cacheJobs'
+import { soundCloudCover, uploaderArtwork } from '../../soundcloud/artwork'
 import { useSettings } from '../../state/settings'
 import ScArtwork from '../common/ScArtwork'
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
@@ -290,14 +291,14 @@ export default function RecommendationsShelf({
         onPointerDown={(event: PointerEvent<HTMLButtonElement>) => beginTrackDrag({
           e: event,
           title: track.title,
-          coverPath: track.artworkUrl,
+          coverPath: soundCloudCover(track),
           allowButtons: true,
           scrollRail: rail.ref.current,
           onDrop: (playlistId) => onDropToPlaylist(playlistId, track),
         })}
       >
         <span className="home-recommendation-cover">
-          <ScArtwork url={track.artworkUrl} title={track.title} resolution={resolution} compact={artworkPixels <= 100} loading="lazy" fetchPriority="low" />
+          <ScArtwork url={soundCloudCover(track)} fallbackUrl={uploaderArtwork(track)} title={track.title} resolution={resolution} compact={artworkPixels <= 100} loading="lazy" fetchPriority="low" />
           <Play size={22} fill="currentColor" aria-hidden="true" />
         </span>
         <strong title={track.title}>{track.title}</strong>

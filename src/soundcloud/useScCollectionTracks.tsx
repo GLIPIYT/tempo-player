@@ -9,6 +9,7 @@ import { toast } from '../components/common/Toast'
 import type { OnlineCollectionTrack } from '../components/common/OnlineCollectionTracks'
 import { requestTrackCache } from './cacheJobs'
 import { canPlaySoundCloudTrack } from './playability'
+import { soundCloudCover } from './artwork'
 
 export function useScCollectionTracks(tracks: readonly ScTrack[]) {
   const t = useT()
@@ -20,7 +21,7 @@ export function useScCollectionTracks(tracks: readonly ScTrack[]) {
     artists: [track.artist],
     album: null,
     durationSec: track.durationMs / 1000,
-    coverPath: track.artworkUrl,
+    coverPath: soundCloudCover(track),
     playable: canPlaySoundCloudTrack(track),
   })), [tracks])
   const playableIndices = useMemo(() => rows.flatMap((track, index) => track.playable ? [index] : []), [rows])

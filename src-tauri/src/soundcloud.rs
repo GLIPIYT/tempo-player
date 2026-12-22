@@ -66,6 +66,26 @@ pub struct ScTrack {
     pub isrc: Option<String>,
 }
 
+// Keep the uploader picture separate from the artwork in provider metadata.
+// Only a real uploaded avatar may substitute for an absent track cover.
+pub(crate) fn uploaded_avatar(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    host.strip_prefix('i')
+        .and_then(|s| s.strip_suffix(".sndcdn.com"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        && path.starts_with("avatars-")
+        && !path.contains('/')
+}
+
+impl ScTrack {
+    pub(crate) fn cover_url(&self) -> Option<&str> {
+        self.artwork_url.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            .or_else(|| self.artist_avatar_url.as_deref().filter(|url| uploaded_avatar(url)))
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamInfo {

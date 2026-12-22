@@ -1,6 +1,7 @@
 import { api } from '../api/client'
 import type { ScTrack, Track } from '../types/models'
 import { getKnownSoundCloudTrack } from '../soundcloud/cacheMetadata'
+import { soundCloudCover } from '../soundcloud/artwork'
 
 const saved = new Map<number, number>()
 const pending = new Map<number, Promise<number>>()
@@ -34,7 +35,7 @@ export function transientSoundCloudTrack(source: ScTrack): Track {
     durationSec: Number.isFinite(source.durationMs) && source.durationMs > 0 ? source.durationMs / 1000 : null,
     year: null,
     genre: source.genre ?? null,
-    coverPath: source.artworkUrl,
+    coverPath: soundCloudCover(source),
     fileSize: 0,
     modifiedAt: 0,
     addedAt: Math.floor(Date.now() / 1000),
