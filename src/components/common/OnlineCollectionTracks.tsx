@@ -12,6 +12,7 @@ import type { ContextMenuRequest } from './ContextMenu'
 import EmptyState from './EmptyState'
 import ScArtwork from './ScArtwork'
 import TrackSourceIcon from './TrackSourceIcon'
+import TrackNumber from './TrackNumber'
 
 export type OnlineCollectionTrack = Pick<UnifiedTrack,
   'source' | 'sourceId' | 'title' | 'artists' | 'album' | 'durationSec' | 'coverPath' | 'playable'>
@@ -23,6 +24,7 @@ export default function OnlineCollectionTracks({ tracks, onPlay, onMenu }: {
 }) {
   const t = useT()
   const current = usePlayerField('currentTrack')
+  const isPlaying = usePlayerField('isPlaying')
   const [query, setQuery] = useState('')
   const showAlbum = tracks.some(track => Boolean(track.album))
   const term = normalizeSearchText(query.trim())
@@ -53,8 +55,7 @@ export default function OnlineCollectionTracks({ tracks, onPlay, onMenu }: {
                 }}
               >
                 <div className="tl-index">
-                  <span className="tl-num">{index + 1}</span>
-                  <span className="tl-eq" aria-hidden="true"><i /><i /><i /></span>
+                  <TrackNumber index={index} active={playing && isPlaying} />
                   {track.playable && <button type="button" className="tl-play" aria-label={`${t('Play')} ${track.title}`} onClick={event => {
                     event.stopPropagation()
                     onPlay(index)

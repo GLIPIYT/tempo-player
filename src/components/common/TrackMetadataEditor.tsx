@@ -66,6 +66,7 @@ export default function TrackMetadataEditor({ track, onClose, onSaved }: TrackMe
   const [coverLoading, setCoverLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  const [replacingAudio, setReplacingAudio] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -159,11 +160,11 @@ export default function TrackMetadataEditor({ track, onClose, onSaved }: TrackMe
   }, [coverOffset, libraryKind, libraryOpen, libraryQuery])
 
   const close = useCallback(() => {
-    if (saving || restoring) return
+    if (saving || restoring || replacingAudio) return
     setArtwork({ action: 'keep' })
     setArtworkPreview(track.coverPath)
     onClose()
-  }, [onClose, restoring, saving, track.coverPath])
+  }, [onClose, replacingAudio, restoring, saving, track.coverPath])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -182,7 +183,28 @@ export default function TrackMetadataEditor({ track, onClose, onSaved }: TrackMe
     ?? (albumId != null && albumId === track.albumId && track.albumTitle
       ? { id: albumId, title: track.albumTitle }
       : null)
-  const isBusy = saving || restoring
+  const isBusy = saving || restoring || replacingAudio
+
+  const metadataChanged = title !== track.title || artistId !== track.artistId || albumId !== track.albumId
+    || trackNumber !== (track.trackNumber?.toString() ?? '') || discNumber !== (track.discNumber?.toString() ?? '')
+    || year !== (track.year?.toString() ?? '') || genre !== (track.genre ?? '') || artwork.action !== 'keep'
+    || !!(creatingEntity || artistDraftName || albumDraftTitle)
+
+  const replaceAudio = async () => {
+    setError(null)
+    setReplacingAudio(true)
+    try {
+      const selected = await open({ multiple: false, filters: [{ name: t('Audio files'), extensions: ['mp3', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'mka', 'wav'] }] })
+      if (typeof selected !== 'string') return
+      const updated = await api.replaceLocalTrackAudio(track.id, selected)
+      bumpLibraryVersion()
+      onSaved(updated)
+    } catch (reason: unknown) {
+      setError(errorMessage(reason))
+    } finally {
+      setReplacingAudio(false)
+    }
+  }
 
   const cancelEntityCreation = () => {
     setCreatingEntity(null)
@@ -628,6 +650,15 @@ export default function TrackMetadataEditor({ track, onClose, onSaved }: TrackMe
                 <span>{t('Genre')}</span>
                 <input value={genre} maxLength={120} onChange={(event) => setGenre(event.target.value)} />
               </label>
+            </div>
+
+            <div className="metadata-editor-replace">
+              <button className="btn" type="button" onClick={() => void replaceAudio()} disabled={isBusy || metadataChanged || !state}>
+                {replacingAudio ? <LoaderCircle className="is-spinning" size={14} /> : <Music2 size={14} />}
+                {replacingAudio ? t('Replacing audio…') : t('Replace audio file')}
+              </button>
+              <span>{metadataChanged ? t('Save your edits before replacing the audio.')
+                : t('Tempo will copy the selected audio into the track folder. Both original files stay on disk.')}</span>
             </div>
 
             {error ? <div className="metadata-editor-error" role="alert">{error}</div> : null}

@@ -24,6 +24,7 @@ export default defineConfig({
       input: {
         main: 'index.html',
         miniPlayer: 'mini-player.html',
+        miniLyrics: 'mini-lyrics.html',
       },
     },
   },

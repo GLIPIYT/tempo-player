@@ -18,6 +18,7 @@ export interface ScTrack {
   hasProtected?: boolean
   uploaderId?: string | null
   uploaderName?: string | null
+  uploaderVerified?: boolean
   metadataArtist?: string | null
   genre?: string | null
   tags?: string[] | null
@@ -171,6 +172,9 @@ export interface LibraryOverview {
 }
 
 export interface Track {
+  flowEntry?: string
+  /** Kept on temporary discoveries so plays can inform future recommendations. */
+  provenance?: RecommendationProvenance
   id: number
   path: string
   title: string
@@ -307,6 +311,13 @@ export interface UnifiedTrack {
   selectionReason?: ListeningStartReason
   /** Playlist that supplied this queue entry, independent of its library identity. */
   listeningPlaylistId?: number
+  /** Identifies the mix that started this queue, even when two mixes share a song. */
+  homeMixKey?: string
+  homeMixRank?: number
+  flowEntry?: string
+  flowSpacing?: number
+  flowPick?: boolean
+  flowArtist?: string
   source: SourceId
   sourceId: string
   dbId: number | null

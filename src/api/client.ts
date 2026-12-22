@@ -98,6 +98,8 @@ export const api = {
   libraryTracks: (query: string, limit: number, offset: number, sort: string, source: string, view: string) =>
     invoke<Track[]>('library_tracks', { query, limit, offset, sort, source, view }),
   countTracks: () => invoke<number>('count_tracks'),
+  getFlowMatches: (titles: string[], soundcloudIds: string[]) =>
+    invoke<Track[]>('get_flow_matches', { titles, soundcloudIds }),
   getHomePageData: () => invoke<HomePageData>('get_home_page_data'),
   searchAll: (query: string) => invoke<SearchResults>('search_all', { query }),
 
@@ -160,6 +162,8 @@ export const api = {
     invoke<TrackMetadataOriginal | null>('get_track_metadata_original', { trackId }),
   getTrackMetadataEditorState: (trackId: number) =>
     invoke<TrackMetadataEditorState>('get_track_metadata_editor_state', { trackId }),
+  replaceLocalTrackAudio: (trackId: number, sourcePath: string) =>
+    invoke<Track>('replace_local_track_audio', { trackId, sourcePath }),
   /** Returns the selected library element's local path or remote image URL without downloading it. */
   getLibraryCover: (kind: LibraryElementKind, id: number) =>
     invoke<string | null>('get_library_cover', { kind, id }),
@@ -317,6 +321,8 @@ export const api = {
 
   setTrackLoudness: (trackId: number, gainDb: number | null, peakDb: number | null) =>
     invoke<void>('set_track_loudness', { trackId, gainDb, peakDb }),
+
+  scPopularTracks: (query: string) => invoke<ScTrack[]>('sc_popular_tracks', { query }),
 
   scSearchTracks: (query: string, limit: number, offset: number) =>
     invoke<ScTrack[]>('sc_search_tracks', { query, limit, offset }),

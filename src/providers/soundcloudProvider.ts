@@ -2,6 +2,7 @@ import { api } from '../api/client'
 import type { ScTrack, UnifiedTrack } from '../types/models'
 import type { MusicProvider, SearchHit } from './provider'
 import { rememberSoundCloudTrack } from '../soundcloud/cacheMetadata'
+import { soundCloudCover } from '../soundcloud/artwork'
 import { canPlaySoundCloudTrack } from '../soundcloud/playability'
 import { normalizeProviderSearchQuery } from '../utils/searchText'
 
@@ -20,7 +21,7 @@ export function scTrackToUnified(t: ScTrack): UnifiedTrack {
       ? t.uploaderId : null,
     album: null,
     durationSec: t.durationMs / 1000,
-    coverPath: t.artworkUrl,
+    coverPath: soundCloudCover(t),
     playable: canPlaySoundCloudTrack(t),
     localPath: null,
     externalUrl: t.permalinkUrl,

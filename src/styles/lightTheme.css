@@ -113,24 +113,6 @@ html[data-theme-mode='light'].has-bg .app-content {
   text-shadow: var(--light-text-shadow);
 }
 
-html:root[data-theme-mode='light'].has-bg .home-mix-stage--b {
-  backdrop-filter: blur(8px);
-}
-
-html:root[data-theme-mode='light'] .home-mix-feature--b .home-mix-stage--b {
-  background:
-    radial-gradient(ellipse at 75% 15%, var(--light-selected), transparent 62%),
-    linear-gradient(112deg, color-mix(in srgb, var(--light-frame) 84%, transparent),
-      color-mix(in srgb, var(--surface) 76%, transparent));
-}
-
-html:root[data-theme-mode='light'].theme-gradient .home-mix-feature--b .home-mix-stage--b {
-  background:
-    radial-gradient(ellipse at 74% 15%, color-mix(in srgb, var(--t-gradient-second) 27%, transparent), transparent 61%),
-    linear-gradient(112deg, color-mix(in srgb, var(--t-gradient-first) 28%, var(--bg-elevated)),
-      color-mix(in srgb, var(--t-gradient-second) 26%, var(--surface)));
-}
-
 html:root[data-theme-mode='light'] :is(.mini-pill, .mini-card) {
   backdrop-filter: blur(12px) saturate(1.15);
 }
@@ -141,7 +123,7 @@ html:root[data-theme-mode='light'] .btn:hover:not(:disabled) {
 }
 
 html:root[data-theme-mode='light'] :is(.btn-primary, .playlist-create-submit, .playlist-confirm-primary,
-  .lyr-editor-save, .background-search-use, .home-mix-play, .collection-card-play, .artists-featured-play,
+  .lyr-editor-save, .background-search-use, .collection-card-play, .artists-featured-play,
   .artists-catalog-play, .album-wall-play, .playlist-list-play, .card-play, .playlist-create-covers button > svg) {
   background: var(--light-action-fill);
   color: var(--light-action-ink);
@@ -193,7 +175,7 @@ html:root[data-theme-mode='light'] .switch.is-on::after {
   background: var(--accent-strong);
 }
 
-html:root[data-theme-mode='light'] :is(.hero-title, .home-mix-copy h2, .home-mix-kicker, .home-mix-meta,
+html:root[data-theme-mode='light'] :is(.hero-title,
   .home-section-title, .hour-mix-page .editorial-detail-title, .hour-mix-page .editorial-detail-kind,
   .local-album-page .editorial-detail-meta > .link-btn) {
   color: var(--text);
@@ -201,22 +183,9 @@ html:root[data-theme-mode='light'] :is(.hero-title, .home-mix-copy h2, .home-mix
   text-shadow: inherit;
 }
 
-html:root[data-theme-mode='light'] .home-mix-copy p {
-  color: var(--text-muted);
-}
-
-html:root[data-theme-mode='light'] .home-mix-kicker {
-  background: var(--light-control-bg);
-  border-color: var(--light-divider);
-}
-
-html:root[data-theme-mode='light'].theme-gradient :is(.home-mix-navigation > button, .home-section-open,
+html:root[data-theme-mode='light'].theme-gradient :is(.home-section-open,
   .editorial-detail-kind, .home-side-play) svg {
   color: var(--accent-strong);
-}
-
-html:root[data-theme-mode='light'] .home-mix-feature--b :is(.home-mix-dock, .home-mix-art-card) {
-  box-shadow: var(--light-shadow);
 }
 
 html:root[data-theme-mode='light'] :is(.profile-panorama, .collection-detail-surface) {

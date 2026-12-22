@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useT } from '../../i18n'
 
 interface Props {
+  label?: string
   value: string
   onCommit: (color: string) => void
 }
 
 /** Keep native picker previews local; persist only its final change event. */
-export default function LyricsProgressColorPicker({ value, onCommit }: Props) {
+export default function LyricsProgressColorPicker({ label, value, onCommit }: Props) {
   const t = useT()
+  const name = label ?? t('Custom progress color')
   const inputRef = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<{ base: string; color: string } | null>(null)
   const shown = draft?.base === value ? draft.color : value
@@ -38,14 +40,14 @@ export default function LyricsProgressColorPicker({ value, onCommit }: Props) {
   }, [value, onCommit])
 
   return (
-    <label className="lyrics-color-picker" title={t('Custom progress color')}>
+    <label className="lyrics-color-picker" title={name}>
       <span className="lyrics-color-picker-swatch" style={{ backgroundColor: shown }} aria-hidden="true" />
       <span className="lyrics-color-picker-value" aria-hidden="true">{shown.toUpperCase()}</span>
       <input
         ref={inputRef}
         type="color"
         defaultValue={value}
-        aria-label={t('Custom progress color')}
+        aria-label={name}
         onInput={event => setDraft({ base: value, color: event.currentTarget.value })}
         onBlur={() => setDraft(null)}
       />

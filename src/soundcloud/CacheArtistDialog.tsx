@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Check } from 'lucide-react'
 import Modal from '../components/common/Modal'
 import ScArtwork from '../components/common/ScArtwork'
+import { soundCloudCover, uploaderArtwork } from './artwork'
 import { useT } from '../i18n'
 import { fmtTime } from '../utils/format'
 import {
@@ -79,7 +80,7 @@ export default function CacheArtistDialog() {
             onClick={() => toggle(trk.id)}
           >
             <span className="pick-box">{selected.has(trk.id) ? <Check size={12} /> : null}</span>
-            <ScArtwork url={trk.artworkUrl} title={trk.title} />
+            <ScArtwork url={soundCloudCover(trk)} fallbackUrl={uploaderArtwork(trk)} title={trk.title} />
             <span className="pick-meta">
               <span className="pick-title">{trk.title}</span>
               <span className="pick-sub">{pending.plan.albumOf[trk.id] ?? trk.artist}</span>

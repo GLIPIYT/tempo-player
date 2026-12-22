@@ -1,0 +1,187 @@
+.qpanel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+.qpanel-tab {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 160px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+}
+.qpanel-tab.is-active {
+  background: var(--surface);
+  color: var(--text);
+}
+.qpanel-tab > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.qpanel-tab > button b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.qpanel-tab > button small {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.qpanel-tabs:has(.qpanel-rename),
+.qpanel-tab:has(.qpanel-rename) {
+  flex: 1;
+  max-width: none;
+}
+.app-shell .qpanel-tab:has(.qpanel-rename) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
+  background: color-mix(in srgb, var(--bg-elevated) 78%, transparent);
+}
+.qpanel-rename {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  padding: 3px 4px 3px 10px;
+}
+.qpanel-rename input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  caret-color: var(--accent-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.qpanel-rename input::selection {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.qpanel-rename input::placeholder {
+  color: var(--text-muted);
+}
+.qpanel-rename button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 23px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  transition: background-color 140ms ease;
+}
+.qpanel-rename button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.qpanel-rename button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.qpanel-tab-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 23px;
+  height: 25px;
+  padding: 0 !important;
+  color: var(--text-muted) !important;
+}
+.qpanel-tab-remove:hover {
+  color: var(--text) !important;
+  background: var(--surface-hover) !important;
+}
+.qpanel-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.qpanel-confirm span {
+  flex: 1;
+}
+.qpanel-confirm button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+}
+.qpanel-confirm button:hover {
+  background: var(--surface-hover);
+}
+.qrow-auto {
+  margin-right: 5px;
+  color: var(--accent);
+  font-size: 10px;
+}
+.qpanel-list {
+  scrollbar-gutter: stable;
+}
+.qpanel-embedded {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text);
+  background: transparent;
+}
+.qpanel-embedded .qpanel-head {
+  min-height: 42px;
+  padding: 5px 8px;
+}
+.qpanel-embedded .qpanel-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.qpanel-list::-webkit-scrollbar {
+  width: 6px;
+}
+.qpanel-list::-webkit-scrollbar-track,
+.qpanel-list::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.qpanel-list::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.qpanel-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 20%, transparent);
+  border-radius: 6px;
+  border: 0;
+}
+.qpanel-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text) 38%, transparent);
+}

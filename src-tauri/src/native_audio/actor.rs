@@ -186,7 +186,7 @@ pub fn run(
             return;
         }
     };
-    let listening_writer = match ListeningWriter::new(db.clone()) {
+    let listening_writer = match ListeningWriter::new(db.clone(), app.clone()) {
         Ok(writer) => writer,
         Err(error) => {
             eprintln!("[tempo native audio] {error}");
@@ -208,6 +208,7 @@ pub fn run(
         recap: super::recap::RecapTransport::default(),
         browser: None,
         persisted,
+        parked: None,
         preference_reader,
         preference_track_key: None,
         track_preferences: TrackPlaybackPreferences::default(),
@@ -245,6 +246,7 @@ pub fn run(
         last_fft_at: Instant::now() - Duration::from_millis(34),
         last_analysis_at: Instant::now() - ANALYSIS_INTERVAL,
         last_state_at: Instant::now() - STATE_HEARTBEAT,
+        sent_queue_revision: None,
         last_position_persist: Instant::now(),
         visible: false,
         shutdown: false,
@@ -315,6 +317,17 @@ struct TrackChangeNotice {
     transition_id: u64,
 }
 
+/// Only the foreground queue owns an output, decoder and listening session.
+/// Keeping the queue itself preserves both the shuffled and original order.
+#[derive(Default)]
+struct ParkedQueue {
+    queue: NativeQueue,
+    position: f64,
+    playing: bool,
+    shuffle: bool,
+    repeat: RepeatMode,
+}
+
 struct Actor {
     app: AppHandle,
     db: Arc<crate::database::Db>,
@@ -323,6 +336,7 @@ struct Actor {
     recap: super::recap::RecapTransport,
     browser: Option<BrowserOutput>,
     persisted: NativePersistedState,
+    parked: Option<ParkedQueue>,
     preference_reader: Option<rusqlite::Connection>,
     preference_track_key: Option<TrackKey>,
     track_preferences: TrackPlaybackPreferences,
@@ -360,6 +374,7 @@ struct Actor {
     last_fft_at: Instant,
     last_analysis_at: Instant,
     last_state_at: Instant,
+    sent_queue_revision: Option<u64>,
     last_position_persist: Instant,
     visible: bool,
     shutdown: bool,
@@ -704,7 +719,7 @@ impl Actor {
                 #[cfg(debug_assertions)]
                 if matches!(
                     timing.1.as_str(),
-                    "replace" | "play" | "toggle" | "next" | "previous"
+                    "replace" | "playAt" | "play" | "toggle" | "next" | "previous"
                 ) {
                     eprintln!(
                         "[tempo startup] stage=actor_command op={} queue_items={} elapsed_ms={}",
@@ -724,7 +739,7 @@ impl Actor {
                 let _ = reply.send(self.track_preferences_command(key, patch));
             }
             ActorMessage::Snapshot(reply) => {
-                let _ = reply.send(self.snapshot_value());
+                let _ = reply.send(self.snapshot_value(true));
             }
             ActorMessage::Shutdown(reply) => {
                 self.shutdown = true;
@@ -742,10 +757,11 @@ impl Actor {
             return self.recap_command(op, &command);
         }
         if self.recap.locked() && matches!(op,
-            "replace" | "toggle" | "play" | "pause" | "next" | "previous" |
-            "seek" | "clear" | "append" | "remove" | "move"
+            "replace" | "playAt" | "toggle" | "play" | "pause" | "next" | "previous" |
+            "seek" | "clear" | "append" | "remove" | "move" | "queueTab"
         ) {
             if self.recap.blocks_ordinary_playback() {
+                if op == "queueTab" { return Err("recap playback locked".into()); }
                 return Ok(());
             }
             self.recap.unlock(&self.app, &mut self.engine);
@@ -783,6 +799,45 @@ impl Actor {
                     persist = true;
                     Ok(())
                 }
+                "queueTab" => {
+                    let action = command.get("action").and_then(Value::as_str).unwrap_or("");
+                    if action == "discard" {
+                        self.parked = None;
+                        return Ok(());
+                    }
+                    let incoming = match action {
+                        "create" => ParkedQueue::default(),
+                        "switch" | "remove" => self.parked.take().ok_or("no second queue")?,
+                        _ => return Err("invalid queue action".into()),
+                    };
+                    let position = finite_nonnegative(self.current_position());
+                    let playing = self.playing_intent;
+                    self.invalidate_continuation();
+                    self.stop_current("stop");
+                    let previous = std::mem::replace(&mut self.persisted.queue, incoming.queue);
+                    self.parked = (action != "remove").then_some(ParkedQueue {
+                        queue: previous,
+                        position,
+                        playing,
+                        shuffle: self.persisted.settings.shuffle,
+                        repeat: self.persisted.settings.repeat,
+                    });
+                    self.persisted.settings.shuffle = incoming.shuffle;
+                    self.persisted.settings.repeat = incoming.repeat;
+                    self.persisted.initialized = true;
+                    self.load_attempts = 0;
+                    self.active_reason = "restore".into();
+                    self.pending_track_change_reason = Some("restore".into());
+                    self.last_position = incoming.position;
+                    if incoming.playing {
+                        if let Some(entry) = self.persisted.queue.current().cloned() {
+                            self.request_start(entry, incoming.position, true, "restore", 0.0, false);
+                        }
+                    }
+                    changed = true;
+                    persist = true;
+                    Ok(())
+                }
                 "replace" => {
                     let tracks = parse_tracks(command.get("tracks"))?;
                     let index = command.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -808,6 +863,28 @@ impl Actor {
                         self.playing_intent = false;
                         self.last_position = 0.0;
                     }
+                    changed = true;
+                    persist = true;
+                    Ok(())
+                }
+                "playAt" => {
+                    let index = command
+                        .get("index")
+                        .and_then(Value::as_u64)
+                        .ok_or("playAt index is missing")? as usize;
+                    let key = command
+                        .get("trackKey")
+                        .and_then(Value::as_str)
+                        .ok_or("playAt track key is missing")?;
+                    let Some(entry) = self.persisted.queue.select(index, key) else {
+                        return Ok(());
+                    };
+                    self.invalidate_continuation();
+                    self.finish_session("select");
+                    self.pending_track_change_reason = Some("manual".into());
+                    self.last_position = 0.0;
+                    self.load_attempts = 0;
+                    self.request_start(entry, 0.0, true, "manual", 0.0, false);
                     changed = true;
                     persist = true;
                     Ok(())
@@ -875,6 +952,31 @@ impl Actor {
                     persist = !self.persisted.initialized || previous != self.persisted.settings;
                     self.persisted.initialized = true;
                     changed = true;
+                    Ok(())
+                }
+                "extendFlow" => {
+                    let cursor = command.get("cursor").and_then(Value::as_str);
+                    if self.recap.locked() || cursor.is_none() || cursor != self.persisted.queue.flow_cursor().as_deref() {
+                        return Ok(());
+                    }
+                    let tracks = parse_tracks(command.get("tracks"))?;
+                    let refresh = command.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+                    let resume = !tracks.is_empty() && !self.playing_intent && self.transport_ended()
+                        && self.persisted.queue.index() + 1 == self.persisted.queue.len() as i64;
+                    if refresh || self.persisted.queue.index() + 1 == self.persisted.queue.len() as i64 {
+                        self.invalidate_preload();
+                    }
+                    self.invalidate_continuation();
+                    self.persisted.queue.extend_flow(tracks, refresh)?;
+                    if resume {
+                        if let Some(entry) = self.persisted.queue.next(RepeatMode::Off) {
+                            self.pending_track_change_reason = Some("natural-end".into());
+                            self.load_attempts = 0;
+                            self.request_start(entry, 0.0, true, "queue", 0.0, false);
+                        }
+                    }
+                    changed = true;
+                    persist = true;
                     Ok(())
                 }
                 "append" => {
@@ -975,11 +1077,18 @@ impl Actor {
                     Ok(())
                 }
                 "remove" => {
-                    self.invalidate_continuation();
                     let index = command
                         .get("index")
                         .and_then(Value::as_u64)
                         .ok_or("remove index is missing")? as usize;
+                    // A queued dislike may arrive after a shuffle or a tab switch.
+                    if let Some(expected) = command.get("flowEntry").and_then(Value::as_str) {
+                        let entry = self.persisted.queue.items().get(index);
+                        if entry.and_then(|row| row.track["flowEntry"].as_str()) != Some(expected) {
+                            return Ok(());
+                        }
+                    }
+                    self.invalidate_continuation();
                     let was_playing = self.playing_intent;
                     self.invalidate_preload();
                     let removed = self
@@ -1031,6 +1140,9 @@ impl Actor {
                     )?
                     .0;
                     self.invalidate_preload();
+                    if let Some(parked) = &mut self.parked {
+                        parked.queue.update_track(track.clone())?;
+                    }
                     self.persisted.queue.update_track(track.clone())?;
                     if let Some(current) = self.active_track.as_ref().filter(|current| same_identity(current, &track))
                     {
@@ -1620,7 +1732,7 @@ impl Actor {
             self.playing_intent = false;
             self.pause_output();
             self.last_position = self.current_position();
-            if allow_continuation && reason == "end" {
+            if allow_continuation && reason == "end" && self.persisted.queue.flow_cursor().is_none() {
                 self.request_continuation();
             }
         }
@@ -2372,7 +2484,7 @@ impl Actor {
                 .is_some_and(|browser| self.playing_intent && !browser.has_started)
     }
 
-    fn snapshot_value(&mut self) -> Result<Value, String> {
+    fn snapshot_value(&mut self, full_queue: bool) -> Result<Value, String> {
         self.refresh_track_preferences();
         self.version = self.version.wrapping_add(1);
         let track = self
@@ -2388,8 +2500,13 @@ impl Actor {
             .unwrap_or(0.0);
         let snapshot = PlayerSnapshot {
             current_track: track,
-            queue: self.persisted.queue.tracks(),
+            queue: full_queue.then(|| self.persisted.queue.tracks()),
+            queue_revision: self.persisted.queue.revision(),
+            next_cover_path: self.persisted.queue.items()
+                .get((self.persisted.queue.index() + 1) as usize)
+                .and_then(|next| next.track["coverPath"].as_str()).map(str::to_owned),
             queue_index: self.persisted.queue.index(),
+            flow_cursor: self.persisted.queue.flow_cursor(),
             is_playing: self
                 .pending_start
                 .as_ref()
@@ -2432,12 +2549,15 @@ impl Actor {
 
     fn emit_state(&mut self) {
         self.update_track_change();
-        let Ok(snapshot) = self.snapshot_value() else {
+        let revision = self.persisted.queue.revision();
+        let Ok(snapshot) = self.snapshot_value(self.sent_queue_revision != Some(revision)) else {
             return;
         };
         self.last_state_at = Instant::now();
         if let Err(error) = self.app.emit(STATE_EVENT, snapshot) {
             eprintln!("[tempo native audio] state event failed: {error}");
+        } else {
+            self.sent_queue_revision = Some(revision);
         }
     }
 

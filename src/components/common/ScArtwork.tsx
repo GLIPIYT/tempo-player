@@ -1,3 +1,4 @@
+import { useArtworkWindow } from './useArtworkWindow'
 import { memo, useCallback, useState } from 'react'
 import { buildArtworkSources, firstAvailableArtwork, type ArtworkResolution } from './artworkFallback'
 
@@ -15,6 +16,7 @@ export function Spinner({ size = 12 }: { size?: number }) {
 interface ScArtworkProps {
   url: string | null
   /** Additional image URLs used when the primary image is unavailable. */
+  fallbackUrl?: string | null
   fallbackUrls?: string[]
   title: string
   /** Show the spinner regardless of whether the image has loaded. */
@@ -30,6 +32,7 @@ interface ScArtworkProps {
 
 function ScArtwork({
   url,
+  fallbackUrl,
   fallbackUrls,
   title,
   pending = false,
@@ -38,7 +41,8 @@ function ScArtwork({
   loading,
   fetchPriority,
 }: ScArtworkProps) {
-  const sources = buildArtworkSources(url, fallbackUrls, compact, resolution)
+  const alternatives = fallbackUrl && fallbackUrl !== url ? [fallbackUrl, ...(fallbackUrls ?? [])] : fallbackUrls
+  const sources = buildArtworkSources(url, alternatives, compact, resolution)
   const sourcesKey = sources.join('\u0000')
   // A new candidate list must get a new loading state, even if the primary URL
   // stays the same. Resetting it in an effect can hide an already loaded image.
@@ -51,11 +55,13 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
   const [failedSources, setFailedSources] = useState<string[]>([])
   const [loadedSource, setLoadedSource] = useState<string | null>(null)
   const source = firstAvailableArtwork(sources, failedSources)
+  const { ref, src } = useArtworkWindow(source, loading === 'lazy' && fetchPriority !== 'high')
   const attachImage = useCallback((image: HTMLImageElement | null) => {
+    ref(image)
     if (source && image?.complete && image.naturalWidth > 0) {
       setLoadedSource((current) => current === source ? current : source)
     }
-  }, [source])
+  }, [source, ref])
 
   if (!source) {
     return <span className="sc-art sc-art-fallback">{(title.trim()[0] ?? '?').toUpperCase()}</span>
@@ -71,15 +77,17 @@ function ArtworkImage({ sources, title, pending, loading, fetchPriority }: { sou
       <img
         className="sc-art"
         key={source}
-        src={source}
+        src={src}
         alt=""
         draggable={false}
         loading={loading}
-        fetchPriority={fetchPriority}
+        {...{ fetchpriority: fetchPriority }}
         decoding="async"
         ref={attachImage}
         onLoad={() => setLoadedSource(source)}
-        onError={() => setFailedSources((failed) => [...new Set([...failed, source])])}
+        onError={event => {
+          if (event.currentTarget.hasAttribute('src')) setFailedSources(failed => [...new Set([...failed, source])])
+        }}
       />
       {waiting ? (
         <span className="sc-art-veil">

@@ -1,3 +1,4 @@
+import { OrderedActions } from '../../features/arrangement/OrderedActions'
 import { ChevronLeft, ChevronRight, Gauge, SlidersVertical, Volume2 } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
@@ -17,8 +18,9 @@ import './trackPlaybackMenu.css'
 
 export type TrackPlaybackMenuTrack = Pick<UnifiedTrack, 'source' | 'sourceId' | 'title' | 'artists' | 'coverPath'>
 
-export default function TrackPlaybackMenu({ children, track, showEntry = true }: {
-  children: ReactNode
+export default function TrackPlaybackMenu({ children, track, items, showEntry = true }: {
+  children?: ReactNode
+  items?: Record<string,ReactNode>
   track: TrackPlaybackMenuTrack
   showEntry?: boolean
 }) {
@@ -52,8 +54,7 @@ export default function TrackPlaybackMenu({ children, track, showEntry = true }:
       <div className={`track-playback-menu-panes${editing ? ' is-editing' : ''}`}>
         <div ref={actions} className="track-playback-menu-actions" role="menu" aria-hidden={editing}>
           {children}
-          {showEntry && <>
-            <div className="menu-sep" />
+          {showEntry && <OrderedActions target="song" items={{...items,player:(
             <button ref={entry} type="button" className="menu-item track-playback-menu-entry" role="menuitem"
               aria-controls={panelId} aria-expanded={editing} onClick={() => {
                 setOpened(true)
@@ -63,7 +64,7 @@ export default function TrackPlaybackMenu({ children, track, showEntry = true }:
               <span>{t('Track settings')}</span>
               <ChevronRight size={13} />
             </button>
-          </>}
+          )}}/>}
         </div>
         <div ref={panel} id={panelId} role="group" aria-label={t('Track settings')} aria-hidden={!editing} className="track-playback-menu-editor">
           {opened && <>

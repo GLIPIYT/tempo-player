@@ -1,5 +1,6 @@
+import { spectrumPower, visualBand } from '../../audio/visualBands'
 import { useEffect, useRef } from 'react'
-import { SPECTRUM_BINS, subscribeSpectrum } from '../../audio/spectrum'
+import { subscribeSpectrum } from '../../audio/spectrum'
 import {
   LYRICS_VISUALIZER_BARS_MAX,
   VISUALIZER_BARS_MAX,
@@ -105,16 +106,9 @@ export default function Visualizer(props: VisualizerProps) {
       accentGradient.addColorStop(0, `rgb(${r}, ${g}, ${b})`)
       accentGradient.addColorStop(1, `rgb(${endR}, ${endG}, ${endB})`)
 
+      const power = spectrumPower(spectrum)
       for (let i = 0; i < count; i += 1) {
-        const source = (i / Math.max(1, count - 1)) * (SPECTRUM_BINS - 1)
-        const lo = Math.floor(source)
-        const hi = Math.min(lo + 1, SPECTRUM_BINS - 1)
-        const mix = source - lo
-        const value = spectrum[lo] * (1 - mix) + spectrum[hi] * mix
-        // High frequencies carry less energy by nature, so they get lifted a
-        // little; without this the right half of the picture is always flat.
-        const weight = 0.55 + 0.45 * (i / Math.max(1, count - 1))
-        target[i] = Math.min(1, value * weight * 1.15)
+        target[i] = visualBand(spectrum, i / Math.max(1, count - 1), power)
         level[i] += (target[i] - level[i]) * lerp
       }
 

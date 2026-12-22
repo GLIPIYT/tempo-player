@@ -16,7 +16,7 @@ interface WaveProgressProps {
   duration: number
   seed: string
   soundCloudTrackId: string | null
-  audioTrack?: Pick<UnifiedTrack, 'source' | 'sourceId' | 'dbId'> | null
+  audioTrack?: Pick<UnifiedTrack, 'source' | 'sourceId' | 'dbId'> & { localPath?: string | null } | null
   audioPreparing?: boolean
   waveformEnabled: boolean
   cacheWaveforms?: boolean
@@ -53,7 +53,7 @@ export default function WaveProgress({
   const localId = audioTrack?.source === 'local' ? audioTrack.dbId : null
   const videoId = audioTrack?.source === 'youtube' ? audioTrack.sourceId : null
   const sampleKey = soundCloudTrackId ? `sc:${soundCloudTrackId}`
-    : localId ? `local:${localId}` : videoId ? `yt:${videoId}` : null
+    : localId ? `local:${localId}:${audioTrack?.localPath ?? ''}` : videoId ? `yt:${videoId}` : null
   const usableDuration = Number.isFinite(duration) && duration > 0 ? duration : 0
 
   useEffect(() => {

@@ -84,6 +84,8 @@ type TestEngine = {
   onEnded: () => void | Promise<void>
   onTime: (time: number, epoch: number) => void
   seekEpoch: number
+  getCurrentTime: ReturnType<typeof vi.fn>
+  setCurrentTime: ReturnType<typeof vi.fn>
   getSeekEpoch: ReturnType<typeof vi.fn>
   replay: ReturnType<typeof vi.fn>
   loadWithFormat: ReturnType<typeof vi.fn>
@@ -156,6 +158,52 @@ describe('SoundCloud Search repeat-one', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('plays an existing entry without re-shuffling or rewriting its origin', async () => {
+    mocks.api.scGetPlayback.mockResolvedValue({ url: 'https://media.example/selected.m3u8', cachedPath: null, format: 'hls' })
+    const player = new PlayerController()
+    player.toggleShuffle()
+    player.playTracks(['a', 'b', 'c'].map(id => ({ ...searchTrack(id), dbId: 7, homeMixKey: 'mix' })))
+    await flushMicrotasks()
+    player.addToQueue({ ...searchTrack('later'), listeningPlaylistId: 14 })
+    const before = player.getSnapshot().queue
+    player.playQueueIndex(2)
+    await flushMicrotasks()
+    const after = player.getSnapshot()
+    expect(after.queue).toBe(before)
+    expect(after.currentTrack).toBe(before[2])
+    expect(after.currentTrack?.homeMixKey).toBe('mix')
+    expect(after.queue[3].listeningPlaylistId).toBe(14)
+    expect(after.queueIndex).toBe(2)
+    expect(after.shuffle).toBe(true)
+  })
+
+  it('switches between a playing queue and an independent paused queue at their own offsets', async () => {
+    mocks.api.scGetPlayback.mockResolvedValue({ url: 'https://media.example/track.m3u8', cachedPath: null, format: 'hls' })
+    const player = new PlayerController()
+    const engine = mocks.engines.at(-1) as TestEngine
+    player.playTracks([searchTrack('a'), searchTrack('b')], 1)
+    player.setRepeat('one')
+    await flushMicrotasks()
+    engine.getCurrentTime.mockReturnValue(37.25)
+    await player.changeQueueTab('create')
+    expect(player.getSnapshot()).toMatchObject({ queue: [], currentTrack: null, position: 0, isPlaying: false, repeat: 'off' })
+    engine.getCurrentTime.mockReturnValue(0)
+    player.playTracks([searchTrack('c')])
+    await flushMicrotasks()
+    engine.onTime(19, engine.seekEpoch)
+    await player.toggle()
+    await player.changeQueueTab('switch')
+    await flushMicrotasks()
+    expect(player.getSnapshot()).toMatchObject({ queueIndex: 1, currentTrack: { sourceId: 'b' }, repeat: 'one', isPlaying: true })
+    expect(engine.setCurrentTime).toHaveBeenCalledWith(37.25)
+    await player.changeQueueTab('switch')
+    expect(player.getSnapshot()).toMatchObject({ currentTrack: { sourceId: 'c' }, position: 19, isPlaying: false, repeat: 'off' })
+    await player.toggle()
+    expect(engine.setCurrentTime).toHaveBeenCalledWith(19)
+    await player.changeQueueTab('remove')
+    await expect(player.changeQueueTab('switch')).rejects.toThrow('No second queue')
   })
 
   it('repeats a loaded search source when SoundCloud cannot resolve it again', async () => {

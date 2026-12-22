@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, typ
 
 const DEFAULT_CARD_SIZE = 120
 export const HOME_RAIL_GAP = 12
-const OVERSCAN = 2
+const OVERSCAN = 1
 
 export function useHomeRailCardSize(page: RefObject<HTMLDivElement>) {
   const [size, setSize] = useState(DEFAULT_CARD_SIZE)
@@ -11,7 +11,7 @@ export function useHomeRailCardSize(page: RefObject<HTMLDivElement>) {
     if (!element) return
     const measure = () => {
       const width = element.clientWidth
-      setSize(width >= 1700 ? 128 : width < 800 ? 104 : DEFAULT_CARD_SIZE)
+      setSize(Math.round(Math.max(108, Math.min(149, width * .08))))
     }
     const observer = new ResizeObserver(measure)
     measure()

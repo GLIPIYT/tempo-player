@@ -1,6 +1,51 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 const MAX_RESULTS = 1024
+// Only paths are shared between the queue, the wheel and the player.
+const originals = new Map<string, string>()
+// A streamed track may not be saved locally yet. Reuse the last successful
+// CDN candidate while the native lookup checks for a newly cached copy.
+const onlineSources = new Map<string, string>()
+export function lastYoutubeSource(videoId: string) { return onlineSources.get(videoId) }
+export function rememberYoutubeSource(videoId: string, url: string) {
+  if (!url.startsWith('https://')) return
+  onlineSources.set(videoId, url)
+  if (onlineSources.size > 256) onlineSources.delete(onlineSources.keys().next().value!)
+}
+export function warmYoutubePath(id: string) { return originals.get(id) }
+export function warmThumbnail(path: string, size: number) { return results.get(size + ':' + path) }
+export function forgetYoutubePath(id: string, failed: string) {
+  const path = originals.get(id)
+  if (onlineSources.get(id) === failed) onlineSources.delete(id)
+  if (path === failed) originals.delete(id)
+  if (path) forgetArtworkThumbnail(path, 128, failed)
+}
+let generation = 0
+export function clearArtworkPaths() {
+  generation++
+  originals.clear()
+  onlineSources.clear()
+  results.clear()
+}
+const youtubePending = new Map<string, Promise<string | null>>()
+export function youtubeArtwork(videoId: string): Promise<string | null> {
+  const cached = originals.get(videoId)
+  if (cached) return Promise.resolve(cached)
+  const epoch = generation
+  const pending = youtubePending.get(videoId)
+  if (pending) return pending
+  const result = invoke<string | null>('youtube_artwork', { videoId, online: navigator.onLine })
+    .then(path => {
+      if (path && epoch === generation) {
+        originals.set(videoId, path)
+        if (originals.size > 384) originals.delete(originals.keys().next().value!)
+      }
+      return path
+    })
+    .catch(() => null).finally(() => youtubePending.delete(videoId))
+  youtubePending.set(videoId, result)
+  return result
+}
 const results = new Map<string, string>()
 type ArtworkPriority = 'high' | 'low' | 'auto'
 interface QueuedArtworkRequest {
@@ -72,10 +117,11 @@ export function requestArtworkThumbnail(path: string, size: number, priority: Ar
   let start!: () => void
   const started = new Promise<void>(resolve => { start = resolve })
   const queued: QueuedArtworkRequest = { key, priority: priorityScore(priority), order: nextRequestOrder++, start }
+  const epoch = generation
   const request = started
     .then(() => invoke<string | null>('get_artwork_thumbnail', { path, size }))
     .then(result => {
-      if (result) results.set(key, result)
+      if (result && epoch === generation) results.set(key, result)
       if (results.size > MAX_RESULTS) results.delete(results.keys().next().value!)
       return result
     })

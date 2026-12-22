@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import PageOutlet from './app/PageOutlet'
 import AppBackgroundEffects from './app/AppBackgroundEffects'
 import Sidebar from './components/layout/Sidebar'
@@ -8,6 +8,7 @@ import TitleBar from './components/layout/TitleBar'
 import ListeningHistoryHost from './features/listening-history/ListeningHistoryHost'
 import YearRecapHost from './features/year-recap/YearRecapHost'
 import Onboarding from './components/onboarding/Onboarding'
+import FlowBridge from './features/home/FlowBridge'
 import PresenceBridge from './components/integration/PresenceBridge'
 import LyricsAnalysisBridge from './components/integration/LyricsAnalysisBridge'
 import MiniPlayerBridge from './components/integration/MiniPlayerBridge'
@@ -16,7 +17,7 @@ import LoudnessBridge from './components/integration/LoudnessBridge'
 import ContextMenuHost from './components/common/ContextMenu'
 import TrackDragLayer from './dnd/trackDrag'
 import { NavProvider } from './state/nav'
-import { SettingsProvider } from './state/settings'
+import { SettingsProvider, useSettings } from './state/settings'
 import { I18nProvider } from './i18n'
 import { ThemeApply } from './theme/engine'
 import UpdateWatcher from './updater/UpdateWatcher'
@@ -30,14 +31,17 @@ import { ToastHost } from './components/common/Toast'
 import './styles/app.css'
 import './styles/collections.css'
 import './styles/home.css'
+import './components/layout/playerModes.css'
 
 function Shell() {
+  const { settings: { player, profile } } = useSettings()
   const [updatesReady, setUpdatesReady] = useState(false)
   return (
     <>
       <div className="app-root">
         <TitleBar />
-        <div className="app-shell">
+        <div className="app-shell" data-player-mode={player.mode} data-edge-wave={player.mode === 'horizontal' && player.waveform && player.barStyle === 'modern' || undefined}
+          style={{ '--vertical-width': player.width + 'px' } as CSSProperties}>
           <Sidebar />
           <div className="app-main">
             <TopBar />
@@ -53,7 +57,8 @@ function Shell() {
         <MiniPlayerBridge />
         <SystemBridge />
         <LoudnessBridge />
-        <UpdateWatcher onReady={setUpdatesReady} />
+        <FlowBridge />
+        {profile.onboarded && <UpdateWatcher onReady={setUpdatesReady} />}
         <CacheToasts />
         <CacheChoiceDialog />
         <CacheArtistDialog />
@@ -67,7 +72,6 @@ function Shell() {
           which dragged the ghost away from the cursor. */}
       <TrackDragLayer />
       <ToastHost />
-      <Onboarding />
       <ContextMenuHost />
       <ListeningHistoryHost />
       <YearRecapHost updatesReady={updatesReady} />
@@ -81,7 +85,7 @@ export default function App() {
       <I18nProvider>
         <ThemeApply />
         <NavProvider>
-          <Shell />
+          <Onboarding><Shell /></Onboarding>
         </NavProvider>
       </I18nProvider>
     </SettingsProvider>

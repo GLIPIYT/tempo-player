@@ -1,81 +1,171 @@
 import { api } from '../api/client'
+import { toast } from '../components/common/Toast'
+import { getFlowTaste, syncFlowLikes, updateFlowLike } from '../features/home/flowFeedback'
+import { flowKey, type FlowInput } from '../features/home/flowTaste'
+import { resolveLang } from '../i18n'
+import { ru } from '../i18n/ru'
 import { scheduleTrackCacheForSource } from '../soundcloud/cacheJobs'
+import { getSettings } from '../state/settings'
 import type { Track, UnifiedTrack } from '../types/models'
 import { bumpLibraryVersion } from './libraryVersion'
 import { ensureLibraryTrackId, savedTrackId } from './transientTracks'
 
 type Listener = () => void
+type SourceTrack = Track | UnifiedTrack
+type RatingOperation = { desired: boolean; source?: SourceTrack; preserveDislike?: boolean }
 
 let version = 0
 let loaded = false
 let loading: Promise<void> | null = null
+let reloadRequested = false
+// IDs represent confirmed library state. Pending clicks are kept separately.
 const ids = new Set<number>()
+const operations = new Map<number, RatingOperation>()
+const changesDuringLoad = new Map<number, boolean>()
 const listeners = new Set<Listener>()
 
 function emit(): void {
   version += 1
-  listeners.forEach((l) => l())
+  listeners.forEach((listener) => listener())
+}
+
+function confirm(trackId: number, liked: boolean): void {
+  if (liked) ids.add(trackId)
+  else ids.delete(trackId)
+  // A list request may have read the database before this operation completed.
+  if (loading) changesDuringLoad.set(trackId, liked)
+}
+
+function operationFor(trackId: number): RatingOperation | undefined {
+  const id = savedTrackId(trackId)
+  const direct = operations.get(trackId) ?? operations.get(id)
+  if (direct) return direct
+  // A temporary SoundCloud ID can acquire its library ID during an import.
+  for (const [key, operation] of operations) {
+    if (savedTrackId(key) === id) return operation
+  }
+  return undefined
+}
+
+function isLiked(trackId: number, source?: SourceTrack): boolean {
+  const operation = operationFor(trackId)
+  if (operation) return operation.desired
+  const id = savedTrackId(trackId)
+  if (ids.has(id)) return true
+  // After restart a streamed copy may not yet have a local ID mapping.
+  return id < 0 && !!source && getFlowTaste().liked.has(flowKey(source))
 }
 
 async function fetchIds(): Promise<void> {
+  changesDuringLoad.clear()
   try {
     const list = await api.listLikedTrackIds()
     ids.clear()
     for (const id of list) ids.add(id)
+    for (const [id, liked] of changesDuringLoad) {
+      if (liked) ids.add(id)
+      else ids.delete(id)
+    }
     loaded = true
     emit()
+    void syncFlowLikes(ids)
   } catch {
-    // keep previous state; next bump retries
+    // Keep the previous state. A later reload can retry.
   } finally {
+    changesDuringLoad.clear()
     loading = null
+    if (reloadRequested) {
+      reloadRequested = false
+      loading = fetchIds()
+    }
+  }
+}
+
+function reportFailure(): void {
+  const message = 'Could not save your rating'
+  toast.show(resolveLang(getSettings().lang) === 'ru' ? ru[message] : message, 'error')
+}
+
+async function applyRating(key: number, operation: RatingOperation): Promise<void> {
+  let id = savedTrackId(key)
+  let changed = false
+  try {
+    if (id <= 0) {
+      const source = operation.source
+      if (!source || !('id' in source)) throw new Error('Track has no library identity')
+      id = await ensureLibraryTrackId(source)
+      const existing = operations.get(id)
+      if (existing && existing !== operation) {
+        existing.desired = operation.desired
+        emit()
+        return
+      }
+    }
+    // Run at most one library mutation for this track at a time. Clicks during
+    // the request update desired and are reconciled after it finishes.
+    while (ids.has(id) !== operation.desired) {
+      const target = operation.desired
+      if (target) await api.likeTrack(id)
+      else await api.unlikeTrack(id)
+      confirm(id, target)
+      changed = true
+    }
+  } catch {
+    reportFailure()
+  } finally {
+    if (operations.get(key) === operation) operations.delete(key)
+    if (changed) {
+      const liked = ids.has(id)
+      const source = operation.source
+      const savedSource = source && 'id' in source ? { ...source, id } : source
+      // A newer dislike must survive an older in-flight like.
+      if (liked && operation.preserveDislike) void syncFlowLikes(ids)
+      else updateFlowLike(id, liked, savedSource, ids)
+      bumpLibraryVersion()
+      if (liked && savedSource?.source === 'soundcloud') scheduleTrackCacheForSource(savedSource)
+    }
+    emit()
   }
 }
 
 export const likesStore = {
   get: () => version,
-  subscribe: (l: Listener) => {
-    listeners.add(l)
-    return () => {
-      listeners.delete(l)
-    }
+  subscribe: (listener: Listener) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
   },
-  isLiked: (trackId: number): boolean => ids.has(savedTrackId(trackId)),
+  isLiked,
   /** Ensures the liked ids are fetched once per session. */
   ensureLoaded: (): void => {
     if (loaded || loading !== null) return
     loading = fetchIds()
   },
   reload: (): void => {
-    if (loading === null) loading = fetchIds()
+    if (loading !== null) reloadRequested = true
+    else loading = fetchIds()
   },
   setLiked: (trackId: number, liked: boolean): void => {
-    if (liked) ids.add(trackId)
-    else ids.delete(trackId)
+    confirm(savedTrackId(trackId), liked)
     emit()
   },
-  toggle: (trackId: number, sourceTrack?: Track | UnifiedTrack): void => {
-    if (trackId <= 0 && sourceTrack && 'id' in sourceTrack) {
-      void ensureLibraryTrackId(sourceTrack).then(id => likesStore.toggle(id, { ...sourceTrack, id })).catch(() => {})
+  noteFlowDislike: (track: FlowInput): void => {
+    const key = flowKey(track)
+    for (const operation of operations.values()) {
+      if (operation.source && flowKey(operation.source) === key) operation.preserveDislike = true
+    }
+  },
+  toggle: (trackId: number, source?: SourceTrack): void => {
+    const id = savedTrackId(trackId)
+    const operation = operationFor(trackId)
+    if (operation) {
+      operation.desired = !operation.desired
+      if (operation.desired) operation.preserveDislike = false
+      emit()
       return
     }
-    const liked = ids.has(trackId)
-    if (liked) ids.delete(trackId)
-    else ids.add(trackId)
+    const next: RatingOperation = { desired: !isLiked(trackId, source), source }
+    operations.set(id, next)
     emit()
-    const request = liked ? api.unlikeTrack(trackId) : api.likeTrack(trackId)
-    void request
-      .then(() => {
-        // keep track counts on the likes playlist fresh
-        bumpLibraryVersion()
-        if (!liked && sourceTrack?.source === 'soundcloud') {
-          scheduleTrackCacheForSource(sourceTrack)
-        }
-      })
-      .catch(() => {
-        // revert on failure
-        if (liked) ids.add(trackId)
-        else ids.delete(trackId)
-        emit()
-      })
+    void applyRating(id, next)
   },
 }

@@ -213,6 +213,7 @@ pub struct RecommendationContext {
     pub seed_tracks: Vec<Seed>,
     pub liked_track_keys: Vec<String>,
     pub manually_saved_track_keys: Vec<String>,
+    pub flow_playlists: Vec<Vec<(String, String, String)>>,
     pub sessions: Vec<ListeningEvent>,
     pub impressions: Vec<Impression>,
     pub features: Vec<Feature>,
@@ -270,6 +271,55 @@ fn key(value: &str) -> Result<(), String> {
         return Err("Invalid track key".into());
     }
     Ok(())
+}
+
+// Bound both the number of playlists and the sampled prefix of each playlist.
+// The indexed correlated subquery samples at most 2048 entries in total.
+fn flow_playlists(conn: &Connection) -> Result<Vec<Vec<(String, String, String)>>, String> {
+    let mut stmt = conn.prepare(
+        "WITH selected AS (
+           SELECT p.id, p.updated_at FROM playlists p
+           WHERE p.is_likes=0 AND EXISTS(
+             SELECT 1 FROM playlist_tracks pt WHERE pt.playlist_id=p.id
+             LIMIT 1 OFFSET 1
+           )
+           ORDER BY p.updated_at DESC,p.id DESC LIMIT 64
+         ), budget AS (
+           SELECT MIN(128, 2048 / MAX(1,COUNT(*))) AS per_list FROM selected
+         )
+         SELECT p.id,t.id,t.source,t.external_id,substr(COALESCE(a.name,t.artist_name,''),1,128),
+                substr(t.title,1,256)
+         FROM selected p JOIN playlist_tracks pt ON pt.id IN (
+           SELECT s.id FROM playlist_tracks s WHERE s.playlist_id=p.id
+           ORDER BY s.position,s.id LIMIT (SELECT per_list FROM budget)
+         )
+         JOIN tracks t ON t.id=pt.track_id LEFT JOIN artists a ON a.id=t.artist_id
+         ORDER BY p.updated_at DESC,p.id DESC,pt.position,pt.id"
+    ).map_err(err)?;
+    let rows = stmt.query_map([], |r| Ok((
+        r.get::<_,i64>(0)?, r.get::<_,i64>(1)?, r.get::<_,String>(2)?,
+        r.get::<_,Option<String>>(3)?, r.get::<_,String>(4)?, r.get::<_,String>(5)?
+    ))).map_err(err)?;
+    let mut groups = Vec::new();
+    let mut current_id = None;
+    let mut group: Vec<(String,String,String)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in rows {
+        let (playlist_id,id,source,external,artist,title) = row.map_err(err)?;
+        if current_id != Some(playlist_id) {
+            if group.len() >= 2 { groups.push(std::mem::take(&mut group)); }
+            group.clear();
+            seen.clear();
+            current_id = Some(playlist_id);
+        }
+        let source_id = if source == "local" { id.to_string() } else { external.unwrap_or_default() };
+        let track_key = format!("{source}:{source_id}");
+        if key(&track_key).is_ok() && seen.insert(track_key.clone()) {
+            group.push((track_key,artist,title));
+        }
+    }
+    if group.len() >= 2 { groups.push(group); }
+    Ok(groups)
 }
 fn time(value: f64) -> Result<(), String> {
     if !value.is_finite() || !(0.0..=604_800.0).contains(&value) {
@@ -600,6 +650,7 @@ pub fn context(db: &Db) -> Result<RecommendationContext, String> {
         for row in rows {let seed=row.map_err(err)?; if key(&seed.track.track_key).is_ok(){seed_tracks.push(seed);}}
         drop(stmt);
         seed_tracks.truncate(1024);
+        let flow_playlists=flow_playlists(&tx)?;
         let explicit_actions=read_json(&tx,"SELECT action_json FROM recommendation_actions ORDER BY at DESC LIMIT 5000",2*1024*1024)?;
         let taste_days=read_json(&tx,"SELECT json_object('trackKey',track_key,'day',day,'weight',weight,'at',updated_at) FROM recommendation_taste_days ORDER BY updated_at DESC LIMIT 50000",4*1024*1024)?;
         let impressions=read_json(&tx,"SELECT json_object('id',id,'trackKey',track_key,'recordingGroup',recording_group,'shownAt',shown_at,'surface',surface) FROM recommendation_impressions ORDER BY shown_at DESC LIMIT 10000",2*1024*1024)?;
@@ -607,7 +658,7 @@ pub fn context(db: &Db) -> Result<RecommendationContext, String> {
         let stored_state=read_json(&tx,"SELECT json_object('revision',revision,'data',json(data_json)) FROM recommendation_state WHERE id=1",512*1024+256)?.pop();
         let (recording_groups,group_aliases,recording_groups_truncated,group_aliases_truncated)=groups(&tx)?;
         tx.commit().map_err(err)?;
-        Ok(RecommendationContext{explicit_actions,taste_days,generation,seed_tracks,liked_track_keys,manually_saved_track_keys,sessions,impressions,features,stored_state,recording_groups,group_aliases,recording_groups_truncated,group_aliases_truncated})
+        Ok(RecommendationContext{explicit_actions,taste_days,generation,seed_tracks,liked_track_keys,manually_saved_track_keys,flow_playlists,sessions,impressions,features,stored_state,recording_groups,group_aliases,recording_groups_truncated,group_aliases_truncated})
     })
 }
 
@@ -1025,6 +1076,60 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
+
+    fn flow_fixture() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE playlists(id INTEGER PRIMARY KEY, updated_at INTEGER, is_likes INTEGER);
+             CREATE TABLE playlist_tracks(id INTEGER PRIMARY KEY, playlist_id INTEGER, track_id INTEGER, position INTEGER);
+             CREATE INDEX idx_playlist_tracks ON playlist_tracks(playlist_id,position);
+             CREATE TABLE tracks(id INTEGER PRIMARY KEY, source TEXT, external_id TEXT, title TEXT, artist_name TEXT, artist_id INTEGER);
+             CREATE TABLE artists(id INTEGER PRIMARY KEY, name TEXT);
+             INSERT INTO artists VALUES(1,'Artist');
+             INSERT INTO tracks VALUES(1,'local',NULL,'Local',NULL,1),
+               (2,'soundcloud','sc2','Cloud','Fallback',NULL),
+               (3,'youtube','yt3','Video',NULL,NULL),
+               (4,'unknown','x','Invalid',NULL,NULL);
+             INSERT INTO playlists VALUES(1,1,0),(2,2,1),(3,3,0),(4,4,0);
+             INSERT INTO playlist_tracks VALUES
+               (1,1,1,0),(2,1,2,1),(3,1,3,2),(4,1,1,3),
+               (5,2,1,0),(6,2,2,1),(7,3,1,0),(8,3,1,1),
+               (9,4,4,0),(10,4,1,1);"
+        ).unwrap();
+        conn
+    }
+
+    #[test]
+    fn flow_playlists_use_real_memberships_without_manual_flags() {
+        let groups = flow_playlists(&flow_fixture()).unwrap();
+        assert_eq!(groups, vec![vec![
+            ("local:1".into(),"Artist".into(),"Local".into()),
+            ("soundcloud:sc2".into(),"Fallback".into(),"Cloud".into()),
+            ("youtube:yt3".into(),"".into(),"Video".into()),
+        ]]);
+        assert_eq!(serde_json::to_value(&groups).unwrap()[0][0], serde_json::json!(["local:1","Artist","Local"]));
+    }
+
+    #[test]
+    fn flow_playlists_bound_lists_and_entries() {
+        let conn = flow_fixture();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM n WHERE i<200)
+             INSERT INTO tracks SELECT i,'local',NULL,'Track',NULL,NULL FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM n WHERE i<200)
+             INSERT INTO playlist_tracks SELECT 100+i,1,i,i FROM n;
+             WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM n WHERE i<100)
+             INSERT INTO playlists SELECT i,i,0 FROM n;
+             INSERT INTO playlist_tracks SELECT 1000+id*2,id,1,0 FROM playlists WHERE id>=10;
+             INSERT INTO playlist_tracks SELECT 1001+id*2,id,2,1 FROM playlists WHERE id>=10;"
+        ).unwrap();
+        let groups = flow_playlists(&conn).unwrap();
+        assert_eq!(groups.len(),64);
+        assert!(groups.iter().all(|group| group.len() <= 32));
+        conn.execute("DELETE FROM playlists WHERE id>=10", []).unwrap();
+        let groups = flow_playlists(&conn).unwrap();
+        assert_eq!(groups[0].len(),127); // One repeated track in the sampled prefix.
+    }
 
     #[test]
     fn saving_feed_state_waits_for_another_writer_before_reading_its_revision() {

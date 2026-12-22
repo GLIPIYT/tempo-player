@@ -1,11 +1,13 @@
-import { useMemo, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { useMemo, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Clock3, Headphones, Heart, History, ListMusic, Play, type LucideIcon } from 'lucide-react'
 import type { Playlist, TopTrackItem, Track } from '../../types/models'
 import { useT } from '../../i18n'
 import { beginTrackDrag, consumeDragClick } from '../../dnd/trackDrag'
 import { isSectionHidden } from '../../utils/hiddenSections'
 import { playlistDisplayName } from '../../utils/playlists'
-import { fmtTime } from '../../utils/format'
+import { createPortal } from 'react-dom'
+import Modal from '../common/Modal'
+import { HomeTrackRows, HomeLike } from './HomeTrackRows'
 import Cover from '../common/Cover'
 import HomeSectionTitle from './HomeSectionTitle'
 import { HOME_RAIL_GAP, onHomeRailKeyDown, scrollHomeRail, useRecommendationRail } from './useRecommendationRail'
@@ -21,7 +23,7 @@ interface HomeShelvesProps {
   likedTracks: Track[]
   likesPlaylist: Playlist | null
   featuredPlaylists: Playlist[]
-  recommendations?: ReactNode
+  recommendations?: (recent: ReactNode) => ReactNode
   hasPlaylistHistory: boolean
   unknownArtist: string
   onPlay: (tracks: Track[], index: number, playlistId?: number) => void
@@ -78,18 +80,21 @@ function TrackRail({ cardSize, title, icon, id, tracks, playlistId, unknownArtis
             const index = start + offset
             const subtitle = caption?.(track) ?? track.artistName ?? unknownArtist
             return (
-              <button
-                key={track.id}
-                type="button"
-                className="home-rail-track"
-                onClick={() => { if (!consumeDragClick()) onPlay(tracks, index, playlistId) }}
-                onPointerDown={(event) => startDrag(event, track, ref.current)}
-                onContextMenu={(event) => onTrackMenu(event, track, tracks, index, playlistId)}
-              >
-                <Cover path={track.coverPath} label={track.title} size={cardSize} />
-                <strong title={track.title}>{track.title}</strong>
-                <small title={subtitle}>{subtitle}</small>
-              </button>
+              <div className="home-tile" key={track.id}>
+                <button
+                  type="button"
+                  className="home-rail-track"
+                  onClick={() => { if (!consumeDragClick()) onPlay(tracks, index, playlistId) }}
+                  onPointerDown={(event) => startDrag(event, track, ref.current)}
+                  onContextMenu={(event) => onTrackMenu(event, track, tracks, index, playlistId)}
+                >
+                  <span className="home-thumb"><Cover path={track.coverPath} youtubeVideoId={track.source === 'youtube' ? track.externalId : undefined} label={track.title} size={cardSize} thumbnailOnly />
+                    <Play size={22} fill="currentColor" aria-hidden="true" /></span>
+                  <strong title={track.title}>{track.title}</strong>
+                  <small title={subtitle}>{subtitle}</small>
+                </button>
+                <HomeLike track={track} />
+              </div>
             )
           })}
         </div>
@@ -102,58 +107,51 @@ export default function HomeShelves({ cardSize, topTracks, recentAdded, recentPl
   const t = useT()
   const topList = useMemo(() => topTracks.map((item) => item.track), [topTracks])
   const playCounts = useMemo(() => new Map(topTracks.map((item) => [item.track.id, item.playCount])), [topTracks])
+  const [allAdded, setAllAdded] = useState(false)
   const addedVisible = recentAdded.length > 0 && !isSectionHidden('home.recent')
   const playlistVisible = featuredPlaylists.length > 0 && !isSectionHidden('home.playlists')
-  const likesVisible = likedTracks.length > 0 && !isSectionHidden('home.likes')
   const playlistTitle = t(hasPlaylistHistory ? 'Frequently played playlists' : 'Your playlists')
   const trackActions = { cardSize, unknownArtist, onPlay, onTrackMenu, onSectionMenu }
 
-  return (
-    <>
-      <div className="home-content-grid">
-        {(recommendations || likesVisible) && <div className="home-content-main">
-          {recommendations}
-          <TrackRail title={t('Likes')} icon={Heart} id="home.likes" tracks={likedTracks} playlistId={likesPlaylist?.id}
-            onOpen={likesPlaylist ? () => onOpenPlaylist(likesPlaylist) : undefined} {...trackActions} />
-        </div>}
-        {(addedVisible || playlistVisible) && <div className="home-content-side">
-          {addedVisible ? (
-            <section className="home-section home-recent-section" aria-label={t('Recently added')}>
-              <div className="home-section-head" onContextMenu={(event) => onSectionMenu(event, { title: t('Recently added'), id: 'home.recent', tracks: recentAdded })}>
-                <HomeSectionTitle icon={Clock3}>{t('Recently added')}</HomeSectionTitle>
-              </div>
-              <div className="home-new-list">
-                {recentAdded.map((track, index) => (
-                  <button key={track.id} type="button" className="home-new-track" onClick={() => { if (!consumeDragClick()) onPlay(recentAdded, index) }} onPointerDown={(event) => startDrag(event, track)} onContextMenu={(event) => onTrackMenu(event, track, recentAdded, index)}>
-                    <Cover path={track.coverPath} label={track.title} size={SIDEBAR_COVER_SIZE} />
-                    <span><strong>{track.title}</strong><small>{track.artistName ?? unknownArtist}</small></span>
-                    <small className="home-new-track-duration">{fmtTime(track.durationSec)}</small>
-                    <span className="home-side-play" aria-hidden="true"><Play size={15} fill="currentColor" /></span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {playlistVisible ? (
-            <section className="home-section home-playlist-section" aria-label={playlistTitle}>
-              <div className="home-section-head" onContextMenu={(event) => onSectionMenu(event, { title: playlistTitle, id: 'home.playlists' })}>
-                <HomeSectionTitle icon={ListMusic}>{playlistTitle}</HomeSectionTitle>
-              </div>
-              <div className="home-playlist-list">
-                {featuredPlaylists.map((playlist) => (
-                  <div key={playlist.id} className="home-playlist-card" onContextMenu={(event) => onSectionMenu(event, { title: playlistTitle, id: 'home.playlists' })}>
-                    <button type="button" className="home-playlist-open" onClick={() => onOpenPlaylist(playlist)}>
-                      <Cover path={playlist.coverPath} label={playlist.name} size={SIDEBAR_COVER_SIZE} />
-                      <span><strong>{playlistDisplayName(playlist, playlist.name, t)}</strong><small>{playlist.trackCount} {t('tracks')}</small></span>
-                    </button>
-                    <button type="button" className="home-side-play" aria-label={`${t('Play all')}: ${playlist.name}`} onClick={() => onPlayPlaylist(playlist)}><Play size={15} fill="currentColor" /></button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
+  const recent = addedVisible ? (
+    <section className="home-section home-recent-section" aria-label={t('Recently added')}>
+      <div className="home-section-head" onContextMenu={event => onSectionMenu(event, { title: t('Recently added'), id: 'home.recent', tracks: recentAdded })}>
+        <HomeSectionTitle icon={Clock3}>{t('Recently added')}</HomeSectionTitle>
+        {recentAdded.length > 4 && <div className="home-rail-controls">
+          <button type="button" aria-label={t('Recently added')} onClick={() => setAllAdded(true)}><ChevronRight size={16} /></button>
         </div>}
       </div>
+      <HomeTrackRows tracks={recentAdded} limit={4} onPlay={onPlay} onTrackMenu={onTrackMenu} />
+      {allAdded && createPortal(
+        <Modal open onClose={() => setAllAdded(false)} title={t('Recently added')} className="home-added">
+          <HomeTrackRows tracks={recentAdded} onPlay={onPlay} onTrackMenu={onTrackMenu} />
+        </Modal>, document.body)}
+    </section>
+  ) : null
+
+  return (
+    <>
+      {recommendations ? recommendations(recent) : recent}
+      <TrackRail title={t('Likes')} icon={Heart} id="home.likes" tracks={likedTracks} playlistId={likesPlaylist?.id}
+        onOpen={likesPlaylist ? () => onOpenPlaylist(likesPlaylist) : undefined} {...trackActions} />
+      {playlistVisible ? (
+        <section className="home-section home-playlist-section" aria-label={playlistTitle}>
+          <div className="home-section-head" onContextMenu={(event) => onSectionMenu(event, { title: playlistTitle, id: 'home.playlists' })}>
+            <HomeSectionTitle icon={ListMusic}>{playlistTitle}</HomeSectionTitle>
+          </div>
+          <div className="home-playlist-list">
+            {featuredPlaylists.map((playlist) => (
+              <div key={playlist.id} className="home-playlist-card" onContextMenu={(event) => onSectionMenu(event, { title: playlistTitle, id: 'home.playlists' })}>
+                <button type="button" className="home-playlist-open" onClick={() => onOpenPlaylist(playlist)}>
+                  <Cover path={playlist.coverPath} label={playlist.name} size={SIDEBAR_COVER_SIZE} />
+                  <span><strong>{playlistDisplayName(playlist, playlist.name, t)}</strong><small>{playlist.trackCount} {t('tracks')}</small></span>
+                </button>
+                <button type="button" className="home-side-play" aria-label={`${t('Play all')}: ${playlist.name}`} onClick={() => onPlayPlaylist(playlist)}><Play size={15} fill="currentColor" /></button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <div className="home-library-shelves">
         <TrackRail title={t('Listened recently')} icon={History} id="home.played" tracks={recentPlays} {...trackActions} />
         <TrackRail title={t('Most played')} icon={Headphones} id="home.top" tracks={topList}

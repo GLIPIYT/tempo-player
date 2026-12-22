@@ -198,9 +198,6 @@ html.theme-gradient .collection-card-play { background: var(--tempo-gradient); }
 .collection-online-track-art .sc-art-box, .collection-online-track-art .sc-art { width: 100%; height: 100%; }
 .collection-online-tracks .tl-row:not(.is-unavailable) { cursor: pointer; }
 .collection-online-tracks .is-unavailable:hover .tl-num { opacity: 1; }
-.collection-online-tracks .tl-play:focus-visible { opacity: 1; }
-.collection-online-tracks .tl-index:focus-within .tl-num,
-.collection-online-tracks .tl-index:focus-within .tl-eq { opacity: 0; }
 .collection-online-track-art .sc-art-fallback { font-size: 15px; }
 
 /* One dark surface keeps collection text legible on bright wallpapers. */
@@ -230,6 +227,8 @@ html.theme-gradient .collection-card-play { background: var(--tempo-gradient); }
 }
 .collection-favorite > svg { width: 21px; height: 21px; flex: none; }
 .collection-icon-action.collection-favorite { width: 35px; height: 35px; }
+.collection-favorite .artist-favorite-star { color: #ffcd42; }
+html[data-theme-mode='light'] .collection-favorite .artist-favorite-star { color: #b77900; }
 .collection-playlists-air .collection-catalog-actions .btn-primary { color: #fff; }
 html[data-bright-wallpaper='true']:not([data-theme-mode='light']) .collection-detail-surface .adaptive-text-outline,
 html[data-bright-wallpaper='true']:not([data-theme-mode='light']) .collection-detail-surface .adaptive-text-outline-soft { text-shadow: none; }

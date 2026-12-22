@@ -24,6 +24,7 @@ export interface PlayerSnapshot {
   currentTrack: UnifiedTrack | null
   queue: UnifiedTrack[]
   queueIndex: number
+  flowCursor?: string | null
   isPlaying: boolean
   position: number
   duration: number
@@ -295,6 +296,7 @@ export class PlayerController {
   private listeningWritesDirty = false
   private exiting = false
   private queueCtl = new QueueController()
+  private parked: { queue: QueueController; position: number; playing: boolean; shuffle: boolean; repeat: RepeatMode } | null = null
   private engine = new AudioEngine()
   private listeners = new Set<() => void>()
   private trackChangeListeners = new Set<(event: TrackChangeEvent) => void>()
@@ -437,6 +439,16 @@ export class PlayerController {
     void this.startPlayableFromCurrent()
   }
 
+  playQueueIndex(index: number): void {
+    if (!this.queueCtl.select(index)) return
+    this.cancelRadio()
+    this.finishListening('select')
+    this.nextStartReason = 'manual'
+    this.pendingTrackChangeReason = 'manual'
+    this.loadedSourceId = null
+    void this.startPlayableFromCurrent()
+  }
+
   async toggle(): Promise<void> {
     const cur = this.queueCtl.current()
     if (!cur) {
@@ -452,15 +464,16 @@ export class PlayerController {
     if (this.loadedSourceId !== cur.sourceId || !this.activeSessionId) {
       this.finishListening('select')
       this.engine.stop()
-      this.pendingTrackChangeReason = 'manual'
-      this.beginTransition(cur)
+      const resumeAt = this.pendingTrackChangeReason === 'restore' ? this.position : 0
+      if (!resumeAt) this.pendingTrackChangeReason = 'manual'
+      this.beginTransition(cur, resumeAt)
       const seq = ++this.startSeq
       this.attemptedRadioUploads.clear()
       this.crossfading = false
       const resolved = cur.provenance?.origin === 'radio' ? await this.resolveRadioPlayback(cur, seq) : await this.resolveTrackUrl(cur)
       if (seq !== this.startSeq) return
       if (!resolved) return
-      this.startTrack(cur, resolved)
+      this.startTrack(cur, resolved, 0, resumeAt)
       return
     }
     this.syncTrackPlaybackPreferences(true)
@@ -645,6 +658,13 @@ export class PlayerController {
     this.emit()
   }
 
+  extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
+    this.cancelRadio()
+    this.queueCtl.extendFlow(tracks, refresh)
+    this.preloadNext()
+    this.emit()
+  }
+
   addToQueue(t: UnifiedTrack): void {
     this.cancelRadio()
     this.queueCtl.append(t)
@@ -657,6 +677,7 @@ export class PlayerController {
     const updated = trackToUnified(track)
     const current = this.queueCtl.current()
     const isCurrentTrack = current?.source === 'local' && current.dbId === track.id
+    this.parked?.queue.replaceLocalTrack(updated)
     if (!this.queueCtl.replaceLocalTrack(updated)) return
     if (isCurrentTrack) {
       lyricsService.invalidate(updated.sourceId)
@@ -668,9 +689,11 @@ export class PlayerController {
     this.emit()
   }
 
-  removeFromQueue(index: number): void {
+  removeFromQueue(index: number, flowEntry?: string): void {
+    if (flowEntry && this.queueCtl.getItems()[index]?.flowEntry !== flowEntry) return
     this.cancelRadio()
     if (index === this.queueCtl.getIndex()) {
+      const keepPaused = flowEntry && !this.isPlaying && !this.preparing
       // A removal changes queue.current immediately; terminate the actual media
       // identity first, then start the replacement at the resulting index.
       this.finishListening('remove')
@@ -680,7 +703,7 @@ export class PlayerController {
       this.loadedSourceId = null
       this.queueCtl.removeAt(index)
       this.nextStartReason = 'queue'
-      if (this.queueCtl.current()) void this.startPlayableFromCurrent()
+      if (this.queueCtl.current() && !keepPaused) void this.startPlayableFromCurrent()
       else this.stop()
       return
     }
@@ -694,6 +717,36 @@ export class PlayerController {
     this.queueCtl.move(from, to)
     this.preloadNext()
     this.emit()
+  }
+
+  async changeQueueTab(action: 'create' | 'switch' | 'remove' | 'discard'): Promise<void> {
+    if (action === 'discard') {
+      this.parked = null
+      return
+    }
+    const incoming = action === 'create'
+      ? { queue: new QueueController(), position: 0, playing: false, shuffle: false, repeat: 'off' as const }
+      : this.parked
+    if (!incoming) throw new Error('No second queue')
+    this.parked = action === 'remove' ? null : {
+      queue: this.queueCtl,
+      position: this.isPlaying ? this.engine.getCurrentTime() || this.position : this.position,
+      playing: this.isPlaying || this.preparing, shuffle: this.shuffle, repeat: this.repeat,
+    }
+    this.queueCtl = new QueueController()
+    this.clearQueue()
+    this.queueCtl = incoming.queue
+    this.shuffle = incoming.shuffle
+    this.repeat = incoming.repeat
+    this.position = incoming.position
+    this.duration = this.queueCtl.current()?.durationSec ?? 0
+    this.preparing = false
+    this.nextStartReason = 'restore'
+    this.pendingTrackChangeReason = 'restore'
+    this.playedSourceIds.clear()
+    this.playedTrackKeys.clear()
+    this.emit()
+    if (incoming.playing && this.queueCtl.current()) void this.toggle()
   }
 
   clearQueue(): void {
@@ -763,6 +816,7 @@ export class PlayerController {
             durationMs: Math.round((t.durationSec ?? 0) * 1000),
             artworkUrl: /^https?:\/\//.test(t.coverPath ?? '') ? t.coverPath : null,
           })
+          this.queueCtl.invalidateSnapshot()
         } catch {}
       }
       const playback = await fetchScPlayback(t.sourceId, cacheScBeforePlay(), t.externalUrl, false, true)
@@ -795,6 +849,7 @@ export class PlayerController {
           // Said out loud, so the player can show that it is looking rather
           // than claim there is no artist.
           t.resolving = true
+          this.queueCtl.invalidateSnapshot()
           this.emit()
           try {
             const extra = await api.ytdlpResolveOne(getSettings().ytdlp.path, t.sourceId)
@@ -812,6 +867,7 @@ export class PlayerController {
             // filing without them is better than not filing at all
           }
           t.resolving = false
+          this.queueCtl.invalidateSnapshot()
           // The track was changed in place, and React does not see that on its
           // own - the subscription is what makes the new names appear without
           // the track being restarted.
@@ -831,6 +887,7 @@ export class PlayerController {
             // Its presence is what puts the track in the library at all.
             cachedPath: file,
           })
+          this.queueCtl.invalidateSnapshot()
           bumpLibraryVersion()
         } catch {
           // playing matters more than filing; the track still plays
@@ -901,8 +958,8 @@ export class PlayerController {
     } else this.cancelRadio()
   }
 
-  private beginTransition(track: UnifiedTrack): void {
-    this.position = 0
+  private beginTransition(track: UnifiedTrack, position = 0): void {
+    this.position = position
     this.duration = track.durationSec ?? 0
     this.bufferPct = null
     this.engine.resetBuffer()
@@ -1219,7 +1276,7 @@ export class PlayerController {
    * returns null so the player stops without polling an unavailable source.
    */
   private async autoPick(): Promise<UnifiedTrack | null> {
-    if (this.autoPickBusy) return null
+    if (this.autoPickBusy || this.queueCtl.current()?.homeMixKey === 'mix') return null
     this.autoPickBusy = true
     const expectedSeq = this.startSeq
     const stillCurrent = () => expectedSeq === this.startSeq && !this.exiting
@@ -1505,7 +1562,7 @@ export class PlayerController {
     const cur = this.queueCtl.current()
     this.snapshot = {
       currentTrack: cur,
-      queue: this.queueCtl.getItems(),
+      queue: this.queueCtl.snapshotItems(),
       queueIndex: this.queueCtl.getIndex(),
       isPlaying: this.isPlaying,
       position: this.position,

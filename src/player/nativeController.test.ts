@@ -165,6 +165,26 @@ describe('native player clock and track transitions', () => {
     })
   })
 
+  it('feeds desktop lyrics the current audio clock while the main window is hidden', async () => {
+    const controller = new NativePlayerController()
+    await flush()
+    vi.stubGlobal('document', { visibilityState: 'hidden' })
+    const access = controller as unknown as NativeControllerTestAccess
+    access.applySnapshot(snapshot(track('first'), 2, { isPlaying: true }))
+    const caption = vi.fn()
+    const render = vi.fn()
+    const stop = controller.subscribeClock(caption)
+    const unsubscribe = controller.subscribe(render)
+    const clock = { position: 11.25, duration: 180, isPlaying: true, buffering: false, version: 3 }
+    access.applyClock(clock)
+    access.applyClock({ ...clock, position: 5, version: 1 })
+    stop()
+    access.applyClock({ ...clock, position: 12, version: 4 })
+    unsubscribe()
+    expect(caption).toHaveBeenCalledExactlyOnceWith(11.25)
+    expect(render).not.toHaveBeenCalled()
+  })
+
   it('ignores an older clock after a newer sequential seek clock', async () => {
     const controller = new NativePlayerController()
     await flush()
@@ -188,6 +208,22 @@ describe('native player clock and track transitions', () => {
     access.applyClock({ position: 11, duration: 180, isPlaying: true, buffering: false, version: 3 })
     expect(controller.getSnapshot().bufferPct).toBeNull()
     expect(controller.getSnapshot().queue).toBe(queue)
+  })
+
+  it('sends a guarded queue index instead of replacing the shuffled queue', async () => {
+    const controller = new NativePlayerController()
+    await flush()
+    const access = controller as unknown as NativeControllerTestAccess
+    const queue = [track('a'), track('inserted'), track('b')]
+    access.applySnapshot(snapshot(queue[0], 2, { queue, shuffle: true }))
+    controller.playQueueIndex(-1)
+    controller.playQueueIndex(2)
+    controller.playQueueIndex(3)
+    await flush()
+    const actions = mocks.invoke.mock.calls.flatMap(([name, args]) =>
+      name === 'native_audio_command' && ['playAt', 'replace'].includes(args?.command?.op) ? [args.command] : [],
+    )
+    expect(actions).toEqual([{ op: 'playAt', index: 2, trackKey: 'local:b' }])
   })
 
   it('targets the displayed track and keeps the lyrics editor rate temporary', async () => {

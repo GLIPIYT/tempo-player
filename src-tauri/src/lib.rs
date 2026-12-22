@@ -1,4 +1,6 @@
 mod child;
+mod flow_catalog;
+mod flow_metrics;
 #[cfg(debug_assertions)]
 mod dev_perf;
 mod commands;
@@ -60,7 +62,7 @@ pub fn run() {
                 // the mini player sizes and positions itself on every launch
                 // (pill at the top edge); restoring a remembered geometry would
                 // bring it back expanded or off-screen
-                .with_denylist(&["mini-player"])
+                .with_denylist(&["mini-player", "mini-lyrics"])
                 // These temporary WebViews must stay hidden. The plugin's
                 // default state for an unseen label is visible=true, and its
                 // restore path calls show() and set_focus() when VISIBLE is on.
@@ -137,6 +139,7 @@ pub fn run() {
                 let state = handle.state::<commands::AppState>();
                 soundcloud_store::startup_maintenance(&state.db, &state.sc_cache_dir, &state.covers_dir);
                 commands::startup_rescan(handle.clone());
+                commands::start_periodic_rescan(handle.clone());
                 // Scan and fingerprint in sequence so startup does not compete with two library walks.
                 if let Err(error) = library_identity::start_background_indexer(
                     state.db.clone(),
@@ -197,8 +200,10 @@ pub fn run() {
             commands::get_library_folders,
             commands::get_track_metadata_original,
             commands::get_track_metadata_editor_state,
+            commands::replace_local_track_audio,
             commands::get_library_cover,
             artwork_thumbnail::get_artwork_thumbnail,
+            artwork_thumbnail::youtube_artwork,
             commands::update_local_track_metadata,
             commands::restore_track_metadata,
             commands::add_library_folder,
@@ -211,6 +216,7 @@ pub fn run() {
             commands::library_artist_plays,
             commands::count_tracks,
             commands::get_home_page_data,
+            commands::get_flow_matches,
             commands::search_all,
             commands::list_albums,
             commands::get_album,
@@ -252,7 +258,10 @@ pub fn run() {
             commands::get_covers_cache_info,
             commands::clear_covers_cache,
             commands::set_taskbar_progress,
+            commands::sc_popular_tracks,
             commands::sc_search_tracks,
+            flow_catalog::flow_catalog,
+            flow_metrics::flow_metrics_log,
             commands::sc_search_playlists,
             commands::sc_search_artists,
             commands::sc_related_tracks,
@@ -303,6 +312,7 @@ pub fn run() {
             commands::like_track,
             commands::unlike_track,
             commands::list_liked_track_ids,
+            commands::flow_like_details,
             commands::get_top_tracks,
             commands::get_dormant_tracks,
             commands::get_hour_picks,

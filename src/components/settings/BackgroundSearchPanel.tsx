@@ -1,3 +1,4 @@
+import { useSettingTarget } from './SettingsSection'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, Image as ImageIcon, Loader2, Search, SlidersHorizontal } from 'lucide-react'
 import { api } from '../../api/client'
@@ -133,6 +134,10 @@ export default function BackgroundSearchPanel({ search, onSelect }: Props) {
   const [statuses, setStatuses] = useState(DEFAULT_STATUSES)
   const [statusesReady, setStatusesReady] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
+  const target = useSettingTarget()
+  useEffect(() => {
+    if (target?.field === 'Minimum resolution' || target?.field === 'Orientation') setFilterOpen(true)
+  }, [target])
   const [results, setResults] = useState<BackgroundImageResult[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
@@ -291,13 +296,13 @@ export default function BackgroundSearchPanel({ search, onSelect }: Props) {
             <SlidersHorizontal size={16} aria-hidden="true" />
           </button>
           {filterOpen ? <div className="background-search-filter-popover" id="background-search-extra-filters">
-            <label><span>{t('Minimum resolution')}</span>
+            <label data-setting="Minimum resolution"><span>{t('Minimum resolution')}</span>
               <select value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}>
                 <option value="any">{t('Any resolution')}</option><option value="hd">1280 × 720+</option>
                 <option value="full-hd">1920 × 1080+</option><option value="qhd">2560 × 1440+</option>
               </select>
             </label>
-            <label><span>{t('Orientation')}</span>
+            <label data-setting="Orientation"><span>{t('Orientation')}</span>
               <select value={orientation} onChange={(event) => setOrientation(event.target.value as BackgroundImageOrientation)}>
                 <option value="landscape">{t('Landscape')}</option><option value="portrait">{t('Portrait')}</option>
                 <option value="square">{t('Square')}</option><option value="any">{t('Any orientation')}</option>
@@ -318,7 +323,7 @@ export default function BackgroundSearchPanel({ search, onSelect }: Props) {
 
       {status.supportsNsfw ? <div className="background-search-content-filter">
         <button className="background-search-adult-toggle" type="button" aria-pressed={includeNsfw}
-          aria-label={includeNsfw ? t('Show safe images only') : t('Show adult images')}
+          data-setting="Safe images only" aria-label={includeNsfw ? t('Show safe images only') : t('Show adult images')}
           onClick={() => setIncludeNsfw(!includeNsfw)}>18+</button>
         <span>{includeNsfw ? t('NSFW images only') : t('Safe images only')}</span>
       </div> : null}

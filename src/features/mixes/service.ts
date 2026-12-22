@@ -68,8 +68,12 @@ export const deleteCustomMixRule = async (ruleId: number): Promise<void> => {
   cachedSnapshots.delete(ruleId)
 }
 
+// An open editor, an automatic regeneration and Home hydration can request
+// the same large pool together. Share only the pending read, never retain it.
+let candidatesFlight: Promise<CustomMixCandidate[]> | null = null
 export const getCustomMixCandidates = (): Promise<CustomMixCandidate[]> =>
-  invoke<CustomMixCandidate[]>('get_custom_mix_candidates')
+  candidatesFlight ??= invoke<CustomMixCandidate[]>('get_custom_mix_candidates')
+    .finally(() => { candidatesFlight = null })
 
 export async function getCustomMixSnapshot(ruleId: number): Promise<CustomMixSnapshot | null> {
   if (cachedSnapshots.has(ruleId)) return cloneSnapshot(cachedSnapshots.get(ruleId) ?? null)

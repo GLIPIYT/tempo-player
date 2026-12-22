@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { AudioLines, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react'
 import { useSettings, VISUALIZER_BARS_MIN, VISUALIZER_BARS_MAX, LYRICS_VISUALIZER_BARS_MAX, LYRICS_VISUALIZER_HEIGHT_MAX, type AppSettings, type VisualizerStyle } from '../../state/settings'
 import { useT } from '../../i18n'
 import { Segmented, SettingsSwitch, SliderRow } from './SettingsControls'
 import { SettingsMiniature } from './SettingsMiniature'
-import { SettingsSection } from './SettingsSection'
+import { SettingsSection, useSettingTarget } from './SettingsSection'
 import VisualizerPreview from './VisualizerPreview'
 
 const STYLES = [
@@ -18,6 +18,10 @@ export default function VisualizerSettingsPanel() {
   const t = useT()
   const { settings, update } = useSettings()
   const [lyrics, setLyrics] = useState(false)
+  const target = useSettingTarget()
+  useLayoutEffect(() => {
+    if (target?.field === 'Match background') setLyrics(true)
+  }, [target])
   const viz = lyrics ? settings.lyricsVisualizer : settings.visualizer
   const change = (patch: Partial<AppSettings['lyricsVisualizer']>) => {
     if (lyrics) update({ lyricsVisualizer: patch })

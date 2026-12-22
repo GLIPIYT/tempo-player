@@ -11,11 +11,7 @@ import Cover from '../common/Cover'
 import TrackMenu, { type TrackMenuHandle } from '../common/TrackMenu'
 import TrackSourceIcon from '../common/TrackSourceIcon'
 import { Icon } from './CatalogControls'
-
-export function isCurrent(song: Track, current: UnifiedTrack | null) {
-  return current?.source === song.source && (current.dbId === song.id ||
-    current.sourceId === (song.source === 'local' ? String(song.id) : song.externalId))
-}
+import TrackNumber, { isCurrent } from '../common/TrackNumber'
 
 export function Artwork({ song, size, eager }: { song: Track; size: number; eager?: boolean }) {
   return <Cover path={song.coverPath} label={song.title} size={size} thumbnailOnly loading={eager ? 'eager' : 'lazy'}
@@ -62,11 +58,11 @@ export default function LibrarySongs({ songs, grid, current, playing, play }: {
         onPointerDown={e => beginTrackDrag({ e, title: song.title, coverPath: song.coverPath, trackId: song.id,
           sourceTrack: song, allowButtons: !!(e.target as Element).closest('.song-art,.song-title') })}
         onDoubleClick={e => { if (!(e.target as Element).closest('button')) toggle() }}>
-        {!grid && <span className="index">{active ? <span className="levels"><i/><i/><i/></span> : index + 1}</span>}
+        {!grid && <span className="index"><TrackNumber index={index} active={active} /></span>}
         <div className="song-name">
           <button className="song-art" aria-label={t(active ? 'Pause' : 'Play') + ' • ' + song.title}
             aria-pressed={active} onClick={toggle}>
-            <Artwork song={song} size={grid ? 200 : 42}/>
+            <Artwork song={song} size={grid ? 200 : 36}/>
             <span>{active ? <Pause size={17} fill="currentColor"/> : <Play size={17} fill="currentColor"/>}</span>
           </button>
           <span className="identity"><button className="song-title" title={song.title} onClick={toggle}>{song.title}</button>

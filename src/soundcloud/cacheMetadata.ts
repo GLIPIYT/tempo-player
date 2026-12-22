@@ -11,6 +11,11 @@ export function rememberSoundCloudTrack(track: ScTrack): void {
   const previous = knownTracks.get(id)
   knownTracks.delete(id)
   knownTracks.set(id, { ...previous, ...track, id,
+    // Queue snapshots and partial cache records often omit one or both URLs.
+    // A fallback copied into coverPath must not displace real track artwork.
+    artworkUrl: track.artworkUrl && track.artworkUrl !== (track.artistAvatarUrl || previous?.artistAvatarUrl)
+      ? track.artworkUrl : previous?.artworkUrl ?? null,
+    artistAvatarUrl: track.artistAvatarUrl || previous?.artistAvatarUrl || null,
     uploaderId: track.uploaderId ?? previous?.uploaderId,
     uploaderName: track.uploaderName ?? previous?.uploaderName,
   })

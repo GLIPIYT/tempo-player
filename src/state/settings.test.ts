@@ -12,6 +12,82 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('player layout and lyrics settings', () => {
+  it('enables MusicBrainz on first use and upgrade, while retaining a saved opt-out', () => {
+    for (const [raw, enabled] of [[null, true], ['{}', true], ['{"soundcloud":{}}', true],
+      ['{"soundcloud":{"flowMusicBrainz":false}}', false], ['{"soundcloud":{"flowMusicBrainz":true}}', true]] as const) {
+      vi.stubGlobal('localStorage', { getItem: () => raw })
+      expect(loadSettings().soundcloud.flowMusicBrainz).toBe(enabled)
+    }
+  })
+
+  it('enables SoundCloud by default, respects opt-out and keeps existing profiles onboarded', () => {
+    for (const value of [undefined, 'true', false, true]) {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
+        profile: { onboarded: true, nickname: 'Юля' }, soundcloud: { mixSoundCloudIntoFlow: value },
+      }) })
+      const settings = loadSettings()
+      expect(settings.soundcloud.mixSoundCloudIntoFlow).toBe(value !== false)
+      expect(settings.soundcloud.flowLocalTracks).toBe(2)
+      expect(settings.profile.onboarded).toBe(true)
+    }
+  })
+
+  it('keeps the existing horizontal style when upgrading older preferences', () => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ player: { barStyle: 'modern', waveform: true } }) })
+    const saved = loadSettings()
+    expect(saved.player).toMatchObject({ mode: 'horizontal', barStyle: 'modern', waveform: true })
+    expect(saved.disc.enabled).toBe(false)
+    expect(saved.miniPlayer.miniLyricsEnabled).toBe(false)
+  })
+
+  it('keeps desktop highlighting independent from the lyrics page and validates its preferences', () => {
+    const load = (miniPlayer: unknown) => {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ miniPlayer }) })
+      return loadSettings()
+    }
+    expect(load({}).miniPlayer.miniLyricsFillEnabled).toBe(false)
+    expect(load({ miniLyricsFillColor: '#123456' }).miniPlayer.miniLyricsFillColorMode).toBe('custom')
+    expect(load({ miniLyricsFillColorMode: 'invalid' }).miniPlayer.miniLyricsFillColorMode).toBe('custom')
+    expect(load({ miniLyricsFillColorMode: 'theme', miniLyricsFillColor: '#123456' }).miniPlayer)
+      .toMatchObject({ miniLyricsFillColorMode: 'theme', miniLyricsFillColor: '#123456' })
+    const saved = load({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true, miniLyricsFillMode: 'words',
+      miniLyricsFillColor: '#CcF', miniLyricsFillOpacity: 64 })
+    expect(saved.miniPlayer).toMatchObject({ miniLyricsMotion: 'accelerated', miniLyricsFillEnabled: true,
+      miniLyricsFillMode: 'words', miniLyricsFillColor: '#ccccff', miniLyricsFillOpacity: 64 })
+    expect(saved.lyrics).toEqual(defaultSettings.lyrics)
+    expect(load({ miniLyricsFillColor: 'wrong', miniLyricsFillOpacity: 130, miniLyricsFillMode: 'invalid' }).miniPlayer)
+      .toMatchObject({ miniLyricsFillColor: defaultSettings.miniPlayer.miniLyricsFillColor,
+        miniLyricsFillOpacity: 100, miniLyricsFillMode: 'continuous' })
+  })
+
+  it('persists and validates mini lyrics text color, glow, and opacity independently', () => {
+    const loadMini = (miniPlayer: unknown) => {
+      vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ miniPlayer }) })
+      return loadSettings().miniPlayer
+    }
+    expect(defaultSettings.miniPlayer).toMatchObject({ miniLyricsTextColor: '#ffffff', miniLyricsGlow: 65 })
+    expect(loadMini({ miniLyricsTextColor: '#AbC', miniLyricsGlow: 0, miniLyricsOpacity: 0 }))
+      .toMatchObject({ miniLyricsTextColor: '#aabbcc', miniLyricsGlow: 0, miniLyricsOpacity: 0 })
+    expect(loadMini({ miniLyricsTextColor: 'bad', miniLyricsGlow: 150, miniLyricsOpacity: 150 }))
+      .toMatchObject({ miniLyricsTextColor: '#ffffff', miniLyricsGlow: 100, miniLyricsOpacity: 100 })
+    expect(loadMini({ miniLyricsGlow: -1, miniLyricsOpacity: -1 }))
+      .toMatchObject({ miniLyricsGlow: 0, miniLyricsOpacity: 0 })
+  })
+
+  it('restores a vertical player and vinyl without accepting invalid dimensions or colors', () => {
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({
+      player: { mode: 'vertical', width: 999 },
+      disc: { enabled: true, style: 'wave', theme: false, first: 'none', second: '#ffeecc', height: 0 },
+      miniPlayer: { enabled: true, miniLyricsEnabled: true, miniLyricsSize: 50, miniLyricsPosition: 8 },
+    }) })
+    const saved = loadSettings()
+    expect(saved.player).toMatchObject({ mode: 'vertical', width: 460 })
+    expect(saved.disc).toMatchObject({ enabled: true, ring: true, style: 'wave', first: defaultSettings.disc.first, second: '#ffeecc', height: 5 })
+    expect(saved.miniPlayer).toMatchObject({ miniLyricsEnabled: true, miniLyricsSize: 36, miniLyricsPosition: 8 })
+  })
+})
+
 describe('persisted lyrics analysis preferences', () => {
   function loadLyrics(value: unknown) {
     vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(value) })

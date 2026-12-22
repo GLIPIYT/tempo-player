@@ -1,19 +1,21 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
-import { AudioLines, ChevronLeft, ChevronRight, Download, LoaderCircle, Play, RefreshCw, Sparkles } from 'lucide-react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
+import { ChevronLeft, ChevronRight, Download, LoaderCircle, Play, RefreshCw, Sparkles } from 'lucide-react'
 import type { ScTrack } from '../../types/models'
 import { useT } from '../../i18n'
 import { beginTrackDrag, consumeDragClick } from '../../dnd/trackDrag'
-import { useSoundCloudGenreRecommendations } from '../../hooks/useSoundCloudGenreRecommendations'
 import { getTrackCacheProgress, subscribeTrackCacheProgress } from '../../soundcloud/cacheJobs'
+import { soundCloudCover, uploaderArtwork } from '../../soundcloud/artwork'
 import { useSettings } from '../../state/settings'
 import ScArtwork from '../common/ScArtwork'
+import { transientSoundCloudTrack } from '../../utils/transientTracks'
+import { HomeLike } from './HomeTrackRows'
 import HomeSectionTitle from './HomeSectionTitle'
 import { HOME_RAIL_GAP, onHomeRailKeyDown, scrollHomeRail, useRecommendationRail } from './useRecommendationRail'
 
 interface RecommendationsShelfProps {
+  recent?: ReactNode
   cardSize: number
   tracks: ScTrack[]
-  favoriteGenre: { key: string; label: string } | null
   loading: boolean
   error: string | null
   persistenceError: string | null
@@ -23,8 +25,7 @@ interface RecommendationsShelfProps {
   retryAt: number | null
   cachedTrackIds: ReadonlySet<string>
   onPlay: (index: number) => void
-  onPlayFavoriteGenre: (tracks: ScTrack[], index: number) => void
-  onTrackMenu: (event: MouseEvent, track: ScTrack, playNow: () => void, isGenre: boolean) => void
+  onTrackMenu: (event: MouseEvent, track: ScTrack, playNow: () => void) => void
   onCache: (track: ScTrack) => void
   onDropToPlaylist: (playlistId: number, track: ScTrack) => void
   onRetry: () => void
@@ -100,9 +101,9 @@ const RecommendationCacheControl = memo(function RecommendationCacheControl({ tr
 })
 
 export default function RecommendationsShelf({
+  recent,
   cardSize,
   tracks,
-  favoriteGenre,
   loading,
   error,
   persistenceError,
@@ -112,7 +113,6 @@ export default function RecommendationsShelf({
   retryAt,
   cachedTrackIds,
   onPlay,
-  onPlayFavoriteGenre,
   onTrackMenu,
   onCache,
   onDropToPlaylist,
@@ -128,24 +128,12 @@ export default function RecommendationsShelf({
   const { settings } = useSettings()
   const step = cardSize + HOME_RAIL_GAP
   const artworkPixels = cardSize * (Math.max(50, Math.min(200, settings.font.uiScalePct)) / 100) * (window.devicePixelRatio || 1)
-  const resolution = artworkPixels <= 200 ? 'small-card' : artworkPixels <= 300 ? 'card' : 'full'
-  const {
-    tracks: favoriteGenreTracks,
-    cachedTrackIds: genreCachedIds,
-    loading: genreLoading,
-    error: genreError,
-    hasMore: genreHasMore,
-    loadMore: loadMoreGenre,
-    retry: retryGenre,
-  } = useSoundCloudGenreRecommendations(favoriteGenre, tracks)
-  const genreCachedTrackIds = useMemo(() => new Set([...cachedTrackIds, ...genreCachedIds]), [cachedTrackIds, genreCachedIds])
+  const resolution = artworkPixels <= 200 ? 'small-card' : 'card'
   const sectionRef = useRef<HTMLElement>(null)
   const mainRail = useRecommendationRail(tracks.length, step)
-  const genreRail = useRecommendationRail(favoriteGenreTracks.length, step)
   const { ref: railRef, measure: measureMainRail } = mainRail
-  const { ref: genreRailRef } = genreRail
+  const mainMounted = mainRail.end > mainRail.start
   const endRef = useRef<HTMLSpanElement>(null)
-  const genreEndRef = useRef<HTMLSpanElement>(null)
   const trimAnchor = useRef<{ id: string; position: number } | null>(null)
   const trimFrame = useRef<number | null>(null)
   const [expiredRetryAt, setExpiredRetryAt] = useState<number | null>(() => retryAt === null || retryAt <= Date.now() ? retryAt : null)
@@ -178,24 +166,13 @@ export default function RecommendationsShelf({
 
   useEffect(() => {
     const rail = railRef.current, end = endRef.current
-    if (!rail || !end || !hasMore || loading || error || coolingDown || typeof IntersectionObserver === 'undefined') return
+    if (!mainMounted || !rail || !end || !hasMore || loading || error || coolingDown || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) onLoadMore()
     }, { root: rail, rootMargin: '0px 300px', threshold: 0 })
     observer.observe(end)
     return () => observer.disconnect()
-  }, [tracks, hasMore, loading, error, coolingDown, onLoadMore, railRef])
-
-  useEffect(() => {
-    const rail = genreRailRef.current, end = genreEndRef.current
-    if (!rail || !end || !genreHasMore || genreLoading || genreError
-      || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) loadMoreGenre()
-    }, { root: rail, rootMargin: '0px 300px', threshold: 0 })
-    observer.observe(end)
-    return () => observer.disconnect()
-  }, [favoriteGenreTracks, genreHasMore, genreLoading, genreError, loadMoreGenre, genreRailRef])
+  }, [tracks, hasMore, loading, error, coolingDown, onLoadMore, railRef, mainMounted])
 
   const hasTracks = tracks.length > 0
   useEffect(() => {
@@ -304,9 +281,9 @@ export default function RecommendationsShelf({
     measureMainRail()
   }, [tracks, railRef, measureMainRail, step])
 
-  const renderCards = (items: ScTrack[], rail: typeof mainRail, play: (index: number) => void, isGenre: boolean, cachedIds = cachedTrackIds) => items.slice(rail.start, rail.end).map((track, offset) => (
+  const renderCards = (items: ScTrack[], rail: typeof mainRail, play: (index: number) => void, cachedIds = cachedTrackIds) => items.slice(rail.start, rail.end).map((track, offset) => (
     <div className="home-recommendation-card" key={track.id} data-track-id={track.id}
-      onContextMenu={(event) => onTrackMenu(event, track, () => play(rail.start + offset), isGenre)}>
+      onContextMenu={(event) => onTrackMenu(event, track, () => play(rail.start + offset))}>
       <button
         type="button"
         className="home-rail-track"
@@ -314,25 +291,27 @@ export default function RecommendationsShelf({
         onPointerDown={(event: PointerEvent<HTMLButtonElement>) => beginTrackDrag({
           e: event,
           title: track.title,
-          coverPath: track.artworkUrl,
+          coverPath: soundCloudCover(track),
           allowButtons: true,
           scrollRail: rail.ref.current,
           onDrop: (playlistId) => onDropToPlaylist(playlistId, track),
         })}
       >
         <span className="home-recommendation-cover">
-          <ScArtwork url={track.artworkUrl} title={track.title} resolution={resolution} compact={artworkPixels <= 100} loading="lazy" />
+          <ScArtwork url={soundCloudCover(track)} fallbackUrl={uploaderArtwork(track)} title={track.title} resolution={resolution} compact={artworkPixels <= 100} loading="lazy" fetchPriority="low" />
+          <Play size={22} fill="currentColor" aria-hidden="true" />
         </span>
         <strong title={track.title}>{track.title}</strong>
         <small title={track.artist}>{track.artist}</small>
       </button>
+      <HomeLike track={transientSoundCloudTrack(track)} />
       <RecommendationCacheControl track={track} cached={cachedIds.has(track.id)} onCache={onCache} />
     </div>
   ))
 
   const renderRail = (
     rail: typeof mainRail, sentinel: typeof endRef, label: string, items: ScTrack[],
-    play: (index: number) => void, isGenre: boolean, cachedIds?: ReadonlySet<string>, onScroll?: () => void,
+    play: (index: number) => void, cachedIds?: ReadonlySet<string>, onScroll?: () => void,
   ) => (
     <div className="home-track-rail home-recommendation-rail" ref={rail.ref} onScroll={onScroll}
       onKeyDown={(event) => onHomeRailKeyDown(event, step)} tabIndex={0} aria-label={label}>
@@ -340,7 +319,7 @@ export default function RecommendationsShelf({
         width: items.length * step - HOME_RAIL_GAP + 1,
         paddingInlineStart: rail.start * step,
       }}>
-        {renderCards(items, rail, play, isGenre, cachedIds)}
+        {renderCards(items, rail, play, cachedIds)}
         <span ref={sentinel} className="home-recommendation-end" aria-hidden="true" />
       </div>
     </div>
@@ -348,107 +327,61 @@ export default function RecommendationsShelf({
 
   return (
     <section className="home-recommendations" ref={sectionRef} aria-label={t('Recommended for you')}>
-      <div className="home-section home-recommendations-panel">
-        <div className="home-section-head" onContextMenu={onSectionMenu}>
-          <div className="home-recommendations-title">
-            <HomeSectionTitle icon={Sparkles}>{t('Recommended for you')}</HomeSectionTitle>
-            <small>{t('Based on what you listen to')}</small>
-          </div>
-          <div className="home-section-tools">
-            <button type="button" className="btn btn-ghost home-recommendations-play" onClick={() => onPlay(0)} disabled={tracks.length === 0}>
-              <Play size={14} fill="currentColor" />
-              {t('Play all')}
-            </button>
-            {error || persistenceError ? (
-              <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={coolingDown || loading}>
-                <RefreshCw size={14} />
-                {t(coolingDown ? 'Retry after cooldown' : 'Try again')}
-              </button>
-            ) : hasMore ? (
-              <button type="button" className="btn btn-ghost" onClick={onLoadMore} disabled={loading || coolingDown}>
-                <RefreshCw size={14} className={loading ? 'spin' : undefined} />
-                {t(coolingDown ? 'Retry after cooldown' : 'Load more')}
-              </button>
-            ) : null}
-            {tracks.length > 0 && (mainRail.canScrollLeft || mainRail.canScrollRight) ? (
-              <div className="home-rail-controls home-recommendations-scroll-controls">
-                <button type="button" aria-label={t('Scroll left')} disabled={!mainRail.canScrollLeft} onClick={() => scrollHomeRail(railRef.current, -1, step)}><ChevronLeft size={15} /></button>
-                <button type="button" aria-label={t('Scroll right')} disabled={!mainRail.canScrollRight} onClick={() => scrollHomeRail(railRef.current, 1, step)}><ChevronRight size={15} /></button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {loading && tracks.length === 0 ? (
-          <div className="home-recommendation-skeletons" role="status" aria-label={t('Loading…')}>
-            {Array.from({ length: 5 }, (_, index) => <span className="home-recommendation-skeleton" key={index} />)}
-          </div>
-        ) : tracks.length > 0 ? (
-          renderRail(mainRail, endRef, t('Recommended for you'), tracks, onPlay, false, cachedTrackIds, trimPassed)
-        ) : error ? (
-          <div className="home-recommendation-empty" role="status">{t('Could not load recommendations')}</div>
-        ) : (
-          <div className="home-recommendation-empty" role="status">
-            {t(exhausted ? 'No more recommendations' : hasLoaded ? 'No recommendations yet' : 'SoundCloud recommendations will appear here.')}
-          </div>
-        )}
-        {error || persistenceError ? (
-          <small className="home-recommendation-error" role="status">
-            {error ? <span>{tracks.length > 0 ? `${t('Could not load recommendations')}: ` : ''}{error}</span> : null}
-            {persistenceError ? <span>{t('Could not save recommendations')}: {persistenceError}</span> : null}
-          </small>
-        ) : null}
-        {tracks.length > 0 && (exhausted || coolingDown) ? (
-          <small className="muted" role="status">{t(coolingDown ? 'Retry after cooldown' : 'No more recommendations')}</small>
-        ) : null}
-      </div>
-      {favoriteGenre ? (
-        <div className="home-favorite-genre">
-          <div className="home-section-head">
+      <div className="home-discovery">
+        <div className="home-section home-recommendations-panel">
+          <div className="home-section-head" onContextMenu={onSectionMenu}>
             <div className="home-recommendations-title">
-              <HomeSectionTitle icon={AudioLines}>{favoriteGenre.label}</HomeSectionTitle>
-              <small>{t('Your most-listened genre')}</small>
+              <HomeSectionTitle icon={Sparkles}>{t('Recommended for you')}</HomeSectionTitle>
             </div>
             <div className="home-section-tools">
-              {favoriteGenreTracks.length > 0 ? (
-                <button type="button" className="btn btn-ghost home-recommendations-play" onClick={() => onPlayFavoriteGenre(favoriteGenreTracks, 0)}>
-                  <Play size={14} fill="currentColor" />
-                  {t('Play all')}
-                </button>
-              ) : null}
-              {genreError ? (
-                <button type="button" className="btn btn-ghost" onClick={retryGenre} disabled={genreLoading}>
+              <button type="button" className="home-small-action" title={t('Play all')} aria-label={t('Play all')} onClick={() => onPlay(0)} disabled={tracks.length === 0}>
+                <Play size={14} fill="currentColor" />
+
+              </button>
+              {error || persistenceError ? (
+                <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={coolingDown || loading}>
                   <RefreshCw size={14} />
-                  {t('Try again')}
+                  {t(coolingDown ? 'Retry after cooldown' : 'Try again')}
+                </button>
+              ) : hasMore ? (
+                <button type="button" className="home-small-action" title={t('Load more')} aria-label={t('Load more')} onClick={onLoadMore} disabled={loading || coolingDown}>
+                  <RefreshCw size={14} className={loading ? 'spin' : undefined} />
                 </button>
               ) : null}
-              {(genreRail.canScrollLeft || genreRail.canScrollRight) && favoriteGenreTracks.length > 0 && <div className="home-rail-controls">
-                <button type="button" aria-label={t('Scroll left')} disabled={!genreRail.canScrollLeft} onClick={() => scrollHomeRail(genreRailRef.current, -1, step)}><ChevronLeft size={15} /></button>
-                <button type="button" aria-label={t('Scroll right')} disabled={!genreRail.canScrollRight} onClick={() => scrollHomeRail(genreRailRef.current, 1, step)}><ChevronRight size={15} /></button>
-              </div>}
+              {tracks.length > 0 && (mainRail.canScrollLeft || mainRail.canScrollRight) ? (
+                <div className="home-rail-controls home-recommendations-scroll-controls">
+                  <button type="button" aria-label={t('Scroll left')} disabled={!mainRail.canScrollLeft} onClick={() => scrollHomeRail(railRef.current, -1, step)}><ChevronLeft size={15} /></button>
+                  <button type="button" aria-label={t('Scroll right')} disabled={!mainRail.canScrollRight} onClick={() => scrollHomeRail(railRef.current, 1, step)}><ChevronRight size={15} /></button>
+                </div>
+              ) : null}
             </div>
           </div>
-          {genreLoading && favoriteGenreTracks.length === 0 ? (
+
+          {loading && tracks.length === 0 ? (
             <div className="home-recommendation-skeletons" role="status" aria-label={t('Loading…')}>
               {Array.from({ length: 5 }, (_, index) => <span className="home-recommendation-skeleton" key={index} />)}
             </div>
-          ) : favoriteGenreTracks.length > 0 ? (
-            renderRail(genreRail, genreEndRef, `${favoriteGenre.label} · ${t('Recommended for you')}`, favoriteGenreTracks,
-              (index) => onPlayFavoriteGenre(favoriteGenreTracks, index), true, genreCachedTrackIds)
-          ) : genreError ? (
-            <div className="home-recommendation-empty" role="status">{t('Could not load recommendations')}: {genreError}</div>
+          ) : tracks.length > 0 ? (
+            renderRail(mainRail, endRef, t('Recommended for you'), tracks, onPlay, cachedTrackIds, trimPassed)
+          ) : error ? (
+            <div className="home-recommendation-empty" role="status">{t('Could not load recommendations')}</div>
           ) : (
             <div className="home-recommendation-empty" role="status">
-              {genreLoading ? t('Loading…') : t('No recommendations yet')}
-              {genreHasMore && !genreLoading ? (
-                <button type="button" className="btn btn-ghost" onClick={loadMoreGenre}>
-                  {t('Continue with recommendations')}
-                </button>
-              ) : null}
+              {t(exhausted ? 'No more recommendations' : hasLoaded ? 'No recommendations yet' : 'SoundCloud recommendations will appear here.')}
             </div>
           )}
+          {error || persistenceError ? (
+            <small className="home-recommendation-error" role="status">
+              {error ? <span>{tracks.length > 0 ? `${t('Could not load recommendations')}: ` : ''}{error}</span> : null}
+              {persistenceError ? <span>{t('Could not save recommendations')}: {persistenceError}</span> : null}
+            </small>
+          ) : null}
+          {tracks.length > 0 && (exhausted || coolingDown) ? (
+            <small className="muted" role="status">{t(coolingDown ? 'Retry after cooldown' : 'No more recommendations')}</small>
+          ) : null}
         </div>
-      ) : null}
+        {recent}
+      </div>
     </section>
   )
 }

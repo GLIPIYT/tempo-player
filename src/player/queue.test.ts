@@ -52,6 +52,40 @@ describe('setQueue', () => {
   })
 })
 
+describe('selection within the current queue', () => {
+  it('only moves the cursor, retaining the original order when shuffle is disabled', () => {
+    const queue = queueOf(['a', 'b', 'c'], 2)
+    queue.setShuffled(true)
+    queue.addToNext(track('later'))
+    const order = queue.snapshotItems()
+    expect(queue.select(2)).toBe(true)
+    expect(queue.current()).toBe(order[2])
+    expect(queue.snapshotItems()).toBe(order)
+    for (const index of [-1, 0.5, order.length, NaN]) expect(queue.select(index)).toBe(false)
+    expect(queue.getIndex()).toBe(2)
+    queue.setShuffled(false)
+    expect(ids(queue)).toEqual(['a', 'b', 'c', 'later'])
+    expect(queue.current()).toBe(order[2])
+  })
+
+  it('publishes a new snapshot on queue edits, not on skips', () => {
+    const queue = queueOf(['a', 'b', 'c'])
+    const original = queue.snapshotItems()
+    queue.next('off')
+    queue.previous('off')
+    expect(queue.snapshotItems()).toBe(original)
+    queue.append(track('d'))
+    expect(queue.snapshotItems()).toHaveLength(4)
+    queue.move(3, 0)
+    expect(queue.snapshotItems()[0].sourceId).toBe('d')
+    queue.removeAt(1)
+    expect(queue.snapshotItems()).toHaveLength(3)
+    queue.clear()
+    expect(queue.snapshotItems()).toEqual([])
+    expect(original.map(item => item.sourceId)).toEqual(['a', 'b', 'c'])
+  })
+})
+
 describe('next and previous', () => {
   it('walks forward and back', () => {
     const queue = queueOf(['a', 'b', 'c'], 0)

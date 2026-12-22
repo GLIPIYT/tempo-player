@@ -27,6 +27,7 @@ import { requestTrackCacheForSource } from '../soundcloud/cacheJobs'
 import { toast } from '../components/common/Toast'
 import EmptyState from '../components/common/EmptyState'
 import TrackSourceIcon from '../components/common/TrackSourceIcon'
+import TrackNumber, { isCurrent } from '../components/common/TrackNumber'
 import DeletePlaylistDialog from '../components/common/DeletePlaylistDialog'
 import TrackMenu, { type TrackMenuHandle } from '../components/common/TrackMenu'
 import { beginTrackDrag } from '../dnd/trackDrag'
@@ -42,6 +43,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
   const count = useFormatCount()
   const player = usePlayerActions()
   const currentTrack = usePlayerField('currentTrack')
+  const isPlaying = usePlayerField('isPlaying')
   const version = useLibraryVersion()
   const detail = useAsync(() => api.getPlaylist(playlistId), [playlistId, version])
   const lists = useAsync(() => api.listPlaylists(), [version])
@@ -255,7 +257,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
     items.push({ id: 'export', label: t('Export playlist (m3u8)'), icon: <FileDown size={14} />, disabled: exportBusy || !tracks.length, onSelect: () => void exportM3u8() })
     if (isLikes) items.push({ id: 'cache', label: t('Download to cache'), icon: <Download size={14} />, disabled: downloadBusy || !tracks.some(track => track.source === 'soundcloud'), onSelect: () => void downloadToCache() })
     else items.push({ id: 'delete', label: t('Delete'), icon: <Trash2 size={14} />, danger: true, disabled: busy, onSelect: () => { if (playlist) setDeleteTarget(playlist) } })
-    openContextMenu({ x: event.clientX, y: event.clientY, title: displayName, items, trigger: event.currentTarget as HTMLElement })
+    openContextMenu({ target:'playlist', x: event.clientX, y: event.clientY, title: displayName, items, trigger: event.currentTarget as HTMLElement })
   }
   return (
     <>
@@ -343,7 +345,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
           {shownItems.map((p) => {
             const i = items.indexOf(p)
             const t = p.track
-            const playing = currentTrack?.source === t.source && currentTrack.sourceId === (t.source === 'local' ? String(t.id) : t.externalId)
+            const playing = isCurrent(t, currentTrack)
             const dragging = dragFromPos === p.position
             const before = dropEdge !== null && dropEdge.pos === p.position && !dropEdge.after && !dragging
             const after = dropEdge !== null && dropEdge.pos === p.position && dropEdge.after && !dragging
@@ -390,7 +392,7 @@ export default function PlaylistDetailPage({ playlistId }: { playlistId: number 
                 }}
               >
                 <div className="tl-index">
-                  <span className="tl-num">{i + 1}</span>
+                  <TrackNumber index={i} active={playing && isPlaying} />
                   <button
                     className="tl-play"
                     aria-label={`${playAria} ${t.title}`}

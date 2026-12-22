@@ -6,6 +6,7 @@ import type { PlayerApi } from './types'
 type PlayerActions = Pick<
   PlayerApi,
   | 'playTracks'
+  | 'playQueueIndex'
   | 'updateTrackMetadata'
   | 'toggle'
   | 'next'
@@ -26,6 +27,7 @@ type PlayerActions = Pick<
 
 const actions: PlayerActions = {
   playTracks: (tracks, startIndex, playlistId) => playerController.playTracks(tracks, startIndex, playlistId),
+  playQueueIndex: index => playerController.playQueueIndex(index),
   updateTrackMetadata: track => playerController.updateTrackMetadata(track),
   toggle: () => playerController.toggle(),
   next: () => playerController.next(),

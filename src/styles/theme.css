@@ -158,16 +158,6 @@ html.theme-gradient .wave-accent .wave-bar {
   background: linear-gradient(to top, var(--t-gradient-first), var(--t-gradient-second));
 }
 
-html.theme-gradient .home-mix-kicker {
-  border-color: color-mix(in srgb, var(--t-gradient-second) 48%, var(--border));
-  background: var(--tempo-gradient-soft);
-  color: #fff;
-}
-
-html.theme-gradient .home-mix-copy p {
-  color: #fff;
-}
-
 html.theme-gradient .home-section-open,
 html.theme-gradient .section-label,
 html.theme-gradient .detail-title,
@@ -193,20 +183,11 @@ html.theme-gradient .btn-primary {
   background-clip: padding-box;
 }
 
-html.theme-gradient[data-bright-gradient='true']:not([data-theme-mode='light']) .home-mix-play,
 html.theme-gradient[data-bright-gradient='true']:not([data-theme-mode='light']) .btn-primary {
   -webkit-text-stroke: .25px rgba(0, 0, 0, .48);
   text-shadow: 0 1px 2px rgba(0, 0, 0, .42);
 }
 
-html.theme-gradient .home-mix-view:hover,
-html.theme-gradient .home-mix-view[aria-expanded='true'],
-html.theme-gradient .home-mix-navigation > button:hover {
-  border-color: color-mix(in srgb, var(--t-gradient-second) 54%, var(--border));
-  background: var(--tempo-gradient-soft);
-}
-
-html.theme-gradient .home-mix-navigation > button svg,
 html.theme-gradient .home-section-open svg,
 html.theme-gradient .editorial-detail-kind svg,
 html.theme-gradient .home-side-play svg {
@@ -225,10 +206,6 @@ html.theme-gradient .home-side-play {
 
 html.theme-gradient .home-side-play:hover,
 html.theme-gradient .album-wall-play {
-  background: var(--tempo-gradient);
-}
-
-html.theme-gradient .home-mix-dots button[aria-pressed='true']::before {
   background: var(--tempo-gradient);
 }
 

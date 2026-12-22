@@ -1,0 +1,421 @@
+/* Keep the drawer in the content cell. It must not cover an edge waveform
+   or the controls in a resizable player. */
+.app-shell > .qpanel {
+  position: absolute;
+  grid-column: 2;
+  grid-row: 1;
+  top: 10px;
+  bottom: 10px;
+  right: 10px;
+  width: min(340px, 100% - 20px);
+  border-radius: 17px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 35px #02061724;
+  overflow: hidden;
+  backdrop-filter: blur(24px) saturate(1.25);
+  transform: translateX(15px);
+  opacity: 0;
+  transition:
+    transform 0.22s ease,
+    opacity 0.22s ease,
+    visibility 0s linear 0.22s;
+}
+html .app-shell > .qpanel {
+  background: color-mix(in srgb, var(--bg-elevated) 76%, transparent);
+}
+.app-shell > .qpanel.is-open {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+.app-shell[data-edge-wave] > .qpanel {
+  bottom: 23px;
+}
+.app-shell .qpanel-count {
+  display: none;
+}
+.app-shell .qpanel-head {
+  gap: 4px;
+  padding: 8px;
+  min-height: 51px;
+}
+.app-shell .qpanel-head .icon-btn {
+  width: 26px;
+  height: 27px;
+}
+.app-shell .qpanel-tab {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.app-shell .qpanel-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.app-shell .qpanel-tabs:has(form) .qpanel-tab:not(:has(form)) {
+  display: none;
+}
+.pb-left,
+.pb-slot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pb-slot {
+  flex: none;
+}
+.pb-left:empty {
+  display: none;
+}
+.editing-player .playerbar:not(.pb-vertical) .pb-left:empty {
+  display: flex;
+  min-width: 24px;
+  min-height: 24px;
+}
+.pb-title-line {
+  display: contents;
+}
+.pb-vertical .pb-title-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  gap: 5px;
+}
+.pb-vertical .pb-title-line .pb-title {
+  min-width: 0;
+}
+.pb-vertical .pb-title-line .pb-like-btn {
+  width: 24px;
+  height: 24px;
+}
+.app-shell[data-player-mode='vertical'] .app-content:has(.set-page) {
+  padding-bottom: 0;
+}
+.app-shell .qpanel-list {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.pb-controls,
+.pb-left,
+.pb-right {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.pb-left {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.playerbar:not(.pb-vertical) .pb-left {
+  max-width: min(66%, 22cqw);
+}
+.pb-vertical .pb-left {
+  justify-content: center;
+}
+.pb-vertical .pb-title-line:has(.pb-like-btn) {
+  padding-left: min(20px, 5cqw);
+}
+.pb-horizontal .pb-controls,
+.pb-horizontal .pb-right {
+  max-width: 34cqw;
+}
+.pb-horizontal .pb-right {
+  justify-self: end;
+}
+.pb-slot:has(.pb-speed-control) {
+  position: relative;
+}
+.pb-left .pb-speed-menu {
+  left: 0;
+  right: auto;
+}
+.pb-controls .pb-speed-menu {
+  right: 50%;
+  transform: translateX(50%);
+}
+.app-shell[data-player-mode='floating'] .app-content {
+  padding-bottom: 144px;
+  scroll-padding-bottom: 144px;
+}
+.app-shell[data-player-mode='floating'] > .qpanel {
+  bottom: 132px;
+}
+.app-shell > .pb-floating {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  justify-self: center;
+  height: auto;
+  width: min(994px, 100% - 32px);
+  margin-bottom: 15px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 5px 12px;
+  padding: 10px 19px 8px;
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  background:
+    linear-gradient(115deg, color-mix(in srgb, var(--text) 5%, transparent), transparent 40%),
+    color-mix(in srgb, var(--bg-elevated) 82%, transparent);
+  box-shadow:
+    0 14px 42px #05080f47,
+    0 1px 0 #ffffff0f inset;
+  backdrop-filter: blur(24px) saturate(1.3);
+}
+.pb-floating::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 8%;
+  width: 84%;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--range-start, var(--accent)),
+    var(--range-end, var(--accent-strong)),
+    transparent
+  );
+  opacity: 0.69;
+}
+.pb-floating .pb-controls {
+  max-width: 35cqw;
+}
+.pb-floating .pb-progress {
+  grid-column: 1/-1;
+  grid-row: 2;
+}
+.pb-floating .pb-right {
+  grid-column: 3;
+  grid-row: 1;
+  column-gap: 4px;
+}
+.pb-floating .pb-now {
+  gap: 10px;
+}
+.pb-floating .pb-controls,
+.pb-vertical .pb-controls {
+  justify-content: center;
+  gap: 5px;
+}
+.playerbar:is(.pb-floating, .pb-vertical) .pb-toggle {
+  width: 43px;
+  height: 43px;
+  margin: 0 4px;
+  box-shadow: 0 4px 21px var(--accent-soft);
+}
+.app-shell[data-player-mode='vertical'] {
+  grid-template-columns: auto minmax(0, 1fr) min(var(--vertical-width), 39%);
+  grid-template-rows: minmax(0, 1fr) 0;
+}
+.app-shell > .pb-vertical {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 11px;
+  border-top: 0;
+  border-left: 1px solid var(--border);
+  padding: 17px 13px 0;
+  background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+  backdrop-filter: blur(24px);
+}
+.pb-vertical .pb-now {
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+  position: relative;
+}
+.pb-vertical .pb-cover-wrap,
+.pb-vertical .pb-placeholder {
+  width: min(100% - 10px, 32vh);
+  height: auto;
+  aspect-ratio: 1;
+  position: relative;
+  border-radius: 16px;
+  box-shadow: 0 8px 26px #0508182b;
+}
+.pb-vertical .pb-cover-box,
+.pb-vertical .pb-cover-box .cover {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 16px !important;
+}
+.pb-vertical .pb-buffer-ring {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+.pb-vertical .pb-buffer-ring rect {
+  rx: 3;
+  stroke-width: 0.7px;
+}
+.pb-vertical .pb-meta {
+  align-items: center;
+  max-width: 100%;
+  text-align: center;
+  gap: 3px;
+}
+.pb-vertical .pb-title {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+}
+.pb-vertical .pb-artist {
+  max-width: 100%;
+}
+.pb-vertical .pb-controls {
+  order: 2;
+}
+.pb-vertical .pb-progress {
+  order: 1;
+}
+.pb-vertical .pb-right {
+  order: 3;
+  justify-content: center;
+  gap: 7px;
+}
+.pb-vertical .pb-viz {
+  inset: 0 100% 0 auto;
+  width: 160px;
+  height: auto;
+  margin: 0;
+  container-type: size;
+  mask-image:
+    linear-gradient(to bottom, transparent, black 8%, black 92%, transparent),
+    linear-gradient(to left, black 45%, transparent);
+  mask-composite: intersect;
+}
+/* The canvas still measures a horizontal spectrum. Its baseline now
+   runs up the left edge of the player and peaks extend into the page. */
+.pb-vertical .pb-viz-canvas {
+  position: absolute;
+  left: 100%;
+  bottom: 0;
+  width: 100cqh;
+  height: 100cqw;
+  transform-origin: bottom left;
+  transform: rotate(-90deg);
+}
+.pb-vertical .pb-companion {
+  bottom: 100%;
+  width: min(46px, 21%);
+  height: auto;
+}
+.pb-vertical .pb-cover-wrap:has(.pb-companion) {
+  margin-top: 32px;
+}
+.pb-vertical .pb-slot:has(.pb-vol) {
+  flex: 1;
+  min-width: 84px;
+  max-width: 200px;
+}
+.pb-vertical .pb-vol {
+  width: 100%;
+}
+.pb-vertical .pb-vol > .pb-volume {
+  display: block;
+  min-width: 38px;
+  flex: 1;
+}
+.pb-vertical .pb-vol .pb-vol-pop {
+  display: none !important;
+}
+.pb-vertical .pb-slot:has(.pb-speed-control),
+.pb-vertical .pb-speed-control,
+.pb-vertical .pb-now:has(.pb-speed-control) {
+  position: static;
+}
+.pb-vertical .pb-speed-menu {
+  left: auto;
+  right: calc(100% + 10px);
+  bottom: 50%;
+  transform: translateY(50%);
+  width: min(352px, 55vw);
+}
+.pb-vertical .qpanel-embedded {
+  order: 4;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.pb-vertical .qpanel-head {
+  padding-inline: 0;
+}
+.pb-vertical .qpanel-list {
+  padding-inline: 0;
+}
+.pb-vertical .qrow {
+  gap: 6px;
+  padding-inline: 3px;
+}
+.pb-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -5px;
+  width: 10px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 5;
+}
+.pb-resize::after {
+  content: '';
+  width: 3px;
+  border-radius: 3px;
+  position: absolute;
+  left: 3px;
+  top: 46%;
+  height: 8%;
+  background: var(--border);
+  transition: 0.22s;
+}
+.pb-resize:is(:hover, :active, :focus-visible)::after {
+  top: 2%;
+  height: 96%;
+  background: var(--tempo-gradient, var(--accent));
+}
+@container playerbar (max-width:930px) {
+  .pb-floating .pb-vol > .pb-volume {
+    display: none;
+  }
+  .pb-floating .pb-vol:is(:hover, :focus-within) .pb-vol-pop {
+    display: flex;
+  }
+  .pb-floating :is(.pb-right, .pb-controls) {
+    gap: 2px;
+  }
+}
+@container playerbar (max-width:730px) {
+  .playerbar:not(.pb-vertical) :is(.pb-right, .pb-controls, .pb-left) {
+    gap: 1px;
+  }
+  .playerbar:not(.pb-vertical) .pb-speed-trigger span {
+    display: none;
+  }
+  .playerbar:not(.pb-vertical) .pb-now {
+    gap: 5px;
+  }
+}
+@media (max-height: 730px) {
+  .app-shell > .pb-vertical {
+    padding-top: 10px;
+    gap: 6px;
+  }
+  .pb-vertical :is(.pb-cover-wrap, .pb-placeholder) {
+    width: min(100% - 10px, 24vh);
+  }
+}
+@media (max-height: 520px) {
+  .pb-vertical :is(.pb-cover-wrap, .pb-placeholder) {
+    width: 16vh;
+  }
+  .pb-vertical .pb-companion {
+    display: none;
+  }
+}

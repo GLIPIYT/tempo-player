@@ -51,6 +51,8 @@ pub struct ScTrack {
     #[serde(default)]
     pub uploader_name: Option<String>,
     #[serde(default)]
+    pub uploader_verified: bool,
+    #[serde(default)]
     pub metadata_artist: Option<String>,
     #[serde(default)]
     pub genre: Option<String>,
@@ -62,6 +64,26 @@ pub struct ScTrack {
     pub bpm: Option<f64>,
     #[serde(default)]
     pub isrc: Option<String>,
+}
+
+// Keep the uploader picture separate from the artwork in provider metadata.
+// Only a real uploaded avatar may substitute for an absent track cover.
+pub(crate) fn uploaded_avatar(url: &str) -> bool {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return false;
+    };
+    host.strip_prefix('i')
+        .and_then(|s| s.strip_suffix(".sndcdn.com"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        && path.starts_with("avatars-")
+        && !path.contains('/')
+}
+
+impl ScTrack {
+    pub(crate) fn cover_url(&self) -> Option<&str> {
+        self.artwork_url.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            .or_else(|| self.artist_avatar_url.as_deref().filter(|url| uploaded_avatar(url)))
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -297,6 +319,7 @@ fn map_track(item: &Value) -> Option<ScTrack> {
         has_protected: protected_duration.is_some(),
         uploader_id: item.pointer("/user/id").and_then(Value::as_i64).map(|id| id.to_string()),
         uploader_name: item.pointer("/user/username").and_then(Value::as_str).map(str::to_string),
+        uploader_verified: item.pointer("/user/verified").and_then(Value::as_bool).unwrap_or(false),
         metadata_artist: item.get("metadata_artist").and_then(Value::as_str)
             .or_else(|| item.pointer("/publisher_metadata/artist").and_then(Value::as_str))
             .filter(|s| !s.trim().is_empty()).map(str::to_string),
@@ -425,6 +448,23 @@ async fn collection_map<T>(
 /// count of the thing that was asked for rather than a share of a mixture.
 pub async fn search_tracks(query: &str, limit: u32, offset: u32) -> Result<Vec<ScTrack>, String> {
     collection_map("/search/tracks", Some(query), limit, offset, map_track).await
+}
+
+/// Cold start only. Rank public results by their actual play counts. This
+/// isn't a global chart, and a client can omit counts for individual tracks.
+pub async fn popular_tracks(query: &str) -> Result<Vec<ScTrack>, String> {
+    let mut tracks = collection_map("/search/tracks", Some(query), 60, 0, |item| {
+        let track = map_track(item)?;
+        if !(track.has_progressive || track.has_hls)
+            || !(45_000..=540_000).contains(&track.duration_ms) {
+            return None;
+        }
+        let plays = item.get("playback_count").and_then(Value::as_u64).unwrap_or(0);
+        let likes = item.get("likes_count").and_then(Value::as_u64).unwrap_or(0);
+        Some(((plays, likes), track))
+    }).await?;
+    tracks.sort_by_key(|row| std::cmp::Reverse(row.0));
+    Ok(tracks.into_iter().take(32).map(|(_, track)| track).collect())
 }
 
 pub async fn search_playlists(query: &str, limit: u32, offset: u32) -> Result<Vec<ScPlaylist>, String> {
@@ -1565,7 +1605,7 @@ mod tests {
             id: "42".into(), title: "genre match".into(), artist: "artist".into(), duration_ms: 180_000,
             artwork_url: None, artist_avatar_url: None, permalink_url: None, streamable: true,
             has_progressive: true, has_hls: false, has_protected: false, uploader_id: None,
-            uploader_name: None, metadata_artist: None, genre: genre.map(str::to_string),
+            uploader_name: None, uploader_verified: false, metadata_artist: None, genre: genre.map(str::to_string),
             tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()), description: None, bpm: None, isrc: None,
         }
     }

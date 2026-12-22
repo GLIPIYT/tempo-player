@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Clock3, Folder, FolderPlus, Headphones, Heart, LayoutGrid, List, Music2, Pause, Play, Shuffle, X } from 'lucide-react'
 import BrandIcon from '../../components/common/BrandIcon'
+import TrackNumber from '../../components/common/TrackNumber'
 import { fmtTime } from '../../utils/format'
 import { byPlays, catalog, count, randomCovers, findText, isRecent, lengthOf, tracks, type Artist, type Song } from './catalog'
 import { Empty, Icon, Like, SearchBox, SortBy, type Deck } from './controls'
@@ -64,7 +65,7 @@ function Songs({ songs, grid, deck }: { songs: Song[]; grid: boolean; deck: Deck
     </div>}
     {songs.map((song, i) => <article key={song.id} className="song-row" data-current={song === deck.current}
       onDoubleClick={e => { if (!(e.target as Element).closest('a,button')) deck.play(songs, song) }}>
-      {!grid && <span className="index">{deck.active(song) ? <span className="levels"><i/><i/><i/></span> : i + 1}</span>}
+      {!grid && <span className="index"><TrackNumber index={i} active={deck.active(song)} /></span>}
       <div className="song-name">
         <SongArt song={song} queue={songs} deck={deck}/>
         <span className="identity"><button title={song.title} onClick={() => deck.play(songs, song)}>{song.title}</button>

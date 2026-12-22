@@ -6,6 +6,7 @@ import { useT } from '../i18n'
 import { usePlayerActions } from '../player'
 import EditorialDetailLayout from '../components/common/EditorialDetailLayout'
 import CollectionFavoriteButton from '../components/common/CollectionFavoriteButton'
+import ArtistLikeButton from '../components/common/ArtistLikeButton'
 import CollectionPlayButton from '../components/common/CollectionPlayButton'
 import CollectionShuffleButton from '../components/common/CollectionShuffleButton'
 import OnlineCollectionTracks from '../components/common/OnlineCollectionTracks'
@@ -226,8 +227,10 @@ export default function YtCollectionPage({ kind, id }: { kind: Kind; id: string 
       actions={
         <>
           <CollectionPlayButton disabled={tracks.length === 0} onClick={playAll} />
+          {kind === 'artist' && <ArtistLikeButton name={name} />}
           {kind !== 'playlist' ? (
             <CollectionFavoriteButton
+              artist={kind === 'artist'}
               active={isFav}
               disabled={favRow === null}
               title={favRow === null ? t('Save it first to add it to favorites.') : undefined}

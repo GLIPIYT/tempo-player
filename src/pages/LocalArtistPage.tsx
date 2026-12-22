@@ -6,6 +6,7 @@ import { CollectionTrackHeading } from '../components/common/CollectionCatalog'
 import Cover from '../components/common/Cover'
 import EditorialDetailLayout from '../components/common/EditorialDetailLayout'
 import CollectionPlayButton from '../components/common/CollectionPlayButton'
+import ArtistLikeButton from '../components/common/ArtistLikeButton'
 import EmptyState from '../components/common/EmptyState'
 import TrackList from '../components/common/TrackList'
 import { useAsync } from '../hooks/useAsync'
@@ -35,7 +36,10 @@ export default function LocalArtistPage({ name, imagePath }: { name: string; ima
     <EditorialDetailLayout variant="panorama" artworkPath={imagePath} artworkLabel={name} artworkSize={232} kindIcon={<MicVocal size={13} />} className="local-artist-page" onBack={() => navigate({ name: 'artists' })} backLabel={t('Artists')}
       round art={<Cover path={imagePath} label={name} size={232} loading="eager" fetchPriority="high" />} kind={t('Artist')} title={name}
       meta={<span>{count(tracks.length, 'track')}</span>}
-      actions={tracks.length > 0 && <CollectionPlayButton onClick={() => player.playTracks(tracksToUnified(tracks), 0)} />}>
+      actions={<>
+        {tracks.length > 0 && <CollectionPlayButton onClick={() => player.playTracks(tracksToUnified(tracks), 0)} />}
+        <ArtistLikeButton name={name} />
+      </>}>
       <CollectionTrackHeading count={shownTracks.length} query={query} onQuery={setQuery} />
       {loading && !data ? <div className="muted">{t('Loading…')}</div> : error ? (
         <div><p className="error-line">{error}</p><button className="btn" onClick={reload}>{t('Retry')}</button></div>

@@ -1,5 +1,6 @@
 import { useFormatCount } from '../i18n/count'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useFlowTaste } from '../features/home/flowFeedback'
 import { save } from '@tauri-apps/plugin-dialog'
 import { Clock3, FileDown, ListMusic, Play, Pencil, RefreshCw, Shuffle } from 'lucide-react'
 import { api } from '../api/client'
@@ -11,7 +12,8 @@ import { toast } from '../components/common/Toast'
 import { useT } from '../i18n'
 import { usePlayerActions, usePlayerField } from '../player'
 import { useNav } from '../state/nav'
-import { tracksToUnified } from '../utils/unified'
+import { mixTracksToUnified } from '../utils/unified'
+import { selectMixTrack } from '../features/home/mixPlayback'
 import type { HourMix } from '../utils/hourMixes'
 import CustomMixEditor from '../components/home/CustomMixEditor'
 import { customMixService } from '../features/mixes/service'
@@ -36,7 +38,11 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
   const [editing, setEditing] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [resolvedMix, setResolvedMix] = useState<HourMix | null>(null)
-  const mix = resolvedMix?.key === initialMix.key ? resolvedMix : initialMix
+  const feedback = useFlowTaste()
+  const sourceMix = resolvedMix?.key === initialMix.key ? resolvedMix : initialMix
+  const mix = useMemo(() => sourceMix.kind === 'flow'
+    ? { ...sourceMix, tracks: sourceMix.tracks.filter(track => !feedback.isBlocked(track)) }
+    : sourceMix, [sourceMix, feedback])
   const currentMix = useRef(mix)
   currentMix.current = mix
   const inputMix = useRef(initialMix)
@@ -192,6 +198,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         kind={t(
           mix.kind === 'custom'
             ? 'Custom mix'
+            : mix.kind === 'flow' ? 'Endless playback'
             : mix.kind === 'hour'
               ? 'For this hour'
               : mix.kind === 'artist'
@@ -205,7 +212,7 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         meta={
           <span>
             {count(mix.tracks.length, 'track')}
-            {mix.kind !== 'custom' ? ` · ${t('From your library')}` : ''}
+            {mix.kind !== 'custom' && !mix.tracks.some(track => track.id < 0) ? ` · ${t('From your library')}` : ''}
           </span>
         }
         actions={
@@ -213,12 +220,12 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
             <button
               className="btn btn-primary"
               disabled={!mix.tracks.length}
-              onClick={() => player.playTracks(tracksToUnified(mix.tracks), 0)}
+              onClick={() => player.playTracks(mixTracksToUnified(mix.tracks, mix.key), 0)}
             >
               <Play size={14} fill="currentColor" />
               {t('Play mix')}
             </button>
-            <button type="button" className={`collection-icon-action${shuffle ? ' is-active' : ''}`} disabled={!mix.tracks.length} title={t('Shuffle')} aria-label={t('Shuffle')} onClick={() => { if (!shuffle) player.toggleShuffle(); player.playTracks(tracksToUnified(mix.tracks), 0) }}><Shuffle size={19} /></button>
+            <button type="button" className={`collection-icon-action${shuffle ? ' is-active' : ''}`} disabled={!mix.tracks.length} title={t('Shuffle')} aria-label={t('Shuffle')} onClick={() => { if (!shuffle) player.toggleShuffle(); player.playTracks(mixTracksToUnified(mix.tracks, mix.key), 0) }}><Shuffle size={19} /></button>
             {mix.rule ? (
               <>
                 <button className="collection-icon-action" title={t('Edit rule')} aria-label={t('Edit rule')} onClick={() => setEditing(true)}>
@@ -261,11 +268,12 @@ export default function HourMixPage({ mix: initialMix }: { mix: HourMix }) {
         ))}
         {!mix.tracks.length ? (
           <p className="muted">
-            {t('No tracks match this rule. Try widening the filters.')}
+            {t(mix.kind === 'flow' ? 'No flow tracks yet. Add music or change your flow settings.' : 'No tracks match this rule. Try widening the filters.')}
           </p>
         ) : null}
         <CollectionTrackHeading count={shownTracks.length} query={query} onQuery={setQuery} />
-        {mix.tracks.length > 0 && !shownTracks.length ? <p className="muted">{t('No tracks found')}</p> : <TrackList showSource tracks={shownTracks} showHeader />}
+        {mix.tracks.length > 0 && !shownTracks.length ? <p className="muted">{t('No tracks found')}</p> : <TrackList showSource tracks={shownTracks} showHeader
+          onPlayAt={index => selectMixTrack(mix, shownTracks, index)} />}
       </EditorialDetailLayout>
     </>
   )

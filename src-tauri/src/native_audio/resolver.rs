@@ -83,11 +83,18 @@ pub fn prepare_track(
         )
     };
 
-    if source == "youtube" && track.get("coverPath").and_then(Value::as_str).is_none_or(|path| path.trim().is_empty()) {
+    if matches!(source.as_str(), "youtube" | "soundcloud")
+        && track.get("coverPath").and_then(Value::as_str).is_none_or(|path| path.trim().is_empty())
+    {
         let saved_cover = track.get("dbId").and_then(Value::as_i64)
             .and_then(|id| db.get_tracks_by_ids(&[id]).ok())
             .and_then(|rows| rows.into_iter().next())
-            .and_then(|row| row.cover_path);
+            .and_then(|row| row.cover_path)
+            .or_else(|| {
+                if source != "soundcloud" { return None; }
+                track.get("artistAvatarUrl").and_then(Value::as_str)
+                    .filter(|url| crate::soundcloud::uploaded_avatar(url)).map(str::to_owned)
+            });
         if let (Some(artwork), Some(object)) = (saved_cover, track.as_object_mut()) {
             object.insert("coverPath".into(), json!(artwork));
         }
@@ -477,7 +484,7 @@ pub fn stored_feed_candidate(
             "artistAvatarUrl": track.artist_avatar_url.clone(),
             "album": null,
             "durationSec": track.duration_ms.max(0) as f64 / 1000.0,
-            "coverPath": track.artwork_url.clone(),
+            "coverPath": track.cover_url(),
             "playable": playable,
             "localPath": null,
             "externalUrl": track.permalink_url.clone(),

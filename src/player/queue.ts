@@ -1,10 +1,14 @@
+import { spaceFlowPicks } from './flowSpacing'
+import { flowArtistKey, spreadShuffledArtists } from '../features/home/flowArtists'
 import type { RepeatMode, UnifiedTrack } from '../types/models'
 
 export function withPlaylistOrigin(track: UnifiedTrack, playlistId?: number): UnifiedTrack {
   return playlistId === undefined ? track : { ...track, listeningPlaylistId: playlistId }
 }
 
-function shuffleInto(target: UnifiedTrack[]): UnifiedTrack[] {
+const isFlowPick = (track: UnifiedTrack) => track.homeMixKey === 'mix' && track.source === 'soundcloud' && (track.flowPick ?? (track.dbId == null))
+
+function shuffleInto(target: UnifiedTrack[], head?: UnifiedTrack): UnifiedTrack[] {
   const arr = target.slice()
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
@@ -12,7 +16,9 @@ function shuffleInto(target: UnifiedTrack[]): UnifiedTrack[] {
     arr[i] = arr[j]
     arr[j] = tmp
   }
-  return arr
+  if (head?.homeMixKey !== 'mix') return arr
+  const spaced = spaceFlowPicks(arr, isFlowPick, !isFlowPick(head), head.flowSpacing)
+  return spreadShuffledArtists(spaced, isFlowPick, [flowArtistKey(head)], item => item.homeMixKey === 'mix')
 }
 
 export class QueueController {
@@ -20,9 +26,25 @@ export class QueueController {
   private items: UnifiedTrack[] = []
   private index = -1
   private shuffled = false
+  private published: UnifiedTrack[] | null = null
 
   getItems(): UnifiedTrack[] {
     return this.items.slice()
+  }
+
+  // Playback position and the cursor can change without altering the list.
+  snapshotItems(): UnifiedTrack[] {
+    return this.published ??= this.items.slice()
+  }
+
+  invalidateSnapshot(): void {
+    this.published = null
+  }
+
+  select(index: number): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.items.length) return false
+    this.index = index
+    return true
   }
 
   getIndex(): number {
@@ -44,6 +66,8 @@ export class QueueController {
         provenance: track.provenance,
         selectionReason: track.selectionReason,
         listeningPlaylistId: track.listeningPlaylistId,
+        homeMixKey: track.homeMixKey,
+        flowEntry: track.flowEntry, flowSpacing: track.flowSpacing, flowPick: track.flowPick, flowArtist: track.flowArtist,
       }
       replacements.set(track, replacement)
       changed = true
@@ -51,10 +75,12 @@ export class QueueController {
     }
     this.base = this.base.map(replace)
     this.items = this.items.map(replace)
+    if (changed) this.invalidateSnapshot()
     return changed
   }
 
   setQueue(items: UnifiedTrack[], startIndex = 0): void {
+    this.invalidateSnapshot()
     this.base = items.slice()
     if (items.length === 0) {
       this.items = []
@@ -63,9 +89,14 @@ export class QueueController {
     }
     if (this.shuffled) {
       const clamped = Math.min(Math.max(startIndex, 0), items.length - 1)
+      if (items.every(item => item.homeMixRank != null)) {
+        this.items = items.slice().sort((a, b) => a.homeMixRank! - b.homeMixRank!)
+        this.index = this.items.indexOf(items[clamped])
+        return
+      }
       const head = items[clamped]
       const rest = items.filter((_, i) => i !== clamped)
-      this.items = [head, ...shuffleInto(rest)]
+      this.items = [head, ...shuffleInto(rest, head)]
       this.index = 0
       return
     }
@@ -112,6 +143,7 @@ export class QueueController {
   }
 
   addToNext(t: UnifiedTrack): void {
+    this.invalidateSnapshot()
     if (this.items.length === 0) {
       this.base.push(t)
       this.items.push(t)
@@ -125,7 +157,17 @@ export class QueueController {
     else this.base.push(t)
   }
 
+  extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
+    // Remove by entry reference so the original and shuffled orders agree.
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (this.items[i].homeMixKey !== 'mix') continue
+      if ((refresh && i > this.index) || i < this.index - 24) this.removeAt(i)
+    }
+    for (const track of tracks) this.append(track)
+  }
+
   append(t: UnifiedTrack): void {
+    this.invalidateSnapshot()
     this.base.push(t)
     this.items.push(t)
     if (this.index === -1) this.index = 0
@@ -139,6 +181,7 @@ export class QueueController {
   move(from: number, to: number): void {
     const len = this.items.length
     if (from < 0 || from >= len || to < 0 || to >= len || from === to) return
+    this.invalidateSnapshot()
     const moved = this.items[from]
     const wasCurrent = from === this.index
     this.items.splice(from, 1)
@@ -169,6 +212,7 @@ export class QueueController {
 
   removeAt(i: number): void {
     if (i < 0 || i >= this.items.length) return
+    this.invalidateSnapshot()
     const removed = this.items[i]
     this.items.splice(i, 1)
     const basePos = this.base.indexOf(removed)
@@ -182,6 +226,7 @@ export class QueueController {
   }
 
   clear(): void {
+    this.invalidateSnapshot()
     this.base = []
     this.items = []
     this.index = -1
@@ -189,12 +234,13 @@ export class QueueController {
 
   setShuffled(on: boolean): void {
     if (on === this.shuffled) return
+    this.invalidateSnapshot()
     this.shuffled = on
     if (this.items.length <= 1) return
     if (on) {
       const cur = this.current()
       const rest = this.items.filter((_, i) => i !== this.index)
-      this.items = cur ? [cur, ...shuffleInto(rest)] : shuffleInto(rest)
+      this.items = cur ? [cur, ...shuffleInto(rest, cur)] : shuffleInto(rest)
       this.index = cur ? 0 : this.items.length > 0 ? 0 : -1
       return
     }

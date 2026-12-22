@@ -1,4 +1,5 @@
 import { normalizeRecordingText } from './identity'
+import { skipStreaks } from './listeningSignals'
 import type { FeedCandidate } from './storage'
 import type { LanguageEvidence, RecommendationContext, RecommendationSeed, RecommendationTrack } from './types'
 
@@ -184,17 +185,12 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
     const track = tracks.get(day.trackKey)
     if (track) addDay(track, day.at, Math.min(1, day.weight), 0.7, 'listen', false)
   }
-  const skips = new Map<string, number[]>()
+  const skips = skipStreaks(context.sessions, canonical, now)
   // Latest unique session revision only; checkpoint growth replaces earlier coverage.
   const sessions = new Map(context.sessions.map(event => [event.id, event]))
   for (const event of sessions.values()) {
     if (event.endReason === 'error') continue
     const duration = event.durationSec ?? 0, coverage = duration > 0 ? Math.min(1, event.coveredSec / duration) : 0
-    const group = canonical(event.trackKey)
-    if (event.finished && ['next', 'select'].includes(event.endReason ?? '')
-      && event.elapsedSec < Math.min(30, duration > 0 ? duration * 0.2 : 30)) {
-      skips.set(group, [...(skips.get(group) ?? []), event.startedAt])
-    }
     if (duration <= 0 || coverage < 0.5 || event.elapsedSec < Math.min(30, duration * 0.8)) continue
     const shortWeight = duration < 15 ? 0.1 : 1
     addDay(event.track, event.startedAt, coverage * shortWeight * (event.startReason === 'autoplay' ? 0.7 : 1), duration < 15 ? 0.1 : 0.9,
@@ -237,9 +233,9 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
   }
   const tasteTracks: TasteTrack[] = []
   for (const [group, item] of records) {
-    const times = (skips.get(group) ?? []).sort((a, b) => a - b)
-    const rapid = times.filter((at, index) => index > 0 && at - times[index - 1] <= 24 * 60 * 60_000 && at > now - 14 * DAY).length
-    const weight = (0.7 * item.long / Math.max(1, longTotal) + 0.3 * item.session / Math.max(1, sessionTotal)) * Math.pow(0.65, Math.min(3, rapid))
+    const streak = skips.get(group)
+    const penalty = streak && streak.lastSkip > now - 14 * DAY ? Math.max(0, streak.days - 1) : 0
+    const weight = (0.7 * item.long / Math.max(1, longTotal) + 0.3 * item.session / Math.max(1, sessionTotal)) * Math.pow(0.65, Math.min(3, penalty))
     if (weight <= 0) continue
     const bucket: SeedBucket = item.discovery && item.at >= now - 30 * DAY ? 'discovery'
       : item.at >= sessionStart && !currentLikes.has(group) ? 'recent' : 'steady'
@@ -369,19 +365,77 @@ function sonaraWindows(feature: RecommendationContext['features'][number] | unde
     && window.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1))) return null
   return value.windows as number[][]
 }
+const weightSum = SONARA_WEIGHTS.reduce((acc, weight) => acc + weight, 0)
+function audioSimilarity(candidate: number[][], windows: number[][]) {
+  return candidate.reduce((acc, vector, index) => {
+    const distance = Math.sqrt(SONARA_WEIGHTS.reduce((value, weight, i) => value + weight * (vector[i] - windows[index][i]) ** 2, 0) / weightSum)
+    return acc + Math.max(0, 1 - distance / 0.38) / 2
+  }, 0)
+}
+
+// One bounded comparison set per refill. A track can be close to one of the
+// listener's favourite styles without being close to their average sound.
+export function flowAcoustics(features: ReadonlyMap<string, RecommendationContext['features'][number]>,
+  votes: Iterable<readonly [string, number]>) {
+  const refs: { key: string; windows: number[][]; vote: number }[] = []
+  const taken = new Set<string>()
+  let positives = 0, negatives = 0
+  for (const [key, vote] of votes) {
+    if (!Number.isFinite(vote) || Math.abs(vote) < .04 || taken.has(key)
+      || (vote > 0 ? positives : negatives) >= 10) continue
+    const windows = sonaraWindows(features.get(key))
+    if (!windows) continue
+    taken.add(key)
+    refs.push({ key, windows, vote })
+    if (vote > 0) positives++
+    else negatives++
+    if (positives >= 10 && negatives >= 10) break
+  }
+  const scores = new Map<string, number | null>()
+  function measure(key: string) {
+    if (!refs.length) return null
+    if (scores.has(key)) return scores.get(key)!
+    const candidate = sonaraWindows(features.get(key))
+    if (!candidate) { scores.set(key, null); return null }
+    let positive = 0, negative = 0, support = 0
+    for (const ref of refs) {
+      if (ref.key === key) continue
+      // Require actual proximity. One matching style is sufficient and a
+      // second independent recording can corroborate it without swamping it.
+      const evidence = Math.max(0, audioSimilarity(candidate, ref.windows) - .37) * ref.vote
+      support = Math.max(support, Math.min(positive, evidence))
+      positive = Math.max(positive, evidence)
+      negative = Math.min(negative, evidence)
+    }
+    const value = Math.max(-.8, Math.min(.9, (positive + support * .25 + negative) * 2.2))
+    scores.set(key, value)
+    return value
+  }
+  const score = (key: string) => measure(key) ?? 0
+  // An unheard online song is not an acoustic match. A known neighbouring
+  // seed is weaker evidence and is reported separately from a direct score.
+  return Object.assign(score, {
+    viaSeeds(key: string, seeds: readonly string[]) {
+      if (!refs.length || !seeds.length || measure(key) !== null) return 0
+      let sum = 0, count = 0
+      for (const seed of seeds.slice(0, 4)) {
+        const value = measure(seed)
+        if (value !== null) { sum += value; count++ }
+      }
+      return count ? sum / count * .4 : 0
+    },
+  })
+}
+
 export function acousticAffinity(candidateKey: string, profile: TasteProfile): number | null {
   const candidate = sonaraWindows(profile.features.get(candidateKey))
   if (!candidate) return null
   let sum = 0, total = 0
-  const weightSum = SONARA_WEIGHTS.reduce((acc, weight) => acc + weight, 0)
   for (const seed of profile.tracks) {
     if (seed.track.trackKey === candidateKey) continue
     const windows = sonaraWindows(profile.features.get(seed.track.trackKey))
     if (!windows) continue
-    const similarity = candidate.reduce((acc, vector, index) => {
-      const distance = Math.sqrt(SONARA_WEIGHTS.reduce((value, weight, i) => value + weight * (vector[i] - windows[index][i]) ** 2, 0) / weightSum)
-      return acc + Math.max(0, 1 - distance / 0.38) / 2
-    }, 0)
+    const similarity = audioSimilarity(candidate, windows)
     const weight = seed.weight * seed.confidence
     sum += similarity * weight; total += weight
   }
@@ -494,11 +548,6 @@ function metadataLanguage(title: string, tags: readonly string[], profile: Taste
   // Related tracks do not necessarily share their seed's language. Keep Latin-
   // script titles unknown until lyrics or another direct signal classify them.
   return null
-}
-
-export function favoriteGenre(profile: TasteProfile): { key: string; label: string } | null {
-  const key = Object.keys(profile.genres).sort((left, right) => profile.genres[right] - profile.genres[left])[0]
-  return key ? { key, label: profile.genreLabels?.[key] ?? key } : null
 }
 
 function interleaveLanguages(ordered: FeedCandidate[], profile: TasteProfile): FeedCandidate[] {

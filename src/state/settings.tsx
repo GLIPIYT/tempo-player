@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { defaultLayout, normalizeLayout, type Layout } from '../features/arrangement/model'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ActiveTheme } from '../types/theme'
 import { DEFAULT_EQUALIZER_SETTINGS, normalizeEqualizer, type EqualizerSettings } from '../audio/equalizer'
 
@@ -100,7 +101,21 @@ export interface AppSettings {
     snowfall: boolean
     snowOpacityPct: number
   }
+  arrangement: Layout
+  disc: {
+    enabled: boolean
+    ring: boolean
+    style: Exclude<VisualizerStyle, 'off'>
+    height: number
+    smoothing: number
+    theme: boolean
+    gradient: boolean
+    first: string
+    second: string
+  }
   player: {
+    mode: 'horizontal' | 'floating' | 'vertical'
+    width: number
     waveform: boolean
     cacheWaveforms: boolean
     companionEnabled: boolean
@@ -122,6 +137,18 @@ export interface AppSettings {
     autoShowDurationMs: number
     /** Keep the pill on screen instead of parking it above the top edge. */
     alwaysShowButton: boolean
+    miniLyricsEnabled: boolean
+    miniLyricsPosition: number
+    miniLyricsSize: number
+    miniLyricsOpacity: number
+    miniLyricsTextColor: string
+    miniLyricsGlow: number
+    miniLyricsMotion: LyricMotionStyle
+    miniLyricsFillEnabled: boolean
+    miniLyricsFillMode: LyricTextFillMode
+    miniLyricsFillColorMode: LyricProgressColorMode
+    miniLyricsFillColor: string
+    miniLyricsFillOpacity: number
     /** Head the card with "Now playing" for the first half of an automatic peek. */
     showNowPlaying: boolean
   }
@@ -147,6 +174,9 @@ export interface AppSettings {
      */
     cacheBeforePlay: boolean
     recommendationPreviewAnalysis: boolean
+    mixSoundCloudIntoFlow: boolean
+    flowMusicBrainz: boolean
+    flowLocalTracks: number
   }
   ytdlp: {
     /**
@@ -192,7 +222,9 @@ export const defaultSettings: AppSettings = {
   },
   font: { family: null, importedPath: null, sizePx: 13, uiScalePct: 100 },
   background: { path: null, dimPct: 45, blurPx: 0, snowfall: false, snowOpacityPct: 55 },
-  player: { waveform: false, cacheWaveforms: false, companionEnabled: false, barStyle: 'classic' },
+  arrangement: defaultLayout,
+  disc: { enabled: false, ring: true, style: 'bars', height: 65, smoothing: 54, theme: true, gradient: true, first: '#f69078', second: '#a892ff' },
+  player: { mode: 'horizontal', width: 314, waveform: false, cacheWaveforms: false, companionEnabled: false, barStyle: 'classic' },
   sidebar: { grouped: true },
   // off by default: an always-on-top window appearing unprompted after an
   // update is worse than a feature nobody notices
@@ -201,13 +233,25 @@ export const defaultSettings: AppSettings = {
     autoShowOnTrackChange: true,
     autoShowDurationMs: 3000,
     alwaysShowButton: false,
+    miniLyricsEnabled: false,
+    miniLyricsPosition: 1,
+    miniLyricsSize: 23,
+    miniLyricsOpacity: 95,
+    miniLyricsTextColor: '#ffffff',
+    miniLyricsGlow: 65,
+    miniLyricsMotion: 'smooth',
+    miniLyricsFillEnabled: false,
+    miniLyricsFillMode: 'continuous',
+    miniLyricsFillColorMode: 'custom',
+    miniLyricsFillColor: '#50e6cf',
+    miniLyricsFillOpacity: 100,
     showNowPlaying: true,
   },
   system: { autostart: false, closeToTray: false },
   audio: { normalize: false, crossfadeSec: 0, equalizer: DEFAULT_EQUALIZER_SETTINGS },
   // off by default: streaming starts immediately, which is what most people
   // expect from a search result
-  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false },
+  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: true },
   // Empty by default: most people already have yt-dlp on PATH, and asking for
   // a path before anything works would be a poor first impression.
   ytdlp: { path: '' },
@@ -240,10 +284,10 @@ function clampLyricNumber(value: unknown, min: number, max: number, step: number
   return Math.round((clamped - min) / step) * step + min
 }
 
-function normalizeLyricColor(value: unknown): string {
-  if (typeof value !== 'string') return defaultSettings.lyrics.progressColor
+function normalizeLyricColor(value: unknown, fallback = defaultSettings.lyrics.progressColor): string {
+  if (typeof value !== 'string') return fallback
   const hex = value.trim().match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
-  if (!hex) return defaultSettings.lyrics.progressColor
+  if (!hex) return fallback
   const expanded = hex.length === 3 ? [...hex].map(char => char + char).join('') : hex
   return `#${expanded.toLowerCase()}`
 }
@@ -344,6 +388,52 @@ type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? Partial<T[K]> : T
 
 type SettingsPatch = Omit<DeepPartial<AppSettings>, 'theme'> & { theme?: ActiveTheme }
 
+export function normalizeDisc(value: Partial<AppSettings['disc']>): AppSettings['disc'] {
+  const base = defaultSettings.disc
+  const color = (hex: unknown, fallback: string) => typeof hex === 'string' && /^#[\da-f]{6}$/i.test(hex) ? hex : fallback
+  return {
+    enabled: value.enabled === true,
+    ring: value.ring !== false,
+    style: value.style === 'wave' || value.style === 'line' ? value.style : 'bars',
+    height: clampInt(value.height, [5, 100], base.height),
+    smoothing: clampInt(value.smoothing, [0, 100], base.smoothing),
+    theme: value.theme !== false,
+    gradient: value.gradient !== false,
+    first: color(value.first, base.first),
+    second: color(value.second, base.second),
+  }
+}
+
+function normalizeMini(value: AppSettings['miniPlayer']): AppSettings['miniPlayer'] {
+  const base = defaultSettings.miniPlayer
+  return {
+    ...value,
+    miniLyricsEnabled: value.miniLyricsEnabled === true,
+    miniLyricsPosition: clampInt(value.miniLyricsPosition, [0, 8], base.miniLyricsPosition),
+    miniLyricsSize: clampInt(value.miniLyricsSize, [14, 36], base.miniLyricsSize),
+    miniLyricsOpacity: clampInt(value.miniLyricsOpacity, [0, 100], base.miniLyricsOpacity),
+    miniLyricsTextColor: normalizeLyricColor(value.miniLyricsTextColor, base.miniLyricsTextColor),
+    miniLyricsGlow: clampInt(value.miniLyricsGlow, [0, 100], base.miniLyricsGlow),
+    miniLyricsMotion: value.miniLyricsMotion === 'accelerated' ? 'accelerated' : 'smooth',
+    miniLyricsFillEnabled: value.miniLyricsFillEnabled === true,
+    miniLyricsFillMode: value.miniLyricsFillMode === 'words' ? 'words' : 'continuous',
+    miniLyricsFillColorMode: value.miniLyricsFillColorMode === 'theme' ? 'theme' : 'custom',
+    miniLyricsFillColor: normalizeLyricColor(value.miniLyricsFillColor, base.miniLyricsFillColor),
+    miniLyricsFillOpacity: clampInt(value.miniLyricsFillOpacity, [5, 100], base.miniLyricsFillOpacity),
+    autoShowDurationMs: clampMiniShowMs(value.autoShowDurationMs),
+  }
+}
+
+function normalizePlayer(value: AppSettings['player']): AppSettings['player'] {
+  return {
+    ...value,
+    mode: value.mode === 'vertical' || value.mode === 'floating' ? value.mode : 'horizontal',
+    width: clampInt(value.width, [254, 460], defaultSettings.player.width),
+    cacheWaveforms: value.cacheWaveforms === true,
+    companionEnabled: value.companionEnabled === true,
+  }
+}
+
 function normalizeBackground(background: AppSettings['background']): AppSettings['background'] {
   const opacity = background.snowOpacityPct
   return {
@@ -389,20 +479,11 @@ export function loadSettings(): AppSettings {
       lyrics: normalizeLyrics(parsed.lyrics ?? {}),
       font: { ...defaultSettings.font, ...parsed.font },
       background: normalizeBackground({ ...defaultSettings.background, ...parsed.background }),
-      player: {
-        ...defaultSettings.player,
-        ...parsed.player,
-        cacheWaveforms: parsed.player?.cacheWaveforms === true,
-        companionEnabled: parsed.player?.companionEnabled === true,
-      },
+      arrangement: normalizeLayout(parsed.arrangement),
+      disc: normalizeDisc(parsed.disc ?? {}),
+      player: normalizePlayer({ ...defaultSettings.player, ...parsed.player }),
       sidebar: { ...defaultSettings.sidebar, ...parsed.sidebar },
-      miniPlayer: {
-        ...defaultSettings.miniPlayer,
-        ...parsed.miniPlayer,
-        autoShowDurationMs: clampMiniShowMs(
-          parsed.miniPlayer?.autoShowDurationMs ?? defaultSettings.miniPlayer.autoShowDurationMs,
-        ),
-      },
+      miniPlayer: normalizeMini({ ...defaultSettings.miniPlayer, ...parsed.miniPlayer }),
       system: { ...defaultSettings.system, ...parsed.system },
       audio: {
         ...defaultSettings.audio,
@@ -412,6 +493,9 @@ export function loadSettings(): AppSettings {
       soundcloud: {
         cacheBeforePlay: parsed.soundcloud?.cacheBeforePlay ?? defaultSettings.soundcloud.cacheBeforePlay,
         recommendationPreviewAnalysis: parsed.soundcloud?.recommendationPreviewAnalysis === true,
+        mixSoundCloudIntoFlow: parsed.soundcloud?.mixSoundCloudIntoFlow !== false,
+        flowMusicBrainz: parsed.soundcloud?.flowMusicBrainz !== false,
+        flowLocalTracks: clampInt(parsed.soundcloud?.flowLocalTracks, [0, 10], 2),
       },
       ytdlp: { ...defaultSettings.ytdlp, ...parsed.ytdlp },
       visualizer: clampVisualizer(parsed.visualizer ?? {}),
@@ -436,10 +520,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(loadSettings)
   const previousPreviewSetting = useRef(settings.soundcloud.recommendationPreviewAnalysis)
 
-  useEffect(() => {
-    // Kept in step with the state so the non-React readers above never see a
-    // stale value.
+  // Restore saved opt-outs before a child starts any background lookups.
+  useLayoutEffect(() => {
     currentSettings = settings
+  }, [settings])
+
+  useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
     } catch {
@@ -466,15 +552,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       lyrics: normalizeLyrics({ ...prev.lyrics, ...patch.lyrics }),
       font: { ...prev.font, ...patch.font },
       background: patch.background ? normalizeBackground({ ...prev.background, ...patch.background }) : prev.background,
-      player: { ...prev.player, ...patch.player },
+      arrangement: patch.arrangement ? normalizeLayout({ ...prev.arrangement, ...patch.arrangement }) : prev.arrangement,
+      disc: patch.disc ? normalizeDisc({ ...prev.disc, ...patch.disc }) : prev.disc,
+      player: patch.player ? normalizePlayer({ ...prev.player, ...patch.player }) : prev.player,
       sidebar: { ...prev.sidebar, ...patch.sidebar },
-      miniPlayer: {
-        ...prev.miniPlayer,
-        ...patch.miniPlayer,
-        autoShowDurationMs: clampMiniShowMs(
-          patch.miniPlayer?.autoShowDurationMs ?? prev.miniPlayer.autoShowDurationMs,
-        ),
-      },
+      miniPlayer: patch.miniPlayer ? normalizeMini({ ...prev.miniPlayer, ...patch.miniPlayer }) : prev.miniPlayer,
       system: { ...prev.system, ...patch.system },
       audio: {
         ...prev.audio,

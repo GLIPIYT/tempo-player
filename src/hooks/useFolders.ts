@@ -55,8 +55,8 @@ export function useFolders(): FoldersApi {
     try {
       const path = await open({ directory: true })
       if (typeof path === 'string') {
-        await api.addLibraryFolder(path)
-        await api.rescanLibrary()
+        const folder = await api.addLibraryFolder(path)
+        await api.rescanFolder(folder.id)
       }
       const list = await api.listLibraryFolders()
       setFolders(list)

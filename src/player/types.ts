@@ -31,6 +31,7 @@ export interface PlayerApi {
   /** True while a track is still being fetched and cannot start yet. */
   preparing: boolean
   playTracks(tracks: UnifiedTrack[], startIndex?: number, playlistId?: number): void
+  playQueueIndex(index: number): void
   updateTrackMetadata(track: Track): void
   toggle(): void
   next(): void

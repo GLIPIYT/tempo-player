@@ -10,6 +10,7 @@ import { getNativePlayerController, isNativePlayback } from '../../player/native
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import Cover from '../../components/common/Cover'
+import VinylSpectrum from '../../components/player/VinylSpectrum'
 import LyricsVisualizer from '../../components/player/LyricsVisualizer'
 import ArtistLinks from '../../components/common/ArtistLinks'
 import { fmtTime } from '../../utils/format'
@@ -268,6 +269,29 @@ function PlainView({ text, capitalize }: { text: string; capitalize: boolean }) 
   return <div className="lyr-plain">{capitalize ? capitalizeLyricLines(text) : text}</div>
 }
 
+function ManualLyricsField({ value, label, clearLabel, onFocus, onChange }: {
+  value: string
+  label: string
+  clearLabel: string
+  onFocus: () => void
+  onChange: (value: string) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <div className="lyr-manual-field">
+      <input ref={input} className="lyr-manual-input" value={value}
+        onFocus={onFocus} onChange={event => onChange(event.target.value)}
+        placeholder={label} aria-label={label} />
+      {value && (
+        <button type="button" className="lyr-manual-clear" aria-label={clearLabel} title={clearLabel}
+          onClick={() => { onChange(''); input.current?.focus() }}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function LoadingMark() {
   return (
     <div className="lyr-loading" aria-hidden="true">
@@ -483,6 +507,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
   /** the terms the last manual search actually used, for the pinned row's provenance */
   const [searchedAs, setSearchedAs] = useState<{ artist: string; title: string } | null>(null)
   const { settings } = useSettings()
+  const vinyl = settings.disc.enabled && !!track
 
   useEffect(() => {
     if (editingLyrics) return () => clearTemporaryPlaybackRate?.()
@@ -853,10 +878,10 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
         : pinned && sameExactPin(candidate, pinned) ? activeOverrideDocument(pinned) : null
       const sourceArtist = overlayCandidate.isEditedVersion
         ? overlayCandidate.savedSourceArtist || tr.artists[0] || null
-        : overlayCandidate.savedSourceArtist ?? searchedAs?.artist ?? tr.artists[0] ?? null
+        : overlayCandidate.savedSourceArtist ?? (candidate.artistName?.trim() || null) ?? searchedAs?.artist ?? tr.artists[0] ?? null
       const sourceTitle = overlayCandidate.isEditedVersion
         ? overlayCandidate.savedSourceTitle || tr.title
-        : overlayCandidate.savedSourceTitle ?? searchedAs?.title ?? tr.title
+        : overlayCandidate.savedSourceTitle ?? (candidate.trackName?.trim() || null) ?? searchedAs?.title ?? tr.title
       try {
         await api.setLyricsOverride({
           trackId: tr.dbId,
@@ -950,7 +975,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
     async (artist: string, title: string) => {
       const a = artist.trim()
       const tt = title.trim()
-      if (!a || !tt) return
+      if (!tt) return
       const request = ++candidateRequest.current
       const searchTrackKey = trackKey
       setSearching(true)
@@ -965,7 +990,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
           : searchTrack ? EmbeddedTagsLyricsProvider.getLyrics(searchTrack).catch(() => null) : Promise.resolve(null)
         const [savedLocalLyrics, out] = await Promise.all([
           savedLocalLyricsRequest,
-          fetchOnlineLyricsCandidates(a, tt, searchTrack, { forceRefresh: true }),
+          fetchOnlineLyricsCandidates(a, tt, a ? searchTrack : undefined, { forceRefresh: true }),
         ])
         if (currentTrackKey.current !== searchTrackKey || request !== candidateRequest.current) return
         setCandidatesTrackKey(searchTrackKey)
@@ -1031,8 +1056,7 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
       provider: source?.provider ?? pinned?.provider ?? 'manual',
       artist: source?.artistName?.trim()
         || (source?.provider === pinned?.provider ? pinned?.sourceArtist : null)
-        || searchedAs?.artist
-        || track?.artists[0]
+        || (searchedAs ? searchedAs.artist : track?.artists[0])
         || '',
       title: source?.trackName?.trim()
         || (source?.provider === pinned?.provider ? pinned?.sourceTitle : null)
@@ -1127,27 +1151,25 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
   const manualForm = (
     <div className="lyr-manual">
       <div className="lyr-manual-row">
-        <input
-          className="lyr-manual-input"
+        <ManualLyricsField
           value={manualSearch.artist}
+          label={t('Artist')}
+          clearLabel={t('Clear artist')}
           onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
-          onChange={(e) => dispatchManualSearch({ type: 'artistChanged', value: e.target.value })}
-          placeholder={t('Artist')}
-          aria-label={t('Artist')}
+          onChange={value => dispatchManualSearch({ type: 'artistChanged', value })}
         />
-        <input
-          className="lyr-manual-input"
+        <ManualLyricsField
           value={manualSearch.title}
+          label={t('Title')}
+          clearLabel={t('Clear title')}
           onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
-          onChange={(e) => dispatchManualSearch({ type: 'titleChanged', value: e.target.value })}
-          placeholder={t('Title')}
-          aria-label={t('Title')}
+          onChange={value => dispatchManualSearch({ type: 'titleChanged', value })}
         />
       </div>
       <button
         className="lyr-manual-btn"
         onClick={() => void handleManualSearch(manualSearch.artist, manualSearch.title)}
-        disabled={searching || !manualSearch.artist.trim() || !manualSearch.title.trim()}
+        disabled={searching || !manualSearch.title.trim()}
       >
         <Search size={14} />
         {searching ? t('Searching…') : t('Search')}
@@ -1166,14 +1188,15 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
       </button>
       <div className={`lyr-body${sideCollapsed ? ' is-player-hidden' : ''}${resizingSide ? ' is-resizing' : ''}`} ref={bodyRef} style={{ '--lyr-side-ratio': sideCollapsed ? 0 : sideWidth / 100, '--lyr-divider-width': sideCollapsed ? '0px' : '24px' } as CSSProperties}>
         <aside className="lyr-side" id="lyrics-player-pane">
-          <div className="lyr-cover-shell">
-            <button type="button" className="lyr-cover lyr-cover-button" onClick={onArtwork} disabled={!track} aria-label={t('View artwork')}>
+          <div className={vinyl ? 'lyr-cover-shell is-vinyl' : 'lyr-cover-shell'}>
+            {vinyl && settings.disc.ring && !sideCollapsed && <VinylSpectrum />}
+            <button type="button" className="lyr-cover lyr-cover-button" data-playing={isPlaying} onClick={onArtwork} disabled={!track} aria-label={t('View artwork')}>
               <Cover path={track?.coverPath} youtubeVideoId={track?.source === 'youtube' ? track.sourceId : undefined}
                 preferOriginal={track?.source === 'youtube'} loading="eager" label={track?.title ?? '?'} size={260} />
             </button>
-            {settings.player.companionEnabled ? (
+            {settings.player.companionEnabled && (
               <img className="lyr-companion" src={dancingCat} alt="" aria-hidden="true" draggable={false} />
-            ) : null}
+            )}
           </div>
           <h2 className="lyr-title">{track ? <button type="button" className="lyr-title-button" onClick={onTrackDetails}>{track.title}</button> : t('Nothing playing')}</h2>
           <p className="lyr-artists">{track ? <ArtistLinks track={track} onNavigate={onClose} /> : t('Unknown artist')}</p>

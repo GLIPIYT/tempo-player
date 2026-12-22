@@ -3,7 +3,7 @@ import { likesStore } from '../utils/likesStore'
 import type { Track, UnifiedTrack } from '../types/models'
 
 interface LikesApi {
-  isLiked: (trackId: number) => boolean
+  isLiked: (trackId: number, sourceTrack?: Track | UnifiedTrack) => boolean
   toggle: (trackId: number, sourceTrack?: Track | UnifiedTrack) => void
 }
 

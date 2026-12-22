@@ -54,13 +54,13 @@ export function ScPlaylistCard({ playlist, editorial = false, onPlay }: { playli
     ]
     if (playlist.permalinkUrl) {
       items.push({
-        id: 'open',
+        id: 'external',
         label: t('Open on SoundCloud'),
         icon: <ExternalLink size={13} />,
         onSelect: () => void openExternalUrl(playlist.permalinkUrl ?? '').catch(() => toast.show(t('Could not open external link'), 'error')),
       })
     }
-    openContextMenu({ x: e.clientX, y: e.clientY, title: playlist.title, items })
+    openContextMenu({ target: playlist.isAlbum?'album':'playlist', x: e.clientX, y: e.clientY, title: playlist.title, items })
   }
 
   const open = () => navigate({ name: 'sc-playlist', id: playlist.id })
@@ -81,7 +81,7 @@ export function ScPlaylistCard({ playlist, editorial = false, onPlay }: { playli
     >
       <span className="sc-card-art">
         <CacheBadge kind="playlist" scId={playlist.id}>
-          <ScArtwork url={playlist.artworkUrl} title={playlist.title} />
+          <ScArtwork url={playlist.artworkUrl} title={playlist.title} loading="lazy" />
         </CacheBadge>
       </span>
       <span className="card-title">{playlist.title}</span>
@@ -129,13 +129,13 @@ export function ScArtistRow({ artist }: { artist: ScArtist }) {
     ]
     if (artist.permalinkUrl) {
       items.push({
-        id: 'open',
+        id: 'external',
         label: t('Open on SoundCloud'),
         icon: <ExternalLink size={13} />,
         onSelect: () => void openExternalUrl(artist.permalinkUrl ?? '').catch(() => toast.show(t('Could not open external link'), 'error')),
       })
     }
-    openContextMenu({ x: e.clientX, y: e.clientY, title: artist.username, items })
+    openContextMenu({ target: 'artist', x: e.clientX, y: e.clientY, title: artist.username, items })
   }
 
   return (
@@ -147,7 +147,7 @@ export function ScArtistRow({ artist }: { artist: ScArtist }) {
     >
       <span className="arow-art">
         <CacheBadge kind="artist" scId={artist.id}>
-          <ScArtwork url={artist.avatarUrl} title={artist.username} />
+          <ScArtwork url={artist.avatarUrl} title={artist.username} loading="lazy" />
         </CacheBadge>
       </span>
       <span className="arow-name">

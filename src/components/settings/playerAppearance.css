@@ -1,0 +1,49 @@
+.mini-places {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.mini-places button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 24px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.mini-places button:hover {
+  background: var(--surface-hover);
+}
+.mini-places button i {
+  width: 15px;
+  height: 4px;
+  background: var(--text-muted);
+  border-radius: 3px;
+  opacity: 0.5;
+}
+.mini-places [aria-pressed='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mini-places [aria-pressed='true'] i {
+  background: var(--accent-strong);
+  opacity: 1;
+  width: 24px;
+}
+.disc-palette {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.disc-palette i {
+  width: 60px;
+  height: 5px;
+  border-radius: 3px;
+}
+.player-mode-select {
+  flex-wrap: wrap;
+}

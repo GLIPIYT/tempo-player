@@ -65,6 +65,18 @@ pub async fn get_custom_mix_candidates(state: State<'_, AppState>) -> Result<Vec
 }
 
 #[tauri::command]
+pub async fn get_flow_matches(
+    state: State<'_, AppState>,
+    titles: Vec<String>,
+    soundcloud_ids: Vec<String>,
+) -> Result<Vec<Track>, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.get_flow_matches(&titles, &soundcloud_ids))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn get_home_page_data(state: State<'_, AppState>) -> Result<crate::models::HomePageData, String> {
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || db.get_home_page_data()).await.map_err(|error| error.to_string())?
@@ -169,16 +181,23 @@ fn scan_folder_blocking(
     root: &str,
     force: bool,
 ) -> Result<ScanSummary, String> {
+    static SCAN_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _scan_guard = SCAN_LOCK.get_or_init(|| Mutex::new(())).lock().map_err(|_| "library scan lock poisoned".to_string())?;
+    if !Path::new(root).is_dir() || !db.list_library_folders()?.iter()
+        .any(|folder| folder.id == folder_id && folder.path == root) {
+        return Err("library folder unavailable".into());
+    }
     let started = Instant::now();
     emit_progress(app, ScanPhase::Started, 0, 0, 0, 0, 0, 0, None);
 
     let known: HashMap<String, crate::models::FileStamp> = if force {
         HashMap::new()
     } else {
-        db.list_file_stamps()?
-            .into_iter()
-            .filter(|(p, _)| is_under(p, root))
-            .collect()
+        // A replacement file may intentionally live outside its original
+        // folder. It cannot be considered missing by this directory walk.
+        let mut stamps = db.list_file_stamps(folder_id)?;
+        stamps.retain(|path, _| is_under(path, root));
+        stamps
     };
 
     let last_emit = Arc::new(AtomicU64::new(now_millis()));
@@ -217,7 +236,9 @@ fn scan_folder_blocking(
 
     let (added, updated) = db.upsert_scanned_tracks(&outcome.new, &outcome.updated)?;
     let removed_count = db.delete_tracks_by_paths(&outcome.removed)?;
-    crate::library_identity::request_background_refresh();
+    if added + updated + removed_count > 0 {
+        crate::library_identity::request_background_refresh();
+    }
 
     let summary = ScanSummary {
         scanned_files: outcome.scanned_files,
@@ -795,6 +816,68 @@ pub fn get_track_metadata_editor_state(
 }
 
 #[tauri::command]
+pub async fn replace_local_track_audio(
+    state: State<'_, AppState>,
+    track_id: i64,
+    source_path: String,
+) -> Result<Track, String> {
+    let db = state.db.clone();
+    let covers = state.covers_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        import_replacement(&db, &covers, track_id, Path::new(&source_path))
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn import_replacement(db: &Db, covers: &Path, track_id: i64, source: &Path) -> Result<Track, String> {
+    let target = db.metadata_edit_target(track_id, None, None)?;
+    let (old, _) = checked_local_track_path(&target)?;
+    let original = Path::new(&target.track.path);
+    let parent = original.parent().ok_or("Track folder is unavailable")?;
+    let selected = source.canonicalize().map_err(|e| format!("Could not open selected audio: {e}"))?;
+    if selected == old {
+        return Err("Choose a different audio file".into());
+    }
+    if !selected.is_file() || !scanner::has_audio_extension(&selected) {
+        return Err("Choose a supported audio file".into());
+    }
+    let ext = selected.extension().and_then(|v| v.to_str()).ok_or("Invalid audio extension")?;
+    let mut input = std::fs::File::open(&selected).map_err(|e| format!("Could not open selected audio: {e}"))?;
+    // Use a short name independent of the previous copy, even on repeated replacements.
+    let mut suffix = 0u32;
+    let (destination, mut output) = loop {
+        let candidate = parent.join(format!("tempo-replacement-{track_id}-{suffix}.{ext}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
+            Err(error) => return Err(format!("Could not create replacement audio: {error}")),
+        }
+    };
+    let imported = (|| {
+        std::io::copy(&mut input, &mut output).map_err(|e| format!("Could not copy replacement audio: {e}"))?;
+        output.sync_all().map_err(|e| format!("Could not save replacement audio: {e}"))?;
+        drop(output);
+        let parsed = metadata::read_metadata(&destination, covers)
+            .map_err(|e| format!("Could not read replacement audio: {e}"))?;
+        let duration = parsed.duration_sec.filter(|d| d.is_finite() && *d > 0.0)
+            .ok_or("The selected file has no readable duration")?;
+        let stamp = metadata::precise_file_stamp(&destination)?;
+        db.replace_local_track_audio(
+            track_id, &target.track.path, &destination.to_string_lossy(),
+            i64::try_from(stamp.0).map_err(|_| "Replacement file is too large")?,
+            i64::try_from(stamp.1).map_err(|_| "Replacement timestamp is out of range")?,
+            Some(duration),
+        )
+    })();
+    if let Err(error) = imported {
+        let _ = std::fs::remove_file(&destination);
+        return Err(error);
+    }
+    crate::library_identity::notify_after_relink();
+    db.get_tracks_by_ids(&[track_id])?.into_iter().next()
+        .ok_or_else(|| "Replaced track could not be reloaded".into())
+}
+
+#[tauri::command]
 pub fn get_library_cover(
     state: State<'_, AppState>,
     kind: LibraryElementKind,
@@ -1038,6 +1121,44 @@ pub fn startup_rescan(app: AppHandle) {
         return;
     }
     let _ = scan_folders_sequential(&state.db, &state.covers_dir, &app, false);
+}
+
+/// Count directory entries without opening audio files. Each root has its own
+/// baseline so an unplugged drive cannot stall imports from the other folders.
+pub fn start_periodic_rescan(app: AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let mut previous = HashMap::<i64, usize>::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(300));
+            let Ok(folders) = state.db.list_library_folders() else { continue };
+            previous.retain(|id, _| folders.iter().any(|folder| folder.id == *id));
+            for folder in folders.into_iter().filter(|folder| folder.enabled) {
+                let Some(count) = audio_file_count(Path::new(&folder.path)) else { continue };
+                let expected = previous.get(&folder.id).copied()
+                    .or_else(|| folder.track_count.and_then(|n| usize::try_from(n).ok()));
+                if expected == Some(count) {
+                    previous.insert(folder.id, count);
+                    continue;
+                }
+                if scan_folder_blocking(&state.db, &state.covers_dir, &app, folder.id, &folder.path, false).is_ok() {
+                    previous.insert(folder.id, count);
+                }
+            }
+        }
+    });
+}
+
+fn audio_file_count(root: &Path) -> Option<usize> {
+    if !root.is_dir() { return None; }
+    let mut count = 0;
+    for entry in walkdir::WalkDir::new(root).follow_links(false) {
+        let entry = entry.ok()?;
+        if entry.file_type().is_file() && scanner::has_audio_extension(entry.path()) {
+            count += 1;
+        }
+    }
+    Some(count)
 }
 
 fn recover_pending_metadata_edits(db: &Db) -> Result<(), String> {
@@ -1504,6 +1625,11 @@ pub fn set_taskbar_progress(
 }
 
 #[tauri::command]
+pub async fn sc_popular_tracks(query: String) -> Result<Vec<crate::soundcloud::ScTrack>, String> {
+    crate::soundcloud::popular_tracks(&query).await
+}
+
+#[tauri::command]
 pub async fn sc_search_tracks(query: String, limit: u32, offset: u32) -> Result<Vec<crate::soundcloud::ScTrack>, String> {
     crate::soundcloud::search_tracks(&query, limit, offset).await
 }
@@ -1839,7 +1965,7 @@ fn file_sc_track_for_library(
         &track.title,
         &track.artist,
         track.duration_ms,
-        track.artwork_url.as_deref(),
+        track.cover_url(),
     )?;
     let artist_name = track.artist.trim();
     let artist_id = match artist_override {
@@ -2377,7 +2503,7 @@ pub async fn sc_upsert_track(
         &track.title,
         &track.artist,
         track.duration_ms,
-        track.artwork_url.as_deref(),
+        track.cover_url(),
     )?;
     if let Some(cached_path) = crate::soundcloud_store::existing_cached_file(
         &state.db,
@@ -2439,6 +2565,40 @@ pub fn unlike_track(state: State<'_, AppState>, track_id: i64) -> Result<(), Str
 #[tauri::command]
 pub fn list_liked_track_ids(state: State<'_, AppState>) -> Result<Vec<i64>, String> {
     state.db.list_liked_track_ids()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowLike {
+    id: i64,
+    source: String,
+    external_id: Option<String>,
+    title: String,
+    artist_name: Option<String>,
+    genre: Option<String>,
+    duration_sec: Option<f64>,
+}
+
+// Fetch only missing likes. A home snapshot intentionally has just one
+// shelf's worth, and loading entire playlists also brings in paths and art.
+#[tauri::command]
+pub async fn flow_like_details(state: State<'_, AppState>, ids: Vec<i64>) -> Result<Vec<FlowLike>, String> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    if ids.len() > 400 { return Err("Too many track IDs".into()); }
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.with_conn(|conn| {
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT t.id, t.source, t.external_id, t.title, COALESCE(a.name, t.artist_name), t.genre, t.duration_sec
+             FROM tracks t LEFT JOIN artists a ON a.id = t.artist_id
+             WHERE t.id IN ({placeholders})"
+        )).map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids), |row| Ok(FlowLike {
+            id: row.get(0)?, source: row.get(1)?, external_id: row.get(2)?, title: row.get(3)?,
+            artist_name: row.get(4)?, genre: row.get(5)?, duration_sec: row.get(6)?,
+        })).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    })).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

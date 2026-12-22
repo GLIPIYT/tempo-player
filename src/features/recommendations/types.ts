@@ -130,6 +130,8 @@ export interface RecommendationProviderPage {
   data: Record<string, unknown>
 }
 export interface RecommendationContext {
+  /** Track key, artist and title only. Excludes the automatic Likes list. */
+  flowPlaylists?: [string, string, string][][]
   explicitActions?: ExplicitAction[]
   tasteDays?: { trackKey: string; day: number; weight: number; at: number }[]
   /** Runtime resolved canonical identities, including targeted DB resolutions. */

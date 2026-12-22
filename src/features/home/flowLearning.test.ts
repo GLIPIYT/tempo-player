@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Track } from '../../types/models'
+import type { ListeningEvent, RecommendationContext } from '../recommendations/types'
+import { DAY, listeningSignal, skipStreaks } from '../recommendations/listeningSignals'
+import { getFlowTaste, learnFlowListening, prepareFlowPlaylists, resetFlowListening } from './flowFeedback'
+import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
+import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
+import { flowVote } from './flowTaste'
+
+const now = new Date(2026, 11, 22, 17).getTime()
+const minute = 60_000
+let generation = 200
+function song(id: number, artistName = 'Artist ' + id, genre = '') {
+  return { id, title: 'Title ' + id, source: 'local', artistName, genre,
+    durationSec: 180, playCount: 0, skipCount: 0 } as Track
+}
+function play(track: Track, at: number, seconds = 180, extra: Partial<ListeningEvent> = {}): ListeningEvent {
+  const key = 'local:' + track.id
+  return {
+    id: key + '/' + at, revision: 1, generation, trackKey: key, startedAt: at, finished: true,
+    durationSec: 180, elapsedSec: seconds, coveredSec: seconds, startReason: 'queue', endReason: seconds >= 180 ? 'end' : 'next',
+    playbackRate: 1, track: { trackKey: key, title: track.title, source: 'local', sourceId: String(track.id),
+      dbId: track.id, artists: [track.artistName!], album: null, durationSec: 180,
+      coverPath: null, externalUrl: null, traits: { genre: track.genre } },
+    ...extra,
+  }
+}
+const first = song(1, 'First', 'rock')
+const ambient = song(2, 'Second', 'ambient')
+
+describe('Listening memory in My flow', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(now)
+    generation++
+    learnFlowListening([], await prepareFlowPlaylists([]), generation)
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('adapts related uploads within the session, then retires the shared seed signal', () => {
+    const seed = ['soundcloud:123']
+    const full = play(first, now - 7 * minute)
+    const skip = play(ambient, now - minute, 4)
+    for (const event of [full, skip]) event.track.provenance = { origin: 'home', seedIds: seed }
+    learnFlowListening([full])
+    expect(getFlowTaste().branchScore(seed)).toBeGreaterThan(0)
+    expect(getFlowTaste().branchScore(['soundcloud:999'])).toBe(0)
+    learnFlowListening([skip])
+    expect(getFlowTaste().branchScore(seed)).toBeLessThan(0)
+    vi.advanceTimersByTime(26 * minute)
+    expect(getFlowTaste().branchScore(seed)).toBe(0)
+    expect(getFlowTaste().isBlocked(ambient)).toBe(false)
+  })
+
+  it.each([[180, 4], [4, 8], [.5, 6]])('adapts discovery cadence to %s seconds heard', (time, interval) => {
+    const events = [first, ambient].map((song, i) => play(song, now - (i + 1) * 4 * minute, time))
+    for (const event of events) event.track.provenance = { origin: 'home', recommendationId: 'flow:' + event.id + ':discovery' }
+    learnFlowListening(events)
+    expect(getFlowTaste().discoveryInterval).toBe(interval)
+  })
+
+  it('lets the last few listens change direction and fades the session on idle', () => {
+    const rock = song(10, 'New', 'rock'), calm = song(11, 'Other', 'ambient')
+    learnFlowListening([play(first, now - 11 * minute)])
+    expect(getFlowTaste().contextScore(rock)).toBeGreaterThan(getFlowTaste().contextScore(calm))
+    learnFlowListening([play(ambient, now - 4 * minute), play(song(3, 'Third', 'ambient'), now - 7 * minute)])
+    const taste = getFlowTaste()
+    expect(taste.contextScore(calm)).toBeGreaterThan(taste.contextScore(rock))
+    expect(flowBase([], [rock, calm], new Set(), taste)[0]).toBe(calm)
+    const active = taste.contextScore(calm)
+    vi.advanceTimersByTime(30 * minute)
+    expect(taste.contextScore(calm)).toBeLessThan(active)
+    vi.advanceTimersByTime(8 * DAY)
+    expect(taste.contextScore(calm)).toBe(0)
+  })
+
+  it('does not count wheel taps, failures or seek-only events as taste evidence', () => {
+    expect(listeningSignal(play(first, now, .8))).toBe(0)
+    expect(listeningSignal(play(first, now, 3, { endReason: 'error' }))).toBe(0)
+    expect(listeningSignal(play(first, now, 7, { coveredSec: 7, endReason: 'end' }))).toBe(0)
+    expect(listeningSignal(play(first, now, 30, { finished: false }))).toBe(0)
+    expect(listeningSignal(play(first, now, 139))).toBeGreaterThan(0)
+  })
+
+  it('carries a session from a local song into SoundCloud choices without reusing the artist', () => {
+    const candidate = (id: string, genre: string): FlowCandidate => ({
+      track: { id, title: 'Title ' + id, artist: 'Band ' + id, genre, durationMs: 180000,
+        streamable: true, hasHls: true, hasProgressive: false, artworkUrl: null, artistAvatarUrl: null, permalinkUrl: null },
+      seeds: [], origins: [], affinity: 1, group: 'sc:' + id,
+    })
+    const page = [candidate('201', 'rock'), candidate('202', 'ambient')]
+    learnFlowListening([play(ambient, now - 4 * minute)])
+    const ranked = blendFlow([], [], page, new Set(), 0, 0, getFlowTaste())
+    expect(ranked[0].externalId).toBe('202')
+    learnFlowListening([play(ambient, now - minute, 5)])
+    expect(getFlowTaste().channelVote('local:2')).toBeLessThan(0)
+    expect(getFlowTaste().isBlocked(ambient)).toBe(false)
+  })
+
+  it('keeps a successful day in memory through a burst of unrelated skips', () => {
+    const skipped = Array.from({ length: 320 }, (_, i) => play(song(i + 10), now - (i + 1) * 5000, 3))
+    learnFlowListening([play(first, now - DAY), ...skipped])
+    expect(getFlowTaste().seedStrength(first)).toBeGreaterThan(0)
+  })
+
+  it('keeps one skip temporary even after several clicks in the same evening', () => {
+    const recent = [play(first, now - 3 * minute, 5), play(first, now - minute, 4)]
+    learnFlowListening(recent)
+    expect(getFlowTaste().contextScore(song(21, 'New', 'rock'))).toBeLessThan(0)
+    expect(getFlowTaste().seedStrength(first)).toBe(0)
+    const success = play(first, now - DAY)
+    learnFlowListening([success])
+    expect(getFlowTaste().seedStrength(first)).toBeGreaterThan(0)
+    learnFlowListening([play(first, now - 15 * minute)])
+    expect(getFlowTaste().seedStrength(first)).toBeGreaterThan(.3)
+  })
+
+  it('learns repeated skip days, forgives returns, and treats reuploads as one cooldown', () => {
+    const skips = [play(first, now - 2 * DAY, 5), play(first, now - DAY, 4), play(first, now - DAY - minute, 3)]
+    const group = () => 'same'
+    expect(skipStreaks(skips, group, now).get('same')?.days).toBe(2)
+    expect(skipStreaks(skips.slice(1), group, now).get('same')?.days).toBe(1)
+    expect(skipStreaks([...skips, play(ambient, now - minute)], group, now).get('same')?.days).toBe(0)
+    learnFlowListening(skips)
+    expect(getFlowTaste().seedStrength(first)).toBeLessThan(0)
+    expect(getFlowTaste().isBlocked(first)).toBe(false)
+    learnFlowListening([play(first, now - 6 * minute, 180, { startReason: 'manual' })])
+    expect(getFlowTaste().seedStrength(first)).toBeGreaterThan(.3)
+  })
+
+  it('deduplicates history snapshots and replaces a revised listen instead of stacking votes', () => {
+    const history = new Map<string, FlowListen>()
+    const e = play(first, now - 12 * minute, 5)
+    expect(collectListen(history, e, now)).toBe(true)
+    expect(collectListen(history, e, now)).toBe(false)
+    collectListen(history, { ...e, revision: 2, coveredSec: 178, elapsedSec: 178 }, now)
+    expect(collectListen(history, e, now)).toBe(false)
+    expect(history.size).toBe(1)
+    expect(summarizeListens([...history.values()], now).votes[0].value).toBeGreaterThan(0)
+    learnFlowListening([e])
+    const taste = getFlowTaste()
+    learnFlowListening([e])
+    expect(getFlowTaste()).toBe(taste)
+  })
+
+  it('promotes playlist neighbours, including alternate uploads, and updates after removal', async () => {
+    const groups: RecommendationContext['flowPlaylists'] = [[
+      ['local:1', 'First', first.title], ['soundcloud:999', 'Uploader', 'Second — Title 2'],
+    ]]
+    learnFlowListening([play(first, now - 4 * minute)], await prepareFlowPlaylists(groups))
+    const taste = getFlowTaste()
+    const other = song(50, 'Second')
+    expect(taste.contextScore(ambient)).toBeGreaterThan(taste.contextScore(other))
+    expect(taste.contextScore(other)).toBeGreaterThan(0)
+    expect(flowBase([], [song(6), ambient], new Set(), taste)[0]).toBe(ambient)
+    learnFlowListening([], await prepareFlowPlaylists(structuredClone(groups)))
+    expect(getFlowTaste()).toBe(taste)
+    learnFlowListening([], await prepareFlowPlaylists([]))
+    expect(getFlowTaste().contextScore(ambient)).toBe(0)
+  })
+
+  it('links artists on separate days, without learning a loop from one playlist', () => {
+    function pair(day: number, playlistId?: number) {
+      return [
+        play(first, now - day * DAY - 8 * minute, 180, { playlistId }),
+        play(ambient, now - day * DAY - 4 * minute, 180, { playlistId }),
+      ]
+    }
+    const related = song(55, 'Second')
+    learnFlowListening([...pair(10), ...pair(9, 7), play(first, now - 4 * minute)])
+    expect(getFlowTaste().contextScore(related)).toBe(0)
+    learnFlowListening(pair(8))
+    expect(getFlowTaste().contextScore(related)).toBeGreaterThan(.3)
+    resetFlowListening()
+    expect(getFlowTaste().contextScore(related)).toBe(0)
+    learnFlowListening([...pair(8), ...pair(10), play(first, now - 4 * minute)])
+    expect(getFlowTaste().contextScore(related)).toBe(0)
+    expect(getFlowTaste().channelVote(flowVote(first).key)).toBe(0)
+  })
+})

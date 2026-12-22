@@ -554,6 +554,39 @@ CREATE INDEX IF NOT EXISTS idx_native_loudness_measured ON native_loudness_cache
 
 // NULL marks history from before playlist attribution. Zero records a direct play.
 const MIGRATION_26: &str = "ALTER TABLE listening_history ADD COLUMN playlist_id INTEGER;";
+// The first development build keyed replacement metadata by path. Keep
+// its references when upgrading to the ID-based marker, including on moves.
+const MIGRATION_27: &str = "CREATE TABLE IF NOT EXISTS track_audio_replacement_overrides (path TEXT PRIMARY KEY, title TEXT NOT NULL);";
+const MIGRATION_28: &str = r#"
+CREATE TABLE IF NOT EXISTS track_audio_replacements (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO track_audio_replacements(track_id)
+    SELECT t.id FROM tracks t JOIN track_audio_replacement_overrides o ON o.path = t.path WHERE t.source = 'local';
+DROP TABLE track_audio_replacement_overrides;
+"#;
+
+// Older versions saved the audio without a cover when SC only supplied an
+// uploader picture. Recover artwork for that exact ID from the local catalog.
+const MIGRATION_29: &str = r#"
+WITH missing AS (
+    SELECT t.id, t.external_id,
+           CASE WHEN json_valid(f.data_json) THEN json_extract(f.data_json, '$.catalog.playable') END AS metadata
+      FROM tracks t JOIN recommendation_features f ON f.track_key = 'soundcloud:' || t.external_id
+     WHERE t.source = 'soundcloud' AND NULLIF(trim(t.cover_path), '') IS NULL
+), covers AS (
+    SELECT id, CASE
+        WHEN json_extract(metadata, '$.artworkUrl') GLOB 'https://i[0-9].sndcdn.com/artworks-*'
+            THEN json_extract(metadata, '$.artworkUrl')
+        WHEN json_extract(metadata, '$.artistAvatarUrl') GLOB 'https://i[0-9].sndcdn.com/avatars-*'
+            THEN json_extract(metadata, '$.artistAvatarUrl')
+        END AS url
+      FROM missing
+     WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.id') END = external_id
+)
+UPDATE tracks SET cover_path = covers.url FROM covers
+ WHERE tracks.id = covers.id AND covers.url IS NOT NULL;
+"#;
 
 const MIGRATIONS: &[&str] = &[
     MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7,
@@ -567,7 +600,7 @@ const MIGRATIONS: &[&str] = &[
     MIGRATION_21,
     MIGRATION_22, MIGRATION_23, MIGRATION_24,
     crate::native_audio::track_preferences::MIGRATION,
-    MIGRATION_25, MIGRATION_26,
+    MIGRATION_25, MIGRATION_26, MIGRATION_27, MIGRATION_28, MIGRATION_29,
 ];
 
 pub struct Db {
@@ -829,15 +862,15 @@ impl Db {
         })
     }
 
-    pub fn list_file_stamps(&self) -> Result<HashMap<String, FileStamp>, String> {
+    pub fn list_file_stamps(&self, folder_id: i64) -> Result<HashMap<String, FileStamp>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT path, file_size, file_mtime_ns FROM tracks WHERE folder_id IS NOT NULL AND missing_at IS NULL",
+                    "SELECT path, file_size, file_mtime_ns FROM tracks WHERE folder_id = ?1 AND missing_at IS NULL",
                 )
                 .map_err(db_err)?;
             let mapped = stmt
-                .query_map([], |row| {
+                .query_map([folder_id], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         FileStamp {
@@ -875,6 +908,29 @@ impl Db {
         }
         tx.commit().map_err(db_err)?;
         Ok((added, updated_count))
+    }
+
+    /// Rebind a local track to an imported audio copy while retaining its library identity and relations.
+    pub fn replace_local_track_audio(&self, track_id: i64, old_path: &str, new_path: &str, size: i64, mtime_ns: i64, duration: Option<f64>) -> Result<(), String> {
+        let conn = self.lock_conn()?;
+        let tx = conn.unchecked_transaction().map_err(db_err)?;
+        let occupied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tracks WHERE path = ?1)", params![new_path], |r| r.get(0)).map_err(db_err)?;
+        if occupied { return Err("A track already uses the imported file path".into()); }
+        tx.execute("INSERT OR IGNORE INTO track_audio_replacements(track_id) VALUES(?1)", params![track_id]).map_err(db_err)?;
+        let changed = tx.execute(
+            "UPDATE tracks SET path=?1, file_size=?2, file_mtime_ns=?3, modified_at=?4, duration_sec=?5, missing_at=NULL WHERE id=?6 AND path=?7 AND source='local' AND folder_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM track_metadata_edit_journal WHERE track_id=?6)",
+            params![new_path, size, mtime_ns, mtime_ns / 1_000_000_000, duration, track_id, old_path],
+        ).map_err(db_err)?;
+        if changed != 1 { return Err("The local track changed before its audio could be replaced".into()); }
+        let title: String = tx.query_row("SELECT title FROM tracks WHERE id=?1", params![track_id], |r| r.get(0)).map_err(db_err)?;
+        tx.execute("INSERT OR REPLACE INTO hidden_tracks(path,title,added_at) VALUES(?1,?2,?3)", params![old_path, title, now()]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_content_hashes WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_loudness WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM track_metadata_original WHERE track_id=?1", params![track_id]).map_err(db_err)?;
+        tx.execute("DELETE FROM lyric_audio_analysis WHERE audio_key=?1", params![old_path]).map_err(db_err)?;
+        tx.execute("DELETE FROM lyric_vocal_analysis WHERE audio_key=?1", params![old_path]).map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        Ok(())
     }
 
     pub fn delete_tracks_by_paths(&self, paths: &[String]) -> Result<u32, String> {
@@ -1655,8 +1711,11 @@ impl Db {
                      title = CASE WHEN trim(?1) <> '' THEN ?1 ELSE title END, \
                      artist_name = CASE WHEN trim(?2) <> '' AND lower(trim(?2)) <> 'unknown' THEN ?2 ELSE artist_name END, \
                      duration_sec = CASE WHEN ?3 > 0 THEN ?3 ELSE duration_sec END, \
-                     cover_path = COALESCE(NULLIF(trim(?4), ''), cover_path) WHERE id = ?5",
-                    params![title, artist, duration_sec, artwork_url, id],
+                     cover_path = CASE WHEN ?6 AND NULLIF(trim(cover_path), '') IS NOT NULL \
+                         AND cover_path NOT GLOB 'https://i[0-9].sndcdn.com/avatars-*' THEN cover_path \
+                         ELSE COALESCE(NULLIF(trim(?4), ''), cover_path) END WHERE id = ?5",
+                    params![title, artist, duration_sec, artwork_url, id,
+                        artwork_url.is_some_and(crate::soundcloud::uploaded_avatar)],
                 ).map_err(db_err)?;
                 let new_title = if title.trim().is_empty() { saved_title } else { title.to_string() };
                 let new_artist = if artist.trim().is_empty() || artist.eq_ignore_ascii_case("unknown") { saved_artist } else { Some(artist.to_string()) };
@@ -2871,6 +2930,43 @@ impl Db {
                 tracks.push(row.map_err(db_err)?);
             }
             Ok(tracks)
+        })
+    }
+
+    /// One pass over narrow columns, including older files outside the Home
+    /// window. Only hydrate possible matches; the client checks version,
+    /// artist and duration before using any of them.
+    pub fn get_flow_matches(&self, titles: &[String], sc_ids: &[String]) -> Result<Vec<Track>, String> {
+        fn key(title: &str) -> String {
+            normalize_search_text(title).chars().filter(|c| c.is_alphanumeric()).collect()
+        }
+        let wanted: HashSet<_> = titles.iter().take(400).map(|s| key(s)).filter(|s| !s.is_empty()).collect();
+        let ids: HashSet<_> = sc_ids.iter().take(160).map(String::as_str).collect();
+        if wanted.is_empty() && ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_conn(|conn| {
+            let sql = format!(
+                "SELECT t.id, t.title, CASE WHEN t.source = 'soundcloud' THEN t.external_id END \
+                 FROM tracks t WHERE {PLAYLIST_VISIBLE_PRED}"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(db_err)?;
+            let mut rows = stmt.query([]).map_err(db_err)?;
+            let mut matches = Vec::new();
+            while let Some(row) = rows.next().map_err(db_err)? {
+                let title = row.get_ref(1).map_err(db_err)?.as_str().unwrap_or_default();
+                let external = row.get_ref(2).map_err(db_err)?.as_str().ok();
+                if external.is_some_and(|id| ids.contains(id))
+                    || wanted.contains(&key(title))
+                    || title.split_once(" - ").is_some_and(|(_, rest)| wanted.contains(&key(rest)))
+                {
+                    matches.push(row.get(0).map_err(db_err)?);
+                    if matches.len() == 320 {
+                        break;
+                    }
+                }
+            }
+            tracks_by_ids(conn, &matches)
         })
     }
 
@@ -5553,15 +5649,16 @@ fn upsert_track_input(conn: &Connection, input: &TrackInput) -> Result<(), Strin
         return Ok(());
     }
 
-    let prior_stamp: Option<(i64, i64)> = conn
+    let prior_stamp: Option<(i64, i64, bool)> = conn
         .query_row(
-            "SELECT file_size, file_mtime_ns FROM tracks WHERE path = ?1",
+            "SELECT t.file_size, t.file_mtime_ns, r.track_id IS NOT NULL FROM tracks t
+             LEFT JOIN track_audio_replacements r ON r.track_id=t.id WHERE t.path=?1",
             params![input.path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()
         .map_err(db_err)?;
-    if let Some((prior_size, prior_mtime_ns)) = prior_stamp {
+    if let Some((prior_size, prior_mtime_ns, replaced)) = prior_stamp {
         if prior_size != input.file_size || prior_mtime_ns != input.modified_at_ns {
             conn.execute(
                 "DELETE FROM track_content_hashes WHERE track_id = (SELECT id FROM tracks WHERE path = ?1)",
@@ -5578,6 +5675,16 @@ fn upsert_track_input(conn: &Connection, input: &TrackInput) -> Result<(), Strin
                 params![input.path],
             )
             .map_err(db_err)?;
+        }
+        // Keep the current library metadata, including any edits made
+        // since replacement. A rescan only refreshes the audio properties.
+        if replaced {
+            conn.execute(
+                "UPDATE tracks SET file_size=?2, file_mtime_ns=?3, modified_at=?4, duration_sec=COALESCE(?5,duration_sec),
+                 folder_id=?6, missing_at=NULL WHERE path=?1",
+                params![input.path, input.file_size, input.modified_at_ns, input.modified_at, input.duration_sec, input.folder_id],
+            ).map_err(db_err)?;
+            return Ok(());
         }
     }
 
@@ -5916,6 +6023,45 @@ mod tests {
     }
 
     #[test]
+    fn replacement_keeps_identity_metadata_and_hides_old_path_on_rescan() {
+        let (db, dir) = test_db("audio-replacement");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let old = fixture_file(&dir, "old.mp3");
+        let mut original = track_input(&old, folder.id, "User title", Some("User artist"), Some("User album"));
+        original.cover_path = Some("old-cover.jpg".into());
+        db.upsert_scanned_tracks(&[original], &[]).unwrap();
+        let id = db.find_track_id_by_path(&old).unwrap().unwrap();
+        let playlist = db.create_playlist("Keep identity").unwrap();
+        db.playlist_add_track(playlist.id, id).unwrap();
+        db.like_track(id).unwrap();
+        let replacement = fixture_file(&dir, "replacement.flac");
+        let stamp = file_stamp_precise(Path::new(&replacement)).unwrap();
+        db.replace_local_track_audio(id, &old, &replacement, stamp.0, stamp.1, Some(99.0)).unwrap();
+        let mut rescanned = track_input(&replacement, folder.id, "Filename metadata", Some("Wrong artist"), Some("Wrong album"));
+        rescanned.duration_sec = Some(99.0);
+        db.upsert_scanned_tracks(std::slice::from_ref(&rescanned), &[]).unwrap();
+        assert_eq!(db.get_playlist_tracks(playlist.id).unwrap()[0].track.id, id);
+        assert_eq!(db.list_liked_track_ids().unwrap(), vec![id]);
+        let updated = db.get_tracks_by_ids(&[id]).unwrap().remove(0);
+        assert_eq!(updated.path, replacement);
+        assert_eq!(updated.title, "User title");
+        assert_eq!(updated.artist_name.as_deref(), Some("User artist"));
+        assert_eq!(updated.album_title.as_deref(), Some("User album"));
+        assert_eq!(updated.cover_path.as_deref(), Some("old-cover.jpg"));
+        assert_eq!(updated.duration_sec, Some(99.0));
+        db.with_conn(|conn| {
+            conn.execute("UPDATE tracks SET title='Edited later' WHERE id=?1", params![id]).map_err(db_err)?;
+            Ok(())
+        }).unwrap();
+        db.upsert_scanned_tracks(&[], &[rescanned]).unwrap();
+        assert_eq!(db.get_tracks_by_ids(&[id]).unwrap()[0].title, "Edited later");
+        assert_eq!(db.find_track_id_by_path(&old).unwrap(), None);
+        assert_eq!(db.list_hidden_tracks().unwrap().iter().filter(|row| row.path == old).count(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn library_overview_counts_sources_and_keeps_distinct_covers() {
         let (db, dir) = test_db("library_overview");
         let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
@@ -6192,7 +6338,7 @@ mod tests {
         let fresh = track_input(&media_0, folder.id, "Song A", Some("Artist X"), Some("Album Y"));
         let counts = db.upsert_scanned_tracks(&[fresh], &[]).unwrap();
         assert_eq!(counts, (1, 0));
-        let stamps = db.list_file_stamps().unwrap();
+        let stamps = db.list_file_stamps(folder.id).unwrap();
         assert!(stamps.contains_key(&media_0));
         assert_eq!(stamps[&media_0].size, 1024);
         assert_eq!(stamps[&media_0].mtime_ns, 111_000_000_000);
@@ -8151,6 +8297,22 @@ mod tests {
         assert_eq!(stats[0].play_count, 2);
         db.delete_playlist(playlist.id).unwrap();
         assert!(db.list_playlist_play_stats().unwrap().is_empty());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flow_lookup_only_returns_possible_library_matches() {
+        let (db, dir) = test_db("flowlookup");
+        let folder = db.add_library_folder(dir.to_str().unwrap()).unwrap();
+        let path = fixture_file(&dir, "one.mp3");
+        let id = seed_track(&db, folder.id, &path, "Группа - Всё ещё!", "Группа", None, 100.0);
+        let other = fixture_file(&dir, "two.mp3");
+        seed_track(&db, folder.id, &other, "Other", "Group", None, 101.0);
+        let matches = db.get_flow_matches(&["все еще".into()], &[]).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, id);
+        assert!(db.get_flow_matches(&[], &[]).unwrap().is_empty());
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

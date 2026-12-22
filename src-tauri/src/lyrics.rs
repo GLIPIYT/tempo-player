@@ -349,6 +349,22 @@ fn build_variants(artist: &str, title: &str) -> Vec<(String, String)> {
     out
 }
 
+fn build_candidate_variants(artist: &str, title: &str) -> Vec<(String, String)> {
+    if !artist.trim().is_empty() {
+        return build_variants(artist, title);
+    }
+    // A manually entered title may contain a dash. Keep it as a title instead
+    // of interpreting its first part as an artist.
+    let (_, cleaned) = clean_pair("", title);
+    let mut variants = Vec::new();
+    for candidate in [cleaned, title.trim().to_string()] {
+        if !candidate.is_empty() && !variants.iter().any(|(_, existing)| existing == &candidate) {
+            variants.push((String::new(), candidate));
+        }
+    }
+    variants
+}
+
 async fn first_nonempty_query_variant<F, Fut>(
     variants: Vec<(String, String)>,
     mut query: F,
@@ -440,22 +456,26 @@ fn lrclib_candidates(json: &Value) -> Vec<OnlineLyricsCandidate> {
     out
 }
 
+fn lrclib_candidate_search_url(artist: &str, title: &str) -> String {
+    let base = "https://lrclib.net/api/search";
+    if artist.trim().is_empty() {
+        format!("{base}?track_name={}", urlencode(title))
+    } else {
+        format!("{base}?artist_name={}&track_name={}", urlencode(artist), urlencode(title))
+    }
+}
+
 async fn lrclib_candidates_provider(artist: String, title: String) -> Vec<OnlineLyricsCandidate> {
     let base = "https://lrclib.net/api/search";
-    let exact = get_json(&format!(
-        "{base}?artist_name={}&track_name={}",
-        urlencode(&artist),
-        urlencode(&title)
-    ))
-    .await
-    .ok();
+    let exact = get_json(&lrclib_candidate_search_url(&artist, &title)).await.ok();
     if let Some(json) = exact {
         let candidates = lrclib_candidates(&json);
         if !candidates.is_empty() {
             return candidates;
         }
     }
-    get_json(&format!("{base}?q={}%20{}", urlencode(&artist), urlencode(&title)))
+    let query = if artist.trim().is_empty() { title } else { format!("{artist} {title}") };
+    get_json(&format!("{base}?q={}", urlencode(&query)))
         .await
         .map(|json| lrclib_candidates(&json))
         .unwrap_or_default()
@@ -481,10 +501,10 @@ async fn lrclib_provider(artist: String, title: String) -> Option<OnlineLyrics> 
 }
 
 async fn textyl_provider(artist: String, title: String) -> Option<OnlineLyrics> {
+    let query = if artist.trim().is_empty() { title } else { format!("{artist} {title}") };
     let json = get_json(&format!(
-        "https://api.textyl.co/api/lyrics?q={}%20{}",
-        urlencode(&artist),
-        urlencode(&title)
+        "https://api.textyl.co/api/lyrics?q={}",
+        urlencode(&query)
     ))
     .await
     .ok()?;
@@ -929,7 +949,7 @@ pub async fn fetch_online_lyrics_all(
     if title.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let variants = build_variants(artist.trim(), title.trim());
+    let variants = build_candidate_variants(artist.trim(), title.trim());
     if variants.is_empty() {
         return Ok(Vec::new());
     }
@@ -1063,6 +1083,20 @@ mod tests {
         let v = build_variants("A", "B");
         assert_eq!(v[0], ("A".to_string(), "B".to_string()));
         assert!(v.iter().any(|(a, _)| a.is_empty()));
+    }
+
+    #[test]
+    fn title_only_candidate_search_does_not_infer_an_artist() {
+        let variants = build_candidate_variants("  ", "Song - Subtitle");
+        assert_eq!(variants, vec![(String::new(), "Song - Subtitle".to_string())]);
+        assert_eq!(
+            lrclib_candidate_search_url("", "Песня - Версия"),
+            "https://lrclib.net/api/search?track_name=%D0%9F%D0%B5%D1%81%D0%BD%D1%8F%20-%20%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F"
+        );
+        assert_eq!(
+            lrclib_candidate_search_url("Artist", "Song"),
+            "https://lrclib.net/api/search?artist_name=Artist&track_name=Song"
+        );
     }
 
     #[tokio::test]

@@ -7,14 +7,15 @@ import { resolveLang } from '../i18n'
 import type { MiniPlayerAction, MiniPlayerState } from './contract'
 
 let volumeBeforeMute = 0.8
-type NativeMiniSnapshot = PlayerSnapshot & { buffering?: boolean }
+type NativeMiniSnapshot = PlayerSnapshot & { buffering?: boolean; nextCoverPath?: string | null }
 
 /** This module never imports the player singleton into the mini WebView. */
 export function nativeMiniState(base: MiniPlayerState | null, snapshot: NativeMiniSnapshot): MiniPlayerState {
   const settings = getSettings()
   const artwork = (path: string | null | undefined) => !path ? null : /^https?:\/\//.test(path) ? path : convertFileSrc(path)
   const track = snapshot.currentTrack
-  const next = snapshot.queue[snapshot.queueIndex + 1] ?? null
+  const nextCover = snapshot.nextCoverPath === undefined
+    ? snapshot.queue?.[snapshot.queueIndex + 1]?.coverPath : snapshot.nextCoverPath
   const state: MiniPlayerState = {
     ...(base ?? {
       theme: settings.theme,
@@ -31,7 +32,7 @@ export function nativeMiniState(base: MiniPlayerState | null, snapshot: NativeMi
       album: track.album,
       durationSec: snapshot.duration || track.durationSec || 0,
       artwork: artwork(track.coverPath),
-      nextArtwork: artwork(next?.coverPath),
+      nextArtwork: artwork(nextCover),
     } : null,
     liked: base?.track?.dbId === track?.dbId ? base?.liked ?? false : false,
     isPlaying: snapshot.isPlaying,
@@ -52,8 +53,11 @@ export function connectNativeMini(onSnapshot: (snapshot: PlayerSnapshot) => void
   const receive = (snapshot: NativeMiniSnapshot) => {
     if (disposed || snapshot.version < version) return
     version = snapshot.version
-    latest = snapshot
-    onSnapshot(snapshot)
+    // Only the next cover is used by this WebView. Drop the main queue
+    // immediately, including after a full snapshot on reconnect.
+    latest = { ...snapshot, queue: [], nextCoverPath: snapshot.nextCoverPath === undefined
+      ? snapshot.queue?.[snapshot.queueIndex + 1]?.coverPath ?? null : snapshot.nextCoverPath }
+    onSnapshot(latest)
   }
   const addListener = async <T>(name: string, callback: (value: T) => void) => {
     const stop = await listen<T>(name, event => callback(event.payload))

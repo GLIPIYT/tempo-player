@@ -1,0 +1,25 @@
+.track-levels {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+  pointer-events: none;
+}
+.track-levels i {
+  height: 100%;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: track-level .65s ease-in-out infinite alternate;
+}
+.track-levels i:nth-child(2) { animation-delay: -.3s; }
+.track-levels i:last-child { animation-delay: -.46s; }
+@keyframes track-level { from { transform: scaleY(.26); } to { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .track-levels i { animation: none; transform: scaleY(.5); }
+  .track-levels i:nth-child(2) { transform: none; }
+}
+.tl-index:has(.tl-play:focus-visible) :is(.track-levels, .tl-num),
+.tl-row:hover .tl-index:has(.tl-play) .track-levels { opacity: 0; }
+.tl-index .tl-play:focus-visible { opacity: 1; }

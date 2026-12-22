@@ -1,0 +1,296 @@
+.tempo-flow {
+  position: relative;
+  isolation: isolate;
+  container-type: size;
+  height: clamp(370px, 26cqw, 528px);
+  overflow: clip;
+  overflow-anchor: none;
+  contain: layout paint;
+  border-radius: 22px;
+  background-color: color-mix(in srgb, var(--tint) 5%, #07070b);
+  transition: background-color 750ms ease;
+  box-shadow: inset 0 0 0 1px #ffffff08;
+  text-align: center;
+  user-select: none;
+  color: #fff;
+}
+.tempo-flow.home-flow-loading { --tint: #b7acff; }
+.tempo-flow button { cursor: pointer; color: inherit; }
+.tempo-flow svg { display: block; flex-shrink: 0; }
+.tempo-flow .tool {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  transition: background .16s, color .16s, scale .2s;
+}
+.tempo-flow .tool:hover { background: #ffffff19; }
+.tempo-flow .tool:active { scale: .93; }
+.tempo-flow .tool.primary { color: #0c0b10; background: #fbfaff; box-shadow: 0 2px 18px #f1e7ff16; }
+.tempo-flow .tool.primary:hover { color: #0c0b10; background: #fff; scale: 1.06; }
+.tempo-flow .tool.primary .lucide-play { margin-left: 2px; }
+.flow-empty { position: absolute; inset: 45% 10% auto; }
+.flow-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 47% 102% at 50% 47%, color-mix(in srgb, currentColor 24%, transparent), transparent);
+  transition: color 750ms ease;
+  color: var(--tint);
+}
+.silk {
+  position: absolute;
+  width: 168cqh;
+  height: 112cqh;
+  inset: -6% auto auto 50%;
+  transform: translate(calc(-50% + var(--shift, 0px)), var(--lift, 0px));
+  mask-image: radial-gradient(ellipse 48% 103%, black 15%, transparent 98%);
+  transition: transform 690ms cubic-bezier(.15,.55,.3,1), opacity 1s;
+  opacity: .7;
+}
+.tempo-flow[data-playing='true'] .silk { opacity: .96; }
+.silk-front, .silk-back {
+  transform-origin: center;
+  animation: billow 6.8s ease-in-out infinite alternate;
+}
+.silk-back { animation-duration: 10s; animation-delay: -4s; animation-direction: alternate-reverse; }
+.tempo-flow[data-motion='false'] :is(.silk-front,.silk-back) { animation-play-state: paused; }
+@keyframes billow {
+  from { transform: translate(-4%, -4%) scale(1.09) skewX(-11deg) rotate(-3deg); }
+  52% { transform: translate(4%, 3%) scale(1.16) skewX(6deg) rotate(2deg); }
+  to { transform: translate(-3%, 5%) scale(1.07) skewX(13deg) rotate(-2deg); }
+}
+.flow-light::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(#08080b66 0%, #08080b1a 30%, transparent 56%, #08080b70 74%, #08080b4d),
+    radial-gradient(ellipse 52cqh 22cqh at 50% 12%, #09090c9e, transparent);
+}
+.flow-heading, .flow-caption {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 8;
+  text-shadow: 0 2px 18px #0008;
+  animation: title-in 380ms ease-out;
+}
+.flow-heading { top: 7.5%; width: min(80cqh, 50%); }
+.flow-heading h1 {
+  margin: 0;
+  font: 900 9.5cqh/1.12 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  letter-spacing: -.052em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.flow-heading p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 1.5cqh 0 0; font-size: clamp(13px, 3cqh, 16px); color: #e4e0ea; }
+.flow-caption {
+  top: 69.5%;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+  width: min(92cqh, 88%);
+  font-size: clamp(13px, 3cqh, 16px);
+}
+.flow-caption strong { flex-shrink: 2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-caption span { color: #c2bfc9; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-caption span::before { content: '·'; margin-right: 8px; }
+.flow-caption span:has(.flow-artist) { display: flex; align-items: baseline; }
+.flow-caption :is(.flow-artist, .flow-song-link) {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-shadow: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.flow-caption .flow-song-link { flex-shrink: 2; font-weight: 700; }
+.flow-caption :is(.flow-artist, .flow-song-link):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+@keyframes title-in { from { opacity: 0; transform: translateY(5px); } }
+.arc {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  touch-action: pan-y;
+  isolation: isolate;
+}
+.tempo-flow .arc-song {
+  --x: calc(var(--wide-x) * 1cqh);
+  cursor: grab;
+  position: absolute;
+  top: 49%;
+  left: 50%;
+  width: 34cqh;
+  aspect-ratio: 1;
+  border-radius: 21%;
+  transform: translate3d(calc(-50% + var(--x)), calc(-50% - var(--rise) * 1cqh), 0) scale(var(--scale));
+  transition: box-shadow .25s;
+  pointer-events: auto;
+  touch-action: pan-y;
+  display: grid;
+  place-items: center;
+  background: #19181c;
+  box-shadow: 0 9px 24px #0003;
+}
+.tempo-flow .arc-song[data-slot='0'] {
+  box-shadow: 0 13px 38px #0007, 0 0 35px color-mix(in srgb, var(--tint) 17%, transparent);
+}
+.arc[data-dragging], .arc[data-dragging] .arc-song { cursor: grabbing; }
+.arc[data-dragging] { pointer-events: auto; }
+.arc-song .arc-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  pointer-events: none;
+  filter: brightness(var(--light));
+  transition: scale .25s;
+}
+.arc-art > img, .arc-art > .cover {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover;
+  border-radius: inherit !important;
+}
+.arc-art > .cover-fallback { display: grid; place-items: center; font-size: 7cqh !important; }
+.arc-song::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #fff1;
+}
+.arc-song[data-slot='0']::after { background: radial-gradient(#0006, #0001 68%); opacity: var(--focus); }
+.arc-song svg {
+  position: relative;
+  width: 7cqh;
+  height: 7cqh;
+  z-index: 1;
+  filter: drop-shadow(0 1px 5px #0008);
+  opacity: var(--focus);
+}
+.arc:not([data-dragging]) .arc-song:is(:hover, :focus-visible) .arc-art { scale: 1.055; filter: brightness(1); }
+.flow-foot {
+  position: absolute;
+  inset: auto clamp(12px, 2cqw, 30px) 5% ;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  z-index: 9;
+}
+.flow-more, .transport, .mix-menu { display: flex; gap: 8px; align-items: center; }
+.mix-menu, .flow-more .tool {
+  border-radius: 40px;
+  background: #ffffff10;
+  box-shadow: inset 0 0 0 1px #ffffff0a;
+  color: #edebf2;
+  transition: background .2s;
+}
+.mix-menu { justify-self: start; padding: 0 15px; height: 38px; font-size: 13px; font-weight: 600; }
+.mix-menu:hover, .flow-more .tool:hover { background: #ffffff26; }
+.flow-more { justify-self: end; }
+.flow-more .tool { width: 38px; height: 38px; }
+.transport { gap: clamp(10px, 2cqh, 15px); }
+.transport .tool { color: #f0eef6; }
+html .tempo-flow .transport .tool.flow-down { color: #ff626c; }
+html[data-theme-mode='light'] .tempo-flow .transport .tool.flow-down { color: #cd2439; }
+html .tempo-flow .transport .tool.flow-heart[aria-pressed='true'] { color: var(--accent-strong); }
+@container (width < 380px) {
+  .tempo-flow .transport .tool:not(.primary) { width: 7.5cqw; }
+}
+.transport .primary { width: 12cqh; height: 12cqh; }
+.transport .primary svg { width: 5.2cqh; height: 5.2cqh; }
+@container (aspect-ratio < 2.2) {
+  .flow-heading { width: 65%; }
+  .flow-heading h1 { font-size: min(8.7cqh, 6cqw); }
+  .tempo-flow .arc-song { --x: calc(var(--narrow-x) * 1cqw); width: min(34cqh, 17cqw); }
+}
+@container (width < 620px) {
+  .flow-heading { width: 94%; }
+  .flow-heading h1 { font-size: 28px; }
+  .tempo-flow .arc-song { --x: calc(var(--mobile-x) * 1cqw); width: min(33cqh, 29cqw); }
+  .mix-menu { width: 36px; padding: 0; justify-content: center; }
+  .mix-menu span, .mix-menu svg:last-child { display: none; }
+  .transport, .flow-more { gap: 2px; }
+  .tempo-flow .flow-more .tool { width: 32px; height: 32px; }
+}
+
+/* In daylight the same folds catch the artwork colour on a tinted paper base. */
+html[data-theme-mode='light'] .tempo-flow {
+  --flow-paper: color-mix(in srgb, var(--light-paper, #eeedf3) 87%, var(--light-accent-source, #bba8da));
+  --flow-ink: color-mix(in srgb, var(--light-action-ink, #182029) 89%, var(--tint));
+  --flow-glass: color-mix(in srgb, var(--flow-paper) 73%, transparent);
+  --silk-base: #e6e4ec;
+  --silk-fold: #eeedf2;
+  --silk-shade: #a7a5bc;
+  --silk-gleam: #fffefa;
+  --silk-crease: #eae8f0;
+  --silk-shade-2: #d3d1db;
+  --silk-edge: var(--flow-paper);
+  --silk-ridge: #fcfbff;
+  --silk-depth: #d4d3e2;
+  --silk-inner: #f7f6fb;
+  --silk-pearl-shadow: #b7b6c8;
+  --silk-pearl: #fff;
+  --silk-pearl-ridge: #e0dfe8;
+  --silk-slope: #f8f7fb;
+  background-color: color-mix(in srgb, var(--tint) 13%, var(--flow-paper));
+  color: var(--flow-ink);
+  text-shadow: none;
+  box-shadow: inset 0 0 0 1px #26203b12;
+}
+html[data-theme-mode='light'] .tempo-flow .flow-light::after {
+  background:
+    linear-gradient(var(--flow-glass), transparent 35%, transparent 58%, var(--flow-glass) 83%),
+    radial-gradient(ellipse 52cqh 22cqh at 50% 12%, var(--flow-paper), transparent);
+}
+html[data-theme-mode='light'] .tempo-flow :is(.flow-heading, .flow-caption) {
+  text-shadow: 0 1px 9px #fff9;
+}
+html[data-theme-mode='light'] .tempo-flow :is(.flow-heading p, .flow-caption span) {
+  color: color-mix(in srgb, var(--flow-ink) 81%, var(--flow-paper));
+}
+html[data-theme-mode='light'] .tempo-flow .arc-song {
+  color: white;
+  background: var(--flow-paper);
+  box-shadow: 0 6px 21px #22143820;
+}
+html[data-theme-mode='light'] .tempo-flow .arc-song[data-slot='0'] {
+  box-shadow: 0 12px 30px #27194238, 0 0 36px color-mix(in srgb, var(--tint) 30%, transparent);
+}
+html[data-theme-mode='light'] .tempo-flow .arc-art {
+  filter: brightness(calc(.46 + var(--light) * .6));
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .tool) {
+  color: var(--flow-ink);
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .flow-more .tool) {
+  background: #ffffff60;
+  box-shadow: inset 0 0 0 1px #241d3512, 0 2px 6px #241d3507;
+}
+html[data-theme-mode='light'] .tempo-flow :is(.mix-menu, .tool):hover {
+  background: #ffffffad;
+}
+html[data-theme-mode='light'] .tempo-flow .tool.primary {
+  background: color-mix(in srgb, var(--tint) 46%, #fff);
+  color: #141221;
+  box-shadow: 0 4px 18px color-mix(in srgb, var(--tint) 28%, #24203615), inset 0 0 0 1px #ffffff69;
+}
+html[data-theme-mode='light'] .tempo-flow .tool.primary:hover {
+  background: color-mix(in srgb, var(--tint) 33%, #fff);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tempo-flow, .tempo-flow * { animation: none !important; transition: none !important; }
+}

@@ -1,4 +1,8 @@
 import { api } from '../../api/client'
+import { learnFlowListening, prepareFlowPlaylists, resetFlowListening } from '../home/flowFeedback'
+import { artistShortlist } from '../home/flowArtists'
+import { flowMetrics } from '../home/flowMetrics'
+import { skipStreaks } from './listeningSignals'
 import { onSoundcloudCacheReady } from '../../api/events'
 import { libraryVersion } from '../../utils/libraryVersion'
 import { getSettings } from '../../state/settings'
@@ -7,9 +11,9 @@ import type { ScTrack, UnifiedTrack } from '../../types/models'
 import { chooseRepresentative, duplicateConfidence, normalizeRecordingText, recordingIdentity } from './identity'
 import { compactScTrack, FEED_CACHE_TTL_MS, FEED_LIMITS, MAX_PENDING_RECOMMENDATION_WRITES, hydrateRecommendationState, RecommendationStorage,
   type FeedCandidate, type SeedFrontier, type StoredRecommendationState } from './storage'
-import type { RecordingIdentity, RecommendationContext, RecommendationFeature, RecommendationImpression, RecommendationSeed } from './types'
+import type { AudioRecordingFeature, RecordingIdentity, RecommendationContext, RecommendationFeature, RecommendationImpression, RecommendationSeed } from './types'
 import { RecommendationReceipts } from './receipts'
-import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, favoriteGenre as getFavoriteGenre, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
+import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, flowAcoustics, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
 import { seedSchedulingPool, selectRecommendationBatch } from './scheduling'
 import { detectLyricLanguages, type LyricEvidenceSource } from './language'
 import { analyzeCachedRecommendationTrack } from './audio'
@@ -65,7 +69,6 @@ function cursorKey(seed: SeedFrontier): string {
 }
 export interface RecommendationSnapshot {
   tracks: ScTrack[]
-  favoriteGenre: { key: string; label: string } | null
   loading: boolean
   error: string | null
   persistenceError: string | null
@@ -74,6 +77,7 @@ export interface RecommendationSnapshot {
   exhausted: boolean
   retryAt: number | null
   revision: number
+  flowRevision?: number
   cachedTrackIds: ReadonlySet<string>
 }
 export interface RadioReservation {
@@ -96,7 +100,7 @@ interface LanguageLookupRequest {
 
 class RecommendationService {
   private listeners = new Set<() => void>()
-  private snapshot: RecommendationSnapshot = { tracks: [], favoriteGenre: null, loading: false, error: null, persistenceError: null, hasLoaded: false,
+  private snapshot: RecommendationSnapshot = { tracks: [], loading: false, error: null, persistenceError: null, hasLoaded: false,
     hasMore: true, exhausted: false, retryAt: null, revision: 0, cachedTrackIds: new Set() }
   private candidates: FeedCandidate[] = []
   private published: FeedCandidate[] = []
@@ -114,6 +118,7 @@ class RecommendationService {
   private aliases = new Map<string, string>()
   private cooldowns = new Map<string, number>()
   private skipCooldowns = new Map<string, number>()
+  private reviewedSkips = new Set<string>()
   private homeCooldownOverflow = new RecommendationReceipts(8192)
   private skipCooldownOverflow = new RecommendationReceipts(8192)
   private homeCooldownOverflowUntil = 0
@@ -190,17 +195,27 @@ class RecommendationService {
       if (!enabled) { for (const job of this.audioActive.values()) job.controller.abort(); this.audioQueue.clear() }
       this.audioAttempted.clear()
       if (this.context) this.scheduleContextAudioAnalysis(this.context)
-      for (const item of this.candidates) this.queueAudioAnalysis(recommendationTrack(this.toUnified(item.track)))
+      for (const item of this.candidates) this.queueAudioAnalysis(recommendationTrack(this.toUnified(item.track)), false, true)
     })
     window.addEventListener('tempo:listening-feedback', event => {
       if (this.closing) return
       const detail = (event as CustomEvent<ListeningEvent>).detail
       if (this.initialized && detail.generation !== this.generation) return
+      if (detail.finished) {
+        learnFlowListening([detail])
+        flowMetrics.listen(detail)
+      }
       if (this.audioEligible(detail)) this.queueAudioAnalysis(detail.track)
       this.scheduleFeedbackRefresh()
     })
     // One app-owned listener; flags stay bounded by the current metadata window.
     void onSoundcloudCacheReady(id => {
+      // The first pass may have run before the file finished downloading.
+      // A missed probe or a preview must not suppress the full fingerprint.
+      const key = 'soundcloud:' + id
+      this.audioAttempted.delete(key)
+      const played = this.context?.sessions.find(event => event.trackKey === key)?.track
+      if (played) this.queueAudioAnalysis(played, true)
       if (!this.published.some(item => item.track.id === id) && !this.visibleIds.has(id)) return
       this.cacheFlags.set(id, { cached: true, checkedAt: Date.now() })
       this.emitCacheFlags()
@@ -224,6 +239,7 @@ class RecommendationService {
       void this.queryCacheFlags()
     })
     window.addEventListener('tempo:listening-history-cleared', () => {
+      resetFlowListening()
       this.epoch += 1
       this.storage.reset()
       this.initialized = false
@@ -242,6 +258,7 @@ class RecommendationService {
       this.seedLanguageCounts.clear()
       this.seedLanguageContextKey = ''
       this.skipCooldowns.clear()
+      this.reviewedSkips.clear()
       this.homeCooldownOverflow.clear()
       this.skipCooldownOverflow.clear()
       this.homeCooldownOverflowUntil = 0
@@ -259,7 +276,7 @@ class RecommendationService {
       // detector still belongs to its track/text sequence after feedback resets.
       this.featuresFailed = false
       this.impressionsFailed = false
-      this.emit({ favoriteGenre: null, error: null, hasMore: true, exhausted: false })
+      this.emit({ error: null, hasMore: true, exhausted: false })
       if (this.active) void this.activate()
     })
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.flush().catch(() => undefined) })
@@ -342,6 +359,9 @@ class RecommendationService {
   private async applyContext(context: RecommendationContext) {
     const epoch = this.epoch
     this.generation = context.generation
+    const links = await prepareFlowPlaylists(context.flowPlaylists)
+    if (epoch !== this.epoch) return
+    learnFlowListening(context.sessions, links, context.generation)
     const previousAliases = new Map(this.aliases)
     this.aliases.clear()
     // Samples are hints only; missing identities are resolved authoritatively.
@@ -370,7 +390,6 @@ class RecommendationService {
     this.context = { ...context, canonicalGroups: Object.fromEntries(this.aliases), languagePreference: recommendationLanguagePreference() }
     this.scheduleContextAudioAnalysis(context)
     this.profile = buildTasteProfile({ ...this.context, sessionStartedAt: this.sessionStartedAt }, Date.now())
-    this.emit({ favoriteGenre: getFavoriteGenre(this.profile) })
     for (const [key, until] of this.cooldowns) if (until > Date.now()) {
       this.homeCooldownOverflow.add(key)
       this.homeCooldownOverflowUntil = Math.max(this.homeCooldownOverflowUntil, until)
@@ -385,20 +404,16 @@ class RecommendationService {
       const group = this.group(impression.recordingGroup ?? impression.trackKey)
       this.cooldowns.set(group, Math.max(this.cooldowns.get(group) ?? 0, impression.shownAt + 7 * DAY))
     }
-    const skips = new Map<string, number[]>()
-    for (const event of context.sessions) {
-      if (!event.finished || !['next', 'select'].includes(event.endReason ?? '') || event.startedAt < Date.now() - 30 * DAY) continue
-      if (event.elapsedSec >= Math.min(30, (event.durationSec ?? 120) * 0.2)) continue
-      const group = this.group(event.trackKey)
-      skips.set(group, [...(skips.get(group) ?? []), event.startedAt])
-    }
-    for (const [group, times] of skips) if (times.length >= 2) {
-      const until = Math.max(...times) + 14 * DAY
+    const skips = skipStreaks(context.sessions, key => this.group(key), Date.now())
+    this.reviewedSkips = new Set(skips.keys())
+    for (const [group, streak] of skips) if (streak.days >= 2) {
+      const until = streak.lastSkip + 14 * DAY
       this.skipCooldowns.set(group, until)
       this.cooldowns.set(group, Math.max(this.cooldowns.get(group) ?? 0, until))
     }
     for (const item of [...this.published, ...this.candidates]) item.groupKey = this.group(keyOf(item.track))
     this.setSeedPlan(this.profile.seeds)
+    this.emit({ flowRevision: (this.snapshot.flowRevision ?? 0) + 1 })
     if (!this.initialized && this.published.length > 1) {
       // The stored home rail may have been generated before language balancing.
       // Reorder that first batch in place so the fix takes effect after an app update.
@@ -445,6 +460,16 @@ class RecommendationService {
       if (Number.isFinite(technicalRetry) && technicalRetry > Date.now()) this.emit({ retryAt: Math.max(this.snapshot.retryAt ?? 0, technicalRetry) })
       await this.applyContext(context)
       if (epoch !== this.epoch) return
+      // The compact queue can omit artwork to fit the storage budget. Use
+      // the exact track's catalog record before displaying restored cards.
+      if (stored) for (const item of [...this.published, ...this.candidates, ...this.discoveryPool, ...this.radioRecent]) {
+        if (item.track.artworkUrl) continue
+        const feature = this.features.get(keyOf(item.track))
+        const original = feature && catalogOf(feature).playable as ScTrack | undefined
+        if (original?.id !== item.track.id) continue
+        item.track = { ...item.track, artworkUrl: original.artworkUrl,
+          artistAvatarUrl: item.track.artistAvatarUrl || original.artistAvatarUrl }
+      }
       this.recoverDiscoveryPoolFromFeatures()
       this.candidates = this.candidates.filter(item => this.cooldownUntil(this.group(item.groupKey)) <= Date.now())
       this.published = this.published.filter(item => this.cooldownUntil(this.group(item.groupKey)) <= Date.now())
@@ -604,12 +629,23 @@ class RecommendationService {
     for (const seed of context.seedTracks.filter(item => item.evidence === 'like' || item.evidence === 'playlist').slice(0, 4)) {
       this.queueAudioAnalysis(seed.track)
     }
+    // Sources behind recent recommendations are often older favourites.
+    // Probe a small number of these local copies too, not just the last likes.
+    const parents = new Set(context.sessions.slice(0, 24).flatMap(e => e.track.provenance?.seedIds ?? []))
+    for (const seed of context.seedTracks) {
+      if (!parents.size || this.audioQueue.size >= 18) break
+      if (seed.track.dbId != null && parents.delete(seed.track.trackKey)) this.queueAudioAnalysis(seed.track)
+    }
   }
   queueGenreAudioAnalysis = (tracks: ScTrack[]) => {
     for (const track of tracks) this.queueAudioAnalysis(recommendationTrack(this.toUnified(track)))
   }
-  private queueAudioAnalysis(track: RecommendationTrack, refresh = false) {
+  private queueAudioAnalysis(track: RecommendationTrack, refresh = false, speculative = false) {
     if (this.closing || !track.trackKey || !track.durationSec || track.durationSec < 30) return
+    // Keep room for recent playback and favourites. A speculative probe on
+    // a remote track without a cache or preview permission cannot help.
+    if (speculative && (this.audioQueue.size >= 6 || (track.source === 'soundcloud'
+      && !this.cacheFlags.get(track.sourceId)?.cached && !getSettings().soundcloud.recommendationPreviewAnalysis))) return
     const key = track.trackKey
     const persisted = this.features.get(key)
     const audio = persisted?.data.audio as { preview?: boolean; sonara?: { version?: number; windowSchema?: number } } | undefined
@@ -644,7 +680,10 @@ class RecommendationService {
       const feature = await analyzeCachedRecommendationTrack(track, controller.signal)
       this.audioAttempted.add(trackKey)
       if (this.audioAttempted.size > 5000) this.audioAttempted.delete(this.audioAttempted.values().next().value!)
-      if (feature?.sonara && !controller.signal.aborted && !this.closing && epoch === this.epoch && generation === this.generation) {
+      const current = this.features.get(trackKey)?.data.audio as Partial<AudioRecordingFeature> | undefined
+      if (feature?.sonara && (!current?.sonara || current.fileIdentity !== feature.fileIdentity
+        || current.algorithmVersion !== feature.algorithmVersion || current.durationSec !== feature.durationSec)
+        && !controller.signal.aborted && !this.closing && epoch === this.epoch && generation === this.generation) {
         // If another analysis is already refreshing, its DB snapshot may predate
         // this write. Refresh again after it completes so neither result is lost.
         if (this.contextFlight) await this.contextFlight
@@ -656,6 +695,7 @@ class RecommendationService {
       if (!feature?.matchGroup || feature.matchGroup === trackKey || controller.signal.aborted
         || this.closing || epoch !== this.epoch || generation !== this.generation) return
       const matchedKey = feature.matchGroup
+      if (this.group(matchedKey) === this.group(trackKey)) return
       const merged = await api.mergeRecommendationGroups(
         [matchedKey, this.group(matchedKey), trackKey, this.group(trackKey)], [matchedKey, trackKey], generation,
       )
@@ -664,6 +704,7 @@ class RecommendationService {
       this.migrateGroups(roots, merged.groupKey)
       this.aliases.set(matchedKey, merged.groupKey)
       this.aliases.set(trackKey, merged.groupKey)
+      window.dispatchEvent(new Event('tempo:flow-recordings-merged'))
       for (const candidate of [...this.candidates, ...this.published]) {
         if (this.group(candidate.groupKey) === merged.groupKey) this.persistFeature(candidate)
       }
@@ -821,7 +862,6 @@ class RecommendationService {
             this.context.features = [...this.features.values()]
             this.profile = buildTasteProfile({ ...this.context, sessionStartedAt: this.sessionStartedAt }, Date.now())
             if (!this.closing) {
-              this.emit({ favoriteGenre: getFavoriteGenre(this.profile) })
               this.setSeedPlan(this.profile.seeds)
               if (entries.some(([, update]) => update.section === 'language'
                 && (update.data as unknown as LanguageEvidence).evidence.source === 'recommendation-lookup')) {
@@ -904,6 +944,12 @@ class RecommendationService {
     await this.flush()
   }
 
+  // Flow must restore listening history before offering a playable preview.
+  // Do not wait for activate() to fetch new pages from SoundCloud.
+  hasFlowHistory = () => this.initialized
+  prepareFlowHistory = async () => {
+    if (!this.closing) await this.initialize().catch(() => undefined)
+  }
   activate = async () => {
     if (this.closing) return
     this.active = true
@@ -1301,7 +1347,7 @@ class RecommendationService {
         || this.cooldownUntil(groupKey) > Date.now() || this.candidates.length >= FEED_LIMITS.candidates) continue
       const item: FeedCandidate = { track, identity, groupKey, seedTrackKey: frontier.seed.track.trackKey, cursor, alternates: [], addedAt: Date.now() }
       this.candidates.push(item)
-      this.queueAudioAnalysis(recommendationTrack(this.toUnified(track)))
+      this.queueAudioAnalysis(recommendationTrack(this.toUnified(track)), false, true)
       if (frontier.discovered || (!frontier.seed.limitedEvidence && frontier.seed.evidence !== 'legacy' && frontier.seed.confidence >= 0.45)) {
         this.discoveryPool = [...this.discoveryPool.filter(entry => entry.identity.trackKey !== identity.trackKey), structuredClone(item)]
           .slice(-FEED_LIMITS.discoveryPool)
@@ -1411,6 +1457,72 @@ class RecommendationService {
     this.pruneMetadata()
     this.save()
   }
+  // Cached streams are not necessarily tracks the listener chose to keep.
+  manualFlowKeys = () => this.context?.manuallySavedTrackKeys ?? []
+  flowRecordingGroup = (key: string) => this.group(key)
+  flowAudioScore = (votes: Iterable<readonly [string, number]>) => flowAcoustics(this.features, votes)
+  warmLibraryAudio = (tracks: readonly UnifiedTrack[]) => {
+    let remaining = 3
+    for (const track of tracks) {
+      if (this.audioQueue.size >= 14) break
+      const row = recommendationTrack(track)
+      if (this.audioAttempted.has(row.trackKey)) continue
+      const before = this.audioQueue.size
+      this.queueAudioAnalysis(row)
+      if (this.audioQueue.size > before && --remaining === 0) break
+    }
+  }
+  private nextFlowAnalysis = 0
+  warmFlowAudio = (tracks: ScTrack[]) => {
+    if (!getSettings().soundcloud.recommendationPreviewAnalysis || this.closing || Date.now() < this.nextFlowAnalysis
+      || this.audioQueue.size >= 6 || (this.getSnapshot().retryAt ?? 0) > Date.now()) return
+    // Sample runners-up for a future refill, never wait on analysis in the
+    // playback path or start a new round for every skipped song.
+    let queued = 0
+    for (const track of tracks) {
+      const before = this.audioQueue.size
+      this.queueAudioAnalysis(recommendationTrack(scTrackToUnified(track)))
+      if (this.audioQueue.size > before && ++queued >= 2) break
+    }
+    this.nextFlowAnalysis = Date.now() + 60_000
+  }
+
+  // Read only. Flow never consumes the shelf, advances its cursors or
+  // records impressions for tracks the user has not seen.
+  getFlowCandidates = (feedback?: import('../home/flowTaste').FlowTaste, alreadyPlayed?: (track: ScTrack, group: string) => boolean) => {
+    const now = Date.now()
+    const profile = this.profile
+    if (!profile || !this.initialized) return []
+    const recent = new Set(this.context?.sessions
+      .filter(event => event.startedAt >= now - DAY && event.elapsedSec >= 30 && event.endReason !== 'error')
+      .map(event => this.group(event.trackKey)))
+    const origins = new Map(this.frontier.map(seed =>
+      [seed.seed.track.trackKey, seed.seedId ? 'soundcloud:' + seed.seedId : this.group(seed.seed.track.trackKey)]))
+    // Apply exclusions before ranking and truncating. Otherwise yesterday's
+    // top 144 can hide the entire pool of fresh recordings underneath them.
+    const seen = new Set<string>()
+    const pool = [...this.published, ...this.candidates, ...this.discoveryPool].filter(item => {
+      const group = this.group(item.groupKey)
+      const key = keyOf(item.track)
+      if (seen.has(key) || !playable(item.track) || recent.has(group) || this.isReserved(group)
+        || this.skipCooldownUntil(group) > now || this.skipCooldownUntil(key) > now || this.radioSeen.has(group)
+        || alreadyPlayed?.(item.track, group) || feedback?.isBlocked(item.track, group)) return false
+      seen.add(key)
+      return true
+    })
+    const ranked = pool.map(item => {
+      const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
+        .filter(key => !feedback?.blocked.has(key) && !feedback?.blocked.has(origins.get(key) ?? key))
+      return {
+        track: item.track, alternates: item.alternates, group: this.group(item.groupKey), seeds,
+        origins: [...new Set(seeds.map(key => origins.get(key) ?? this.group(key)))],
+        affinity: candidateScore(item, profile),
+      }
+    }).filter(item => item.seeds.length).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
+      || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0)))
+    return artistShortlist(ranked, item => feedback?.artistKey(item.track) ?? item.track.artist, 144, 2)
+  }
+
   toUnified = (track: ScTrack, origin: 'home' | 'radio' = 'home'): UnifiedTrack => {
     const item = [...this.published, ...this.candidates].find(candidate => candidate.track.id === track.id)
     return { ...scTrackToUnified(track), selectionReason: origin === 'radio' ? 'autoplay' : 'queue', provenance: {
@@ -1493,6 +1605,9 @@ class RecommendationService {
       this.homeCooldownOverflowUntil > Date.now() && this.homeCooldownOverflow.has(key) ? this.homeCooldownOverflowUntil : 0)
   }
   private skipCooldownUntil(key: string) {
+    // A compact receipt may still contain an older penalty from before a
+    // successful replay. Prefer the actual events whenever we have them.
+    if (this.reviewedSkips.has(key)) return this.skipCooldowns.get(key) ?? 0
     return Math.max(this.skipCooldowns.get(key) ?? 0,
       this.skipCooldownOverflowUntil > Date.now() && this.skipCooldownOverflow.has(key) ? this.skipCooldownOverflowUntil : 0)
   }

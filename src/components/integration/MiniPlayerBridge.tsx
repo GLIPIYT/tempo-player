@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWindow, primaryMonitor } from '@tauri-apps/api/window'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { playerController } from '../../player/controller'
 import { likesStore } from '../../utils/likesStore'
@@ -10,6 +10,13 @@ import type { RepeatMode, UnifiedTrack } from '../../types/models'
 import type { ActiveTheme } from '../../types/theme'
 import { shouldAutoPeekForTrackChange } from '../../mini-player/autoShow'
 import { restoreMiniWindow } from '../../mini-player/restoreWindow'
+import {
+  MINI_LYRICS_EXITED, MINI_LYRICS_READY, MINI_SHAPE_EVENT,
+  finishMiniLyricsExit, setMiniLyricsExpanded, setMiniLyricsReady, syncMiniLyrics,
+} from '../../mini-player/miniLyrics'
+import { createMiniLyricsFeed } from '../../mini-player/miniLyricsPlayback'
+import { LYRICS_RATE_CHANGED } from '../../features/lyrics/lyricsRate'
+import { lyricsService } from '../../features/lyrics/lyricsService'
 import {
   EV_ACTION,
   EV_PEEK,
@@ -21,6 +28,7 @@ import {
   ensureMiniWindow,
   closeMiniWindow,
   listenFor,
+  getMiniWindow,
   saveMiniSnapshot,
   type MiniPlayerAction,
   type MiniPlayerState,
@@ -41,6 +49,7 @@ const TICK_MS_PLAYING = 180
 const TICK_MS_PAUSED = 900
 const DISK_SNAPSHOT_MS = 1500
 const WINDOW_CREATE_DELAY_MS = 400
+const HIDDEN_APP_RESTORE_MS = 2500
 
 function artworkUrl(path: string | null): string | null {
   if (!path) return null
@@ -92,6 +101,7 @@ export default function MiniPlayerBridge(): null {
   const enabled = settings.miniPlayer.enabled
   const autoShowOnTrackChange = settings.miniPlayer.autoShowOnTrackChange
   const autoShowDurationMs = settings.miniPlayer.autoShowDurationMs
+  const miniLyricsEnabled = settings.miniPlayer.miniLyricsEnabled
 
   const windowOperationRef = useRef(Promise.resolve())
 
@@ -108,6 +118,8 @@ export default function MiniPlayerBridge(): null {
   const lastTrackKeyRef = useRef<string | null>(null)
   const volumeBeforeMuteRef = useRef(0.8)
   const positionRef = useRef(0)
+  const lyricsFeed = useMemo(createMiniLyricsFeed, [])
+  const lyricsBoundaryTimer = useRef<number | null>(null)
 
   const buildState = (): MiniPlayerState => {
     const snap = playerController.getSnapshot()
@@ -163,6 +175,31 @@ export default function MiniPlayerBridge(): null {
     positionRef.current = position
     void emitToMini(EV_TICK, position).catch(() => {})
   }
+
+  const syncLyrics = useCallback((position: number): void => {
+    if (lyricsBoundaryTimer.current !== null) window.clearTimeout(lyricsBoundaryTimer.current)
+    lyricsBoundaryTimer.current = null
+    const prefs = settingsRef.current.miniPlayer
+    // Native clock samples can arrive between display updates. Interpolate from
+    // the controller's clock so a cue boundary is reached between samples.
+    const mediaPosition = 'getDisplayPosition' in playerController
+      ? playerController.getDisplayPosition() : position
+    const frame = lyricsFeed.next(
+      prefs, playerController.getSnapshot(), lyricsService.getCurrent(), mediaPosition, Date.now(), settingsRef.current.theme,
+    )
+    const delay = lyricsFeed.nextBoundaryDelay()
+    if (delay !== null && 'getDisplayPosition' in playerController) {
+      lyricsBoundaryTimer.current = window.setTimeout(() => {
+        syncLyrics(playerController.getSnapshot().position)
+      }, delay)
+    }
+    if (frame === undefined) return
+    void syncMiniLyrics({
+      enabled: prefs.enabled && prefs.miniLyricsEnabled,
+      position: prefs.miniLyricsPosition,
+      size: prefs.miniLyricsSize,
+    }, frame)
+  }, [lyricsFeed])
 
   const peek = (reason: string): void => {
     const current = settingsRef.current.miniPlayer
@@ -240,6 +277,7 @@ export default function MiniPlayerBridge(): null {
         if (!active()) return
         const restored = await restoreMiniWindow(win, active)
         if (active() && (restored || reanchor)) {
+          if (reanchor && !restored) await win.setAlwaysOnTop(true)
           syncState(true)
           await emitToMini(EV_REANCHOR, {})
         }
@@ -257,6 +295,25 @@ export default function MiniPlayerBridge(): null {
       timer = window.setTimeout(() => reconcile(true), 120)
     }
     timer = window.setTimeout(() => reconcile(true), enabled ? WINDOW_CREATE_DELAY_MS : 0)
+    // A fullscreen game can change the work area or occlude the floating
+    // window without returning focus to Tempo. Repair a lost window or
+    // anchor without continuously toggling topmost over other applications.
+    let checking = false
+    const zOrderTimer = enabled ? window.setInterval(() => {
+      if (!active() || checking) return
+      checking = true
+      void (async () => {
+        const mini = await getMiniWindow()
+        if (!active()) return
+        if (!mini) { reconcile(true); return }
+        const restored = await restoreMiniWindow(mini, active)
+        const [monitor, point, size] = await Promise.all([primaryMonitor(), mini.outerPosition(), mini.outerSize()])
+        const area = monitor?.workArea
+        const shifted = area && (Math.abs(point.x + size.width / 2 - area.position.x - area.size.width / 2) > 2
+          || Math.abs(point.y - area.position.y) > 2)
+        if (active() && (restored || shifted)) await emitToMini(EV_REANCHOR, {})
+      })().catch(() => { if (active()) reconcile(true) }).finally(() => { checking = false })
+    }, HIDDEN_APP_RESTORE_MS) : 0
     if (enabled) {
       window.addEventListener('focus', onReturn)
       document.addEventListener('visibilitychange', onReturn)
@@ -265,6 +322,7 @@ export default function MiniPlayerBridge(): null {
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      if (zOrderTimer) window.clearInterval(zOrderTimer)
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
       unsubscribe?.()
@@ -297,6 +355,46 @@ export default function MiniPlayerBridge(): null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled])
 
+  useEffect(() => {
+    if (!enabled || !miniLyricsEnabled) { syncLyrics(playerController.getSnapshot().position); return }
+    const track = playerController.getSnapshot().currentTrack
+    if (track) lyricsService.ensure(track, settingsRef.current.lyrics.cacheOnline)
+    const update = () => syncLyrics(playerController.getSnapshot().position)
+    const rateChanged = () => { lyricsFeed.invalidateRate(); update() }
+    update()
+    const stopLyrics = lyricsService.subscribe(update)
+    const stopClock = 'subscribeClock' in playerController ? playerController.subscribeClock(syncLyrics) : undefined
+    window.addEventListener(LYRICS_RATE_CHANGED, rateChanged)
+    return () => {
+      stopLyrics()
+      stopClock?.()
+      if (lyricsBoundaryTimer.current !== null) window.clearTimeout(lyricsBoundaryTimer.current)
+      lyricsBoundaryTimer.current = null
+      window.removeEventListener(LYRICS_RATE_CHANGED, rateChanged)
+    }
+  }, [enabled, miniLyricsEnabled, settings.miniPlayer, lyricsFeed, syncLyrics])
+
+  // An already visible line should follow the theme even on pause.
+  useEffect(() => {
+    if (enabled && miniLyricsEnabled) syncLyrics(playerController.getSnapshot().position)
+  }, [enabled, miniLyricsEnabled, settings.theme, syncLyrics])
+
+  useEffect(() => {
+    let disposed = false
+    let stops: UnlistenFn[] = []
+    void Promise.all([
+      listenFor<unknown>('mini-player:hover-enter', () => {
+        if (settingsRef.current.miniPlayer.enabled) {
+          void getMiniWindow().then(win => win?.setAlwaysOnTop(true)).catch(() => {})
+        }
+      }),
+      listenFor<string>(MINI_LYRICS_EXITED, lineId => { void finishMiniLyricsExit(lineId) }),
+      listenFor<unknown>(MINI_LYRICS_READY, () => { void setMiniLyricsReady(); syncLyrics(playerController.getSnapshot().position) }),
+      listenFor<{ height: number }>(MINI_SHAPE_EVENT, event => { void setMiniLyricsExpanded(event.height); syncLyrics(playerController.getSnapshot().position) }),
+    ]).then(unlisteners => { if (disposed) unlisteners.forEach(stop => stop()); else stops = unlisteners })
+    return () => { disposed = true; stops.forEach(stop => stop()) }
+  }, [syncLyrics])
+
   // the audio loop: state on real change, position on its own throttle
   useEffect(() => {
     if (!enabled) return
@@ -310,11 +408,16 @@ export default function MiniPlayerBridge(): null {
         : null
       if (key !== lastTrackKeyRef.current) {
         lastTrackKeyRef.current = key
+        if (settingsRef.current.miniPlayer.miniLyricsEnabled && snap.currentTrack) {
+          lyricsService.ensure(snap.currentTrack, settingsRef.current.lyrics.cacheOnline)
+        }
         lastTickValueRef.current = -1
         syncState(true)
       } else {
         syncState()
       }
+      // Pauses and seeks can arrive in a state event without another native clock tick.
+      if (settingsRef.current.miniPlayer.miniLyricsEnabled) syncLyrics(snap.position)
       syncTick(snap.position, snap.isPlaying)
     })
     const unsubscribeTrackChange = playerController.subscribeTrackChange(({ reason }) => peek(reason))
