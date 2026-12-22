@@ -269,6 +269,29 @@ function PlainView({ text, capitalize }: { text: string; capitalize: boolean }) 
   return <div className="lyr-plain">{capitalize ? capitalizeLyricLines(text) : text}</div>
 }
 
+function ManualLyricsField({ value, label, clearLabel, onFocus, onChange }: {
+  value: string
+  label: string
+  clearLabel: string
+  onFocus: () => void
+  onChange: (value: string) => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <div className="lyr-manual-field">
+      <input ref={input} className="lyr-manual-input" value={value}
+        onFocus={onFocus} onChange={event => onChange(event.target.value)}
+        placeholder={label} aria-label={label} />
+      {value && (
+        <button type="button" className="lyr-manual-clear" aria-label={clearLabel} title={clearLabel}
+          onClick={() => { onChange(''); input.current?.focus() }}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function LoadingMark() {
   return (
     <div className="lyr-loading" aria-hidden="true">
@@ -474,7 +497,6 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
     title: track?.title ?? '',
     visible: false,
   })
-  const manualArtistRef = useRef<HTMLInputElement | null>(null)
   const [searching, setSearching] = useState(false)
   const [pinned, setPinned] = useState<LyricsOverride | null>(null)
   const [editedVersion, setEditedVersion] = useState<PersistedEditedVersion | null>(null)
@@ -1129,41 +1151,21 @@ export default function LyricsOverlay({ onClose, onArtwork, onTrackDetails }: Ly
   const manualForm = (
     <div className="lyr-manual">
       <div className="lyr-manual-row">
-        <div className="lyr-manual-artist">
-          <input
-            ref={manualArtistRef}
-            className="lyr-manual-input"
-            value={manualSearch.artist}
-            onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
-            onChange={(e) => dispatchManualSearch({ type: 'artistChanged', value: e.target.value })}
-            placeholder={t('Artist')}
-            aria-label={t('Artist (optional)')}
-          />
-          {manualSearch.artist && (
-            <button
-              type="button"
-              className="lyr-manual-clear"
-              aria-label={t('Clear artist')}
-              title={t('Clear artist')}
-              onClick={() => {
-                dispatchManualSearch({ type: 'artistChanged', value: '' })
-                manualArtistRef.current?.focus()
-              }}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        <input
-          className="lyr-manual-input"
-          value={manualSearch.title}
+        <ManualLyricsField
+          value={manualSearch.artist}
+          label={t('Artist')}
+          clearLabel={t('Clear artist')}
           onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
-          onChange={(e) => dispatchManualSearch({ type: 'titleChanged', value: e.target.value })}
-          placeholder={t('Title')}
-          aria-label={t('Title')}
+          onChange={value => dispatchManualSearch({ type: 'artistChanged', value })}
+        />
+        <ManualLyricsField
+          value={manualSearch.title}
+          label={t('Title')}
+          clearLabel={t('Clear title')}
+          onFocus={() => dispatchManualSearch({ type: 'visibilityChanged', visible: true })}
+          onChange={value => dispatchManualSearch({ type: 'titleChanged', value })}
         />
       </div>
-      <span className="lyr-manual-hint">{t('Artist (optional)')}</span>
       <button
         className="lyr-manual-btn"
         onClick={() => void handleManualSearch(manualSearch.artist, manualSearch.title)}

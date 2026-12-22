@@ -1181,6 +1181,7 @@ export const ru: Record<string, string> = {
   'Clip progress to text': 'Ограничить заполнение текстом',
   'Back to sources': 'К выбору источников',
   'Artist (optional)': 'Исполнитель (необязательно)',
+  'Clear title': 'Очистить название',
   'Clear artist': 'Очистить исполнителя',
   'Artist unavailable': 'Исполнитель не указан',
   'Apply to editor': 'Применить в редактор',
