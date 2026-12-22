@@ -1,28 +1,61 @@
+import { cleanUploadTitle, uploadCredit } from '../../soundcloud/uploadTitle'
 import type { ScTrack } from '../../types/models'
 import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
 
 const norm = (value: string) => normalizeRecordingText(value).replace(/ё/g, 'е')
-const owner = (track: ScTrack) => (track.uploaderName || track.artist).trim()
-const suffix = /^(?:slowed|sped up|speed up|remix|reverb|live|instrumental|cover|кавер|ремикс|замедлено|ускорено)(?:$|[^\p{L}])/iu
+const owner = (track: ScTrack) => (track.uploaderName?.trim() || track.artist || '').trim()
 const generic = /^(?:intro|outro|untitled|song|track|demo|интро|аутро|без названия)(?:\s*\d+)?$/iu
+const unknown = new Set(['unknown', 'various artists', 'неизвестный исполнитель'])
+const versionStart = /^(?:slowed|sped[ -]?up|speed[ -]?up|remix|reverb|live|instrumental|cover|acoustic|edit|demo|rework|bootleg|nightcore|karaoke|bass[ -]?boosted|8d|кавер|ремикс|замедлено|ускорено|акустика|инструментал|концертная версия)(?![\p{L}\p{N}])/iu
 
-// Keep display names intact. A credit in the title may identify a repost
-// even if the uploader put their own username into the metadata field.
+// Translate version labels only inside brackets or after a separator. A word
+// in the song's actual title must keep its original spelling.
+function versionLabels(title: string) {
+  const translate = (part: string) => part
+    .replace(/(?<![\p{L}\p{N}])(?:концертная версия|ремикс|кавер|замедлено|ускорено|акустика|инструментал)(?![\p{L}\p{N}])/giu, word => {
+      const labels: Record<string, string> = {
+        'концертная версия': 'live', ремикс: 'remix', кавер: 'cover', замедлено: 'slowed',
+        ускорено: 'sped up', акустика: 'acoustic', инструментал: 'instrumental',
+      }
+      return labels[word.toLocaleLowerCase('en-US')] ?? word
+    })
+  return title.replace(/[([]([^()[\]]+)[)\]]/gu, (whole, label: string) =>
+    whole.replace(label, translate(label)))
+    .replace(/(\s+-\s+)([^-]+)$/u, (_, dash: string, label: string) => dash + translate(label))
+}
+
+// Exact account names remain valid, with explicit official-account suffixes
+// also indexed for artists who use a different display name on SoundCloud.
+export function flowOwnerKeys(track: ScTrack) {
+  const full = norm(owner(track))
+  const short = full.replace(/\s+(?:official(?: music)?|официальный(?: аккаунт)?)$/iu, '').trim()
+  return [...new Set([full, short].filter(Boolean))]
+}
+
+// A title credit can identify a repost even when metadata names the uploader.
 export function flowCredit(track: ScTrack) {
   const uploader = owner(track)
-  const title = track.title.replace(/\s*[–—]\s*/gu, ' - ').trim()
-  const split = title.match(/^(.{1,90}?)\s+-\s+(.+)$/u)
-  const prefix = split && !suffix.test(split[2]) ? split[1].trim() : ''
+  const title = cleanUploadTitle(track.title)
   const metadata = track.metadataArtist?.trim() || ''
-  const conflict = !!(metadata && prefix && norm(metadata) !== norm(prefix) && norm(metadata) !== norm(uploader))
+  const split = uploadCredit(title, metadata || uploader, true)
+  const possible = split?.artist ?? ''
+  const rest = split?.title ?? ''
+  // Verified accounts sometimes use a dash inside the actual song title.
+  const trustedPrefix = !track.uploaderVerified || norm(possible) === norm(metadata)
+    || flowOwnerKeys(track).includes(norm(possible))
+  const prefix = possible && rest && !versionStart.test(rest) && trustedPrefix
+    ? possible : ''
+  const conflict = !!(metadata && prefix && norm(metadata) !== norm(prefix)
+    && !flowOwnerKeys(track).includes(norm(metadata)))
   const artist = prefix || metadata || uploader
-  const identity = recordingIdentity({ ...track, title, metadataArtist: artist })
+  const songTitle = prefix ? rest : title
+  const identity = recordingIdentity({ ...track, title: versionLabels(songTitle), metadataArtist: artist })
   const name = norm(artist)
-  const suspect = !track.uploaderVerified && !conflict && !!name && !!uploader && name !== norm(uploader)
-    && !['unknown', 'various artists', 'неизвестный исполнитель'].includes(name)
+  const suspect = !track.uploaderVerified && !conflict && !!name && !!uploader
+    && !flowOwnerKeys(track).includes(name) && !unknown.has(name)
     && (identity.specificTitle || !!identity.isrc || (identity.title.length >= 3 && !generic.test(identity.title)))
   const explicitArtist = !!(prefix || metadata || track.uploaderVerified)
-  return { artist, name, title: prefix && split ? split[2].trim() : title, identity, suspect, conflict, explicitArtist }
+  return { artist, name, title: songTitle, identity, suspect, conflict, explicitArtist }
 }
 
 export function soundCloudSongLink(url?: string | null) {
@@ -42,9 +75,11 @@ export function originalConfidence(source: ScTrack, candidate: ScTrack) {
   if (source.id === candidate.id || !candidate.uploaderId || candidate.uploaderId === source.uploaderId
     || !soundCloudSongLink(candidate.permalinkUrl)) return 0
   const from = flowCredit(source)
-  if (!from.suspect || norm(owner(candidate)) !== from.name) return 0
+  const ownerKeys = flowOwnerKeys(candidate)
+  if (!from.suspect || !ownerKeys.includes(from.name)) return 0
   const to = flowCredit(candidate)
-  if (to.conflict || to.name !== from.name || (candidate.metadataArtist && norm(candidate.metadataArtist) !== from.name)) return 0
+  if (to.conflict || (to.name !== from.name && !ownerKeys.includes(to.name))
+    || (candidate.metadataArtist && norm(candidate.metadataArtist) !== from.name)) return 0
   const a = from.identity, b = to.identity
   if (a.title !== b.title || a.version !== b.version || !a.durationSec || !b.durationSec) return 0
   if (a.isrc && b.isrc && a.isrc !== b.isrc) return 0
@@ -66,7 +101,12 @@ export function chooseOriginal(source: ScTrack, tracks: readonly ScTrack[]) {
       best = track
       level = score
       ambiguous = false
-    } else if (best && score === level && track.uploaderId !== best.uploaderId) ambiguous = true
+    } else if (best && score === level && track.id !== best.id) {
+      // Separate uploads can be different masters even on the same account.
+      // A shared ISRC and account establish that they refer to one recording.
+      const a = flowCredit(best).identity.isrc, b = flowCredit(track).identity.isrc
+      if (track.uploaderId !== best.uploaderId || !a || a !== b) ambiguous = true
+    }
   }
   return ambiguous ? undefined : best
 }

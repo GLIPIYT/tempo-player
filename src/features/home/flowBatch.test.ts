@@ -15,7 +15,8 @@ vi.mock('../recommendations/service', () => ({
   recommendationLanguagePreference: () => null,
   recommendationService: {
     manualFlowKeys: () => [], flowRecordingGroup: (key: string) => key,
-    getFlowCandidates: () => [], getSnapshot: () => ({ retryAt: Infinity }), flowAudioScore: () => () => 0,
+    getFlowCandidates: () => [], getSnapshot: () => ({ retryAt: Infinity }),
+    flowAudioScore: () => Object.assign(() => 0, { viaSeeds: () => 0 }), warmLibraryAudio: () => {},
   },
 }))
 

@@ -4,7 +4,7 @@ import { useSettings } from '../../state/settings'
 import type { HomePageData, ScTrack, Track } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
 import { recommendationService } from '../recommendations/service'
-import { flowMode, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary } from './flowBatch'
+import { flowMode, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary, warmFlowLibrary } from './flowBatch'
 import { useFlowRotation, useFlowTaste } from './flowFeedback'
 import { usePlayerField } from '../../player/usePlayer'
 import { fromQueue } from './mixOrder'
@@ -56,6 +56,7 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
     ? { ...libraryPool(library, hour?.tracks ?? picks, feedback), revision: rotation } : null,
     [restored, library, hour, picks, feedback, historyReady, rotation])
   const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool, [], mode) : [], [pool, mode])
+  useEffect(() => { warmFlowLibrary(base) }, [base])
   const hasData = !!data
   const [retry, setRetry] = useState(0)
   const [batch, setBatch] = useState<{ base: Track[]; mode: number; tracks: Track[]; rotation: number }>()

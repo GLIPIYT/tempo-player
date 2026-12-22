@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Track } from '../../types/models'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
-import { recentRecordings } from './flowRecency'
+import { recentRecordings, uniqueFlowTail } from './flowRecency'
 import { buildFlowTaste, flowVote } from './flowTaste'
 import { artistShortlist, artistTrail, spreadShuffledArtists } from './flowArtists'
 import { flowAcoustics } from '../recommendations/profile'
@@ -129,6 +129,81 @@ describe('My flow', () => {
     expect(score('a')).toBeGreaterThan(0)
     expect(score('b')).toBeLessThan(0)
     expect(score('unknown')).toBe(0)
+    expect(score.viaSeeds('unknown', ['a'])).toBeCloseTo(score('a') * .4)
+    expect(score.viaSeeds('unknown', ['b'])).toBeLessThan(0)
+    expect(score.viaSeeds('b', ['a'])).toBe(0)
+    expect(score.viaSeeds('unknown', ['unmeasured'])).toBe(0)
+    const ranked = flowBase([], [song(1), song(2)], likes, undefined, undefined, [],
+      key => score(key === 'local:1' ? 'b' : 'a'))
+    expect(ranked[0].id).toBe(2)
+  })
+
+  it('gives a relevant unknown artist a discovery slot across refills, excluding unrelated songs', () => {
+    const taste = buildFlowTaste([flowVote(pick(101).track)], [])
+    const known = pick(101, { affinity: 2, origins: ['a', 'b'] })
+    const fresh = pick(202, { seeds: ['soundcloud:101'], affinity: 1 })
+    const unrelated = pick(303, { affinity: 1 })
+    const previous = mixTracksToUnified(songs.slice(0, 5), 'mix').map(t => ({ ...t, flowPick: true }))
+    const choose = (pool: FlowCandidate[], before = previous) =>
+      blendFlow([], [], pool, likes, 0, 0, taste, undefined, undefined, [], before)[0]
+    expect(choose([known, unrelated]).externalId).toBe('101')
+    expect(choose([known, fresh], previous.slice(0, 4)).externalId).toBe('101')
+    const opened = choose([known, fresh])
+    expect(opened.externalId).toBe('202')
+    expect(opened.provenance?.recommendationId).toMatch(/:discovery$/)
+    const played = mixTracksToUnified([opened], 'mix').map(t => ({ ...t, flowPick: true }))
+    expect(choose([known, fresh], [...previous, ...played]).externalId).toBe('101')
+  })
+
+  it('prefers another source after a run from one seed and allows an independent confirmation', () => {
+    const earlier = mixTracksToUnified(songs.slice(0, 3), 'mix').map(t => ({ ...t, flowPick: true,
+      provenance: { origin: 'home' as const, seedIds: ['local:1'] } }))
+    const choose = (strong: FlowCandidate) => blendFlow([], [], [strong, pick(42, { seeds: ['local:2'] })],
+      likes, 0, 0, undefined, undefined, undefined, [], earlier)[0].externalId
+    expect(choose(pick(41, { affinity: 1 }))).toBe('42')
+    expect(choose(pick(41, { affinity: 1, seeds: ['local:1', 'local:3'] }))).toBe('41')
+  })
+
+  it('spaces suspected reposts across refills and favours a matching original over the uploader', () => {
+    const first = pick(301, { affinity: 2, origins: ['a', 'b'] })
+    first.track.title = 'CUPSIZE-я люблю котят (перезалив).mp3'
+    const second = pick(302, { affinity: 2, origins: ['a', 'c'] })
+    second.track.title = 'Другой — Чужой трек'
+    const clean = pick(303)
+    const result = blendFlow([], [], [first, second, clean], likes, 0)
+    expect(result.map(t => t.externalId)).toEqual(['301', '303', '302'])
+    const previous = mixTracksToUnified(result.slice(0, 1), 'mix')
+    expect(blendFlow([], [], [second, clean], likes, 0, 0, undefined, undefined, undefined, [], previous)[0].externalId).toBe('303')
+    const original = pick(304)
+    Object.assign(original.track, { title: 'Я люблю котят', artist: 'CUPSIZE', uploaderVerified: true })
+    expect(blendFlow([], [], [first, original], likes, 0).map(t => t.externalId)).toEqual(['304'])
+  })
+
+  it('distinguishes releases despite similar titles and deduplicates matching codes and reversed credits', () => {
+    const one = pick(401)
+    Object.assign(one.track, { title: 'Artist — Я люблю котят', isrc: 'GBABC0100001' })
+    const dup = pick(402)
+    Object.assign(dup.track, { title: 'Я люблю котят — Artist' })
+    const coded = pick(403)
+    Object.assign(coded.track, { title: 'Alternate title', isrc: 'GB-ABC-01-00001' })
+    const remix = pick(404)
+    Object.assign(remix.track, { title: 'Artist — Я люблю котят (Remix)' })
+    const other = pick(405)
+    Object.assign(other.track, { title: one.track.title, isrc: 'GBABC0100002' })
+    const longer = pick(406)
+    Object.assign(longer.track, { title: one.track.title, durationMs: 249_000 })
+    const ids = blendFlow([], [], [one, dup, coded, remix, other, longer], likes, 0).map(t => t.externalId)
+    expect(ids).toHaveLength(4)
+    expect(ids).toEqual(expect.arrayContaining(['403', '404', '405', '406']))
+  })
+
+  it('removes a newly matched fingerprint only in the generated tail', () => {
+    const [active, duplicate, next] = mixTracksToUnified(songs.slice(0, 3), 'mix')
+    const group = (key: string) => key === 'local:2' ? 'local:1' : key
+    expect(uniqueFlowTail([active, duplicate, next], 0, group)).toEqual([next])
+    expect(uniqueFlowTail([active, duplicate], 0, group)).toEqual([])
+    expect(uniqueFlowTail([active, duplicate, next], 1, group)).toBeUndefined()
+    expect(uniqueFlowTail([active, duplicate, { ...next, flowEntry: undefined }], 0, group)).toBeUndefined()
   })
 
   it('keeps recent SoundCloud likes and alternate uploads out of future picks after queue trimming', () => {

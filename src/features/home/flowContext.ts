@@ -86,27 +86,60 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   const fromList = playlists.activate(recent)
   const weekList = playlists.activate(weekly)
   const fromHistory = listeningLinks(listens, recent)
-  const cache = new WeakMap<FlowVote, { session: number; week: number }>()
+  const familiar = new Set(listens.map(e => voteTraits(e.row).artists[0]).filter(Boolean))
+  // Siblings from a recommendation seed can help immediately, even before
+  // the user has made playlists. Do not equate this with liking the seed.
+  const branches: Weights = new Map()
+  for (const [row, value] of recent) {
+    const parents = row.seedIds?.filter(key => key !== row.key)
+    if (!parents?.length) continue
+    for (const key of parents) branches.set(key, (branches.get(key) ?? 0) + value / parents.length)
+  }
+  const discoveries = listens.filter(item => item.discovery && now - item.at < 7 * DAY).slice(0, 6)
+  const response = discoveries.reduce((sum, item) => sum + item.value, 0)
+  const cache = new WeakMap<FlowVote, { session: number; week: number; link: number; weekLink: number }>()
   function fade(at: number) {
     const idle = Math.max(0, at - latest)
     return idle >= SESSION_GAP ? 0 : Math.exp(-idle / (18 * MINUTE))
   }
-  function score(row: FlowVote, at = Date.now()) {
-    if (!recent.size && !weekly.size) return 0
+  function parts(row: FlowVote, at: number) {
     let scores = cache.get(row)
     if (!scores) {
       const neighbour = fromHistory.get(voteTraits(row).artists[0]) ?? 0
       scores = {
-        session: recentStyle(row) + fromList(row) + neighbour + (exact.get(row.key) ?? 0) * .35,
-        week: Math.max(-.35, Math.min(.35, (weekStyle(row) + weekList(row)) * .38)),
+        session: recentStyle(row) + (exact.get(row.key) ?? 0) * .35,
+        link: fromList(row) + neighbour,
+        week: weekStyle(row),
+        weekLink: weekList(row),
       }
       cache.set(row, scores)
     }
     const age = Math.max(0, at - now)
-    const week = age < 7 * DAY ? scores.week * Math.exp(-age / (3 * DAY)) : 0
-    return Math.max(-1.3, Math.min(1.45, scores.session * fade(at) + week))
+    const weeklyFade = age < 7 * DAY ? Math.exp(-age / (3 * DAY)) : 0
+    const week = Math.max(-.35, Math.min(.35, (scores.week + scores.weekLink) * .38)) * weeklyFade
+    const session = (scores.session + scores.link) * fade(at)
+    return { session, links: scores.link * fade(at) + scores.weekLink * .38 * weeklyFade,
+      score: Math.max(-1.3, Math.min(1.45, session + week)) }
   }
-  return { score, vote: (key: string) => (exact.get(key) ?? 0) * fade(Date.now()) }
+  function branch(seeds: readonly string[], at = Date.now()) {
+    if (!seeds.length || !recent.size) return 0
+    const weight = fade(at)
+    if (!weight) return 0
+    const sum = seeds.reduce((total, key) => total + (exact.get(key) ?? 0) * .65
+      + (branches.get(key) ?? 0) * .45, 0) / Math.sqrt(seeds.length)
+    return Math.max(-.7, Math.min(.6, sum)) * weight
+  }
+  function* soundVotes(at = Date.now()): Generator<[string, number]> {
+    const weight = fade(at)
+    if (!weight) return
+    for (const [key, strength] of exact) yield [key, Math.max(-.55, Math.min(1, strength)) * weight]
+  }
+  return {
+    score: (row: FlowVote, at = Date.now()) => parts(row, at).score,
+    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, familiar,
+    discoveryInterval: response < -.6 ? 8 : response > .6 ? 4 : 6,
+    vote: (key: string) => (exact.get(key) ?? 0) * fade(Date.now()),
+  }
 }
 
 export type FlowContext = ReturnType<typeof flowContext>

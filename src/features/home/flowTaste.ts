@@ -1,3 +1,4 @@
+import { cleanUploadTitle, uploadCredit } from '../../soundcloud/uploadTitle'
 import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { normalizeRecordingText } from '../recommendations/identity'
 import { buildFlowTime, type FlowTimeEvent } from './flowTime'
@@ -18,6 +19,7 @@ export type FlowVote = {
   seedIds?: string[]
   tags?: string[]
   bpm?: number
+  isrc?: string | null
 }
 
 export type FlowArtist = { name: string; scId?: string }
@@ -37,7 +39,7 @@ export function flowVote(track: FlowInput): FlowVote {
   if ('durationMs' in track) return {
     key, title: track.title, artist: track.metadataArtist || track.artist, seconds: track.durationMs / 1000,
     genre: track.genre ?? null, aliases: [track.artist, track.uploaderName ?? ''],
-    tags: flowTags(track.tags), bpm: track.bpm ?? undefined,
+    tags: flowTags(track.tags), bpm: track.bpm ?? undefined, isrc: track.isrc,
   }
   const unified = 'sourceId' in track
   return {
@@ -103,10 +105,10 @@ function versionTags(name: string) {
 function describe(row: FlowVote) {
   // A typographic dash is also used without spaces. Keep ordinary hyphens
   // inside band names and titles such as "Anti-Hero".
-  const title = norm(row.title.replace(/[–—]/gu, ' - ')).replace(/\s*[([]\s*(?:official (?:audio|video|music video)|lyrics?(?: video)?|hq|hd|free download)\s*[)\]]/gu, '').trim()
-  const split = title.match(/^(.{1,90}?)\s+-\s+(.+)$/u)
-  const prefix = split && !onlyVersion(split[2]) ? split[1] : undefined
-  const name = prefix && split ? split[2] : title
+  const cleaned = cleanUploadTitle(row.title)
+  const split = uploadCredit(cleaned, row.artist, true)
+  const prefix = split && !onlyVersion(norm(split.title)) ? split.artist : undefined
+  const name = norm(prefix && split ? split.title : cleaned)
   const artists = new Set<string>()
   for (const credit of [prefix, row.artist, ...(row.aliases ?? [])]) {
     if (!credit) continue
@@ -120,15 +122,16 @@ function describe(row: FlowVote) {
     .map(name => name === 'hiphoprap' ? 'hiphop' : name === 'drumbass' || name === 'drumandbass' ? 'dnb' : name)
     .filter(Boolean))].slice(0, 4)
   const duration = row.seconds && row.seconds > 0 ? Math.min(12, Math.round(row.seconds / 30)) : null
-  const versions = versionTags(name)
-  const song = token(name.replace(/(?:sped|speed)[ ._-]*up/gu, 'speedup'))
+  const versioned = name.replace(/[[({]\s*(?:speed|sped|спид)\s*[\])}]/gu, '(speed up)')
+  const versions = versionTags(versioned)
+  const song = token(versioned.replace(/(?:sped|speed)[ ._-]*up/gu, 'speedup'))
   const credits = [...artists]
   const recording = credits.length && song ? JSON.stringify([credits[0], song, versions]) : null
   const tags = [...new Set((row.tags ?? []).map(token).filter(tag => tag.length > 1 && !ignoredTags.has(tag)
     && !genres.includes(tag) && !artists.has(tag) && !markerFor(tag) && !/^\d+$/u.test(tag)))]
   // Neighbouring 8 BPM bands overlap. Missing or implausible tempos are neutral.
   const tempo = row.bpm && row.bpm >= 45 && row.bpm <= 230 ? Math.round(row.bpm / 8) : null
-  return { artists: credits, genres, duration, versions, recording, tags, tempo }
+  return { artists: credits, genres, duration, versions, recording, tags, tempo, song, prefix: !!prefix }
 }
 
 type Traits = ReturnType<typeof describe>
@@ -275,12 +278,23 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   // Skips can narrow the choices, but cannot by themselves establish what
   // the user likes. Keep the starter mix until there is positive evidence.
   const positiveCount = liked.size + [...engagement.values()].filter(value => value > 0).length
+  const knownArtist = (name: string) => !name || artists.has(name) || preferred.has(name)
+    || !!context?.familiar.has(name)
+  const branchScore = (seeds: readonly string[]) => context?.branch(seeds) ?? 0
+  const sessionImpact = (track: FlowInput) => context?.impact(timeRow(track))
   function* acousticVotes(): Generator<[string, number]> {
+    // Let the current direction take a few slots ahead of an old favourites
+    // list. A single skip must never override an explicit vote.
+    if (context) for (const [key, strength] of context.soundVotes()) {
+      if (!liked.has(key) && !blocked.has(key)) yield [key, strength]
+    }
     for (const key of liked) yield [key, 1]
     for (const key of blocked) yield [key, -1]
     yield* engagement
   }
-  return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes }
+  return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
+    liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, branchScore,
+    sessionImpact, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

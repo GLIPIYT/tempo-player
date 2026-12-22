@@ -11,6 +11,7 @@ export interface FlowListen extends FlowTimeEvent {
   day: number
   until: number
   manual: boolean
+  discovery?: boolean
   playlist?: number
 }
 
@@ -31,6 +32,7 @@ export function collectListen(history: Map<string, FlowListen>, event: Listening
     row, key, at, value, revision: event.revision, day: localDay(at),
     until: Math.min(now, at + event.elapsedSec * 1000),
     manual: event.startReason === 'manual', playlist: event.playlistId,
+    discovery: track.provenance?.recommendationId?.endsWith(':discovery'),
   })
   return true
 }

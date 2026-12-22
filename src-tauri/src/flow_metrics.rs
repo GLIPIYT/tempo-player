@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 
-const MAX_COUNTERS: usize = 40;
+const MAX_COUNTERS: usize = COUNTER_KEYS.len();
 const MAX_KEY_LENGTH: usize = 48;
 const MAX_SESSION_LENGTH: usize = 64;
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
@@ -41,6 +41,19 @@ const COUNTER_KEYS: &[&str] = &[
     "mbAssistedReplaced",
     "scQueued",
     "scPlayed",
+    "sessionPositivePlayed",
+    "sessionNegativePlayed",
+    "connectionsPlayed",
+    "soundScored",
+    "soundPlayed",
+    "soundSeedPlayed",
+    "discoveryQueued",
+    "discoveryPlayed",
+    "repostDeferred",
+    "duplicatesExcluded",
+    "listensPositive",
+    "skipsLearning",
+    "listensNeutral",
 ];
 static LOG_WRITE: Mutex<()> = Mutex::new(());
 

@@ -37,6 +37,28 @@ describe('Listening memory in My flow', () => {
   })
   afterEach(() => { vi.useRealTimers() })
 
+  it('adapts related uploads within the session, then retires the shared seed signal', () => {
+    const seed = ['soundcloud:123']
+    const full = play(first, now - 7 * minute)
+    const skip = play(ambient, now - minute, 4)
+    for (const event of [full, skip]) event.track.provenance = { origin: 'home', seedIds: seed }
+    learnFlowListening([full])
+    expect(getFlowTaste().branchScore(seed)).toBeGreaterThan(0)
+    expect(getFlowTaste().branchScore(['soundcloud:999'])).toBe(0)
+    learnFlowListening([skip])
+    expect(getFlowTaste().branchScore(seed)).toBeLessThan(0)
+    vi.advanceTimersByTime(26 * minute)
+    expect(getFlowTaste().branchScore(seed)).toBe(0)
+    expect(getFlowTaste().isBlocked(ambient)).toBe(false)
+  })
+
+  it.each([[180, 4], [4, 8], [.5, 6]])('adapts discovery cadence to %s seconds heard', (time, interval) => {
+    const events = [first, ambient].map((song, i) => play(song, now - (i + 1) * 4 * minute, time))
+    for (const event of events) event.track.provenance = { origin: 'home', recommendationId: 'flow:' + event.id + ':discovery' }
+    learnFlowListening(events)
+    expect(getFlowTaste().discoveryInterval).toBe(interval)
+  })
+
   it('lets the last few listens change direction and fades the session on idle', () => {
     const rock = song(10, 'New', 'rock'), calm = song(11, 'Other', 'ambient')
     learnFlowListening([play(first, now - 11 * minute)])

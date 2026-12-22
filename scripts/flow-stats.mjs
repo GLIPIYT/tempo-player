@@ -52,6 +52,13 @@ for (const path of paths) {
   console.log(`Поиск оригиналов в SoundCloud · запросов ${sum('scSearches')}, ошибок ${sum('scSearchErrors')}`)
   console.log(`Перезаливы · найдено оригиналов ${sum('originalsFound')}, заменено в очереди ${sum('originalsReplaced')}, заиграли ${sum('originalsPlayed')}, только ссылка при воспроизведении ${sum('originalsLinkOnly')}`)
   console.log(`Из них с помощью MusicBrainz · найдено ${sum('mbAssistedFound')}, заменено ${sum('mbAssistedReplaced')}`)
+  if (rows.some(row => 'soundScored' in row)) {
+    console.log(`Завершённые прослушивания рекомендаций · положительных ${sum('listensPositive')}, пропусков с влиянием на вкус ${sum('skipsLearning')}, нейтральных ${sum('listensNeutral')}`)
+    console.log(`Краткая память · среди заигравших треков получили прибавку ${sum('sessionPositivePlayed')}, штраф ${sum('sessionNegativePlayed')}, бонус за связи ${sum('connectionsPlayed')}`)
+    console.log(`Звучание · оценка по аудио изменилась у ${sum('soundScored')}, из них играли ${sum('soundPlayed')}. По звучанию исходного трека в подборе · ${sum('soundSeedPlayed')}`)
+    console.log(`Открытия · в очереди ${sum('discoveryQueued')}, играли ${sum('discoveryPlayed')}`)
+    console.log(`Повторы · исключено копий ${sum('duplicatesExcluded')}, отложено возможных перезаливов ${sum('repostDeferred')}`)
+  }
   printed = true
 }
 if (!printed) console.log('Лог потока пока пуст. Можно указать файл командой npm run flow:stats -- "путь к flow-metrics.jsonl".')

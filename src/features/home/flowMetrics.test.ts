@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
+import type { ListeningEvent } from '../recommendations/types'
 import { createFlowMetrics, flowMetrics, flushFlowMetrics } from './flowMetrics'
 import { blendFlow } from './flowRanking'
 import { buildFlowTaste } from './flowTaste'
@@ -28,6 +29,32 @@ const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
 })
 
 describe('Local My flow metrics', () => {
+  it('distinguishes real audio, indirect evidence and discovery without counting repeated snapshots', () => {
+    const stats = createFlowMetrics(() => {})
+    const source = stats.choice({} as Track, { session: .3, linked: true, audio: 'track' })
+    stats.stage(pick, stats.choice(source, { discovery: true }))
+    stats.observe(pick)
+    expect(stats.snapshot()).toMatchObject({ discoveryQueued: 1, discoveryPlayed: 0, soundPlayed: 0 })
+    stats.observe(pick, true)
+    stats.observe(pick, true)
+    const indirect = { ...pick, sourceId: '79', flowEntry: 'next' }
+    stats.stage(indirect, stats.choice({} as Track, { session: -.1, audio: 'seed' }))
+    stats.observe(indirect, true)
+    const skipped = { id: 'test-play', finished: true, endReason: 'next', durationSec: 180, elapsedSec: 4, coveredSec: 4,
+      track: { provenance: { origin: 'home', recommendationId: 'flow:test' } } } as ListeningEvent
+    stats.listen({ ...skipped, finished: false })
+    stats.listen({ ...skipped, track: { ...skipped.track, provenance: undefined } })
+    expect(stats.snapshot().skipsLearning).toBe(0)
+    stats.listen(skipped)
+    stats.listen(skipped)
+    stats.listen({ ...skipped, id: 'tap', elapsedSec: .5, coveredSec: .5 })
+    stats.listen({ ...skipped, id: 'full', endReason: 'end', elapsedSec: 180, coveredSec: 180 })
+    expect(stats.snapshot()).toMatchObject({ soundPlayed: 1, soundSeedPlayed: 1, discoveryPlayed: 1,
+      sessionPositivePlayed: 1, sessionNegativePlayed: 1, connectionsPlayed: 1,
+      skipsLearning: 1, listensNeutral: 1, listensPositive: 1 })
+    expect(JSON.stringify(stats.snapshot())).not.toContain('test-play')
+  })
+
   it('counts accepted edits once, and only counts playback after it starts', () => {
     const stats = createFlowMetrics(() => {})
     const proposed = stats.choice({} as Track, { ranked: true, replacedId: '77' })

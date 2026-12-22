@@ -378,29 +378,53 @@ function audioSimilarity(candidate: number[][], windows: number[][]) {
 export function flowAcoustics(features: ReadonlyMap<string, RecommendationContext['features'][number]>,
   votes: Iterable<readonly [string, number]>) {
   const refs: { key: string; windows: number[][]; vote: number }[] = []
+  const taken = new Set<string>()
   let positives = 0, negatives = 0
   for (const [key, vote] of votes) {
-    if (!vote || (vote > 0 ? positives : negatives) >= 10) continue
+    if (!Number.isFinite(vote) || Math.abs(vote) < .04 || taken.has(key)
+      || (vote > 0 ? positives : negatives) >= 10) continue
     const windows = sonaraWindows(features.get(key))
     if (!windows) continue
+    taken.add(key)
     refs.push({ key, windows, vote })
     if (vote > 0) positives++
     else negatives++
     if (positives >= 10 && negatives >= 10) break
   }
-  return (key: string) => {
-    if (!refs.length) return 0
+  const scores = new Map<string, number | null>()
+  function measure(key: string) {
+    if (!refs.length) return null
+    if (scores.has(key)) return scores.get(key)!
     const candidate = sonaraWindows(features.get(key))
-    if (!candidate) return 0
-    let positive = 0, negative = 0
+    if (!candidate) { scores.set(key, null); return null }
+    let positive = 0, negative = 0, support = 0
     for (const ref of refs) {
       if (ref.key === key) continue
-      const evidence = Math.max(0, audioSimilarity(candidate, ref.windows) - .35) * ref.vote
+      // Require actual proximity. One matching style is sufficient and a
+      // second independent recording can corroborate it without swamping it.
+      const evidence = Math.max(0, audioSimilarity(candidate, ref.windows) - .37) * ref.vote
+      support = Math.max(support, Math.min(positive, evidence))
       positive = Math.max(positive, evidence)
       negative = Math.min(negative, evidence)
     }
-    return positive + negative
+    const value = Math.max(-.8, Math.min(.9, (positive + support * .25 + negative) * 2.2))
+    scores.set(key, value)
+    return value
   }
+  const score = (key: string) => measure(key) ?? 0
+  // An unheard online song is not an acoustic match. A known neighbouring
+  // seed is weaker evidence and is reported separately from a direct score.
+  return Object.assign(score, {
+    viaSeeds(key: string, seeds: readonly string[]) {
+      if (!refs.length || !seeds.length || measure(key) !== null) return 0
+      let sum = 0, count = 0
+      for (const seed of seeds.slice(0, 4)) {
+        const value = measure(seed)
+        if (value !== null) { sum += value; count++ }
+      }
+      return count ? sum / count * .4 : 0
+    },
+  })
 }
 
 export function acousticAffinity(candidateKey: string, profile: TasteProfile): number | null {

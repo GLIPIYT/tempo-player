@@ -1,13 +1,15 @@
-import type { ScTrack, Track } from '../../types/models'
+import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { normalizeRecordingText, recordingIdentity } from '../recommendations/identity'
-import { flowKey, type FlowTaste } from './flowTaste'
+import { flowKey, flowVote, type FlowTaste } from './flowTaste'
 import type { StarterPlan } from './flowStarter'
 import { beforeCatalog } from './flowCatalog'
 import { flowMetrics } from './flowMetrics'
 import { flowVariation } from './flowVariation'
 import { ARTIST_GAP, ArtistWindow } from './flowArtists'
+import { FlowCopies, possibleRepost } from './flowCopies'
+import { FlowDiscovery } from './flowDiscovery'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -18,6 +20,7 @@ export interface FlowCandidate {
   origins: string[]
   affinity: number
   sound?: number
+  seedSound?: number
 }
 
 const norm = (value: string | null | undefined) => normalizeRecordingText(value ?? '').replace(/ё/g, 'е')
@@ -35,7 +38,7 @@ const weight = (track: Track, liked: ReadonlySet<number>, feedback?: FlowTaste) 
 // Prioritize the hour's songs and fill sparse histories from the user's own
 // library. Prefer a local copy to another upload of the same recording.
 export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string,
-  previousArtists: readonly string[] = []) {
+  previousArtists: readonly string[] = [], sound?: (key: string) => number) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
@@ -45,21 +48,25 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
   })
   const head = new Set(hour)
   const ranked: { song: Track; artist: string; score: number }[] = []
-  const copies = new Map<string, number>()
+  const copies = new FlowCopies<number>()
   songs.forEach((song, i) => {
     const artist = norm(song.artistName)
-    const title = norm(song.title)
-    const name = title.startsWith(artist + ' - ') ? title.slice(artist.length + 3) : title
-    const key = feedback?.recordingKey(song) ?? artist + '\n' + name
+    const row = feedback?.rowFor(song) ?? flowVote(song)
     const variation = rotation === undefined ? 0 : .38 * flowVariation(rotation + '/' + sourceKey(song))
-    const score = (head.has(song) ? 2 : 0) + weight(song, liked, feedback) - i / 2000 + (feedback?.score(song) ?? 0) + variation
-    const other = copies.get(key)
-    if (artist && other != null && sameLength(ranked[other].song.durationSec, song.durationSec)) {
+    const audio = sound?.(row.key) ?? 0
+    const impact = feedback?.sessionImpact(song)
+    if (audio) flowMetrics.mark('soundScored', row.key)
+    if (feedback) flowMetrics.choice(song, { audio: audio ? 'track' : undefined,
+      session: impact?.session, linked: (impact?.links ?? 0) > .01 })
+    const score = (head.has(song) ? 2 : 0) + weight(song, liked, feedback) - i / 2000
+      + (feedback?.score(song) ?? 0) + variation + audio
+    const other = copies.find(row)
+    if (other != null) {
       ranked[other].score = Math.max(ranked[other].score, score)
       if (song.source === 'local' && ranked[other].song.source !== 'local') ranked[other].song = song
       return
     }
-    copies.set(key, ranked.length)
+    copies.add(row, ranked.length)
     ranked.push({ song, artist: feedback?.artistKey(song) ?? artist, score })
   })
   const counts = new Map<string, number>()
@@ -109,7 +116,7 @@ function sameLength(a: number | null, b: number | null) {
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
   spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan, rotation?: string,
-  previousArtists: readonly string[] = []) {
+  previousArtists: readonly string[] = [], previous: readonly UnifiedTrack[] = []) {
   const pure = spacing === 0
   if (pure) base = []
   else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
@@ -122,7 +129,8 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const artistKey = (track: Track | undefined) => track ? feedback?.artistKey(track) ?? norm(track.artistName) : ''
   const taste = new Map<string, number>()
   const inFlow = new Set(base.map(sourceKey))
-  const baseRecordings = new Set<string>()
+  const baseCopies = new FlowCopies<boolean>()
+  for (const track of base) baseCopies.add(feedback?.rowFor(track) ?? flowVote(track), true)
   for (const track of [...base, ...library]) {
     const id = sourceKey(track)
     if (byId.has(id) || feedback?.isBlocked(track)) continue
@@ -145,27 +153,26 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const title = norm(track.title).split(' - ').at(-1) ?? ''
     if (!titles.has(compact(title)) && !/[([]| - /u.test(norm(track.title))) continue
     const { key } = libraryRecording(track)
-    if (inFlow.has(sourceKey(track))) {
-      baseRecordings.add(key)
-      if (feedback) baseRecordings.add(feedback.recordingKey(track) ?? key)
-    }
     const rows = byRecording.get(key) ?? []
     rows.push(track)
     byRecording.set(key, rows)
   }
 
-  type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string }
+  type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string
+    seeds: string[]; discovery: boolean; repost: boolean; quality: number }
   const pool = new Map<string, Pick>()
-  const groups = new Set<string>()
+  const groups = new Map<string, string>()
+  const copies = new FlowCopies<string>()
   candidates.forEach((item, index) => {
     const sc = item.track
     if (feedback?.isBlocked(sc, item.group)) return
     if (!canPlaySoundCloudTrack(sc) || sc.durationMs < 20_000 || !sc.title.trim()) return
     const { key: catalogKey, artist, seconds } = identities[index]
-    const key = feedback?.recordingKey(sc) ?? catalogKey
-    if (inFlow.has('soundcloud:' + sc.id) || baseRecordings.has(key) || baseRecordings.has(catalogKey) || groups.has(item.group)) return
-    const copies = byRecording.get(catalogKey)?.filter(track => artist && sameLength(track.durationSec, seconds))
-    const local = copies?.find(track => track.source === 'local') ?? byId.get('soundcloud:' + sc.id) ?? copies?.[0]
+    const row = feedback?.rowFor(sc) ?? flowVote(sc)
+    const key = groups.get(item.group) ?? copies.find(row) ?? row.key
+    const owned = byRecording.get(catalogKey)?.filter(track => artist && sameLength(track.durationSec, seconds))
+    if (inFlow.has(row.key) || baseCopies.find(row) || owned?.some(track => inFlow.has(sourceKey(track)))) return
+    const local = owned?.find(track => track.source === 'local') ?? byId.get('soundcloud:' + sc.id) ?? owned?.[0]
     if (local && local.skipCount >= 3 && local.skipCount > local.playCount * 2 && !liked.has(local.id)
       && (feedback?.seedStrength(local) ?? 0) <= 0) return
 
@@ -182,26 +189,45 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const raw = beforeCatalog(sc)
     const ranked = !!(raw && feedback && Math.abs(feedback.score(raw) - tasteScore) > 1e-6)
     if (ranked) flowMetrics.mark('mbRankedTracks', sc.id)
-    const score = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
-      + tasteScore + (item.sound ?? 0)
+    const repost = possibleRepost(sc, row)
+    const branch = feedback?.branchScore(item.seeds) ?? 0
+    const audio = item.sound ?? 0
+    if (audio) flowMetrics.mark('soundScored', row.key)
+    const relevance = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
+      + tasteScore + audio + (item.seedSound ?? 0) + branch
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked, feedback) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
-    if (!pure && score < .78) return
-    groups.add(item.group)
-    if ((pool.get(key)?.score ?? -Infinity) >= score) return
+    if (!pure && relevance < .78) return
+    const score = relevance - (repost ? .85 : 0)
+    groups.set(item.group, key)
+    const other = pool.get(key)
+    const quality = sc.uploaderVerified || item.replacedId ? 2 : repost ? 0 : 1
+    if (other) {
+      const keep = other.quality > quality || (other.quality === quality && other.score >= score)
+      if (other.id !== sc.id) flowMetrics.mark('duplicatesExcluded', 'soundcloud:' + (keep ? sc.id : other.id))
+      if (keep) return
+    } else copies.add(row, key)
     // An owned copy is useful evidence in every mode. In streaming-only
     // mode an exact match must still point to the SoundCloud recording.
     const copy = spacing == null ? local : byId.get('soundcloud:' + sc.id)
     const track = copy ? (spacing == null ? copy : { ...copy }) : transientSoundCloudTrack(sc)
     if (!copy || spacing != null) {
-      flowMetrics.choice(track, { replacedId: item.replacedId, ranked })
+      const impact = feedback?.sessionImpact(sc)
+      flowMetrics.choice(track, { replacedId: item.replacedId, ranked, session: (impact?.session ?? 0) + branch,
+        linked: (impact?.links ?? 0) > .01 || branch > .01,
+        audio: audio ? 'track' : item.seedSound ? 'seed' : undefined })
       track.provenance = {
         origin: 'home', placement: 'home', selection: 'queue', recordingGroup: item.group,
         recordingKey: item.group, recommendationId: 'flow:' + sc.id + ':' + track.addedAt,
         seedTrackKey: item.seeds[0], seedIds: item.seeds,
       }
     }
-    pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0] })
+    const discovery = !!feedback?.positiveCount && !repost && !local && !artistTaste.has(credit)
+      && !feedback.knownArtist(credit) && tasteScore >= -.1 && branch >= -.1 && audio >= -.05
+      && (audio > .08 || branch > .05 || seed > .2 || tasteScore > .18 || genre > .12
+        || item.seeds.some(id => feedback.channelVote(id) > .18))
+    pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0],
+      seeds: item.seeds, discovery, repost, quality })
   })
 
   // Keep the relevance threshold and the best version of each recording
@@ -213,6 +239,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const used = new Set<string>()
   const usedSeeds = new Map<string, number>()
   const trail = new ArtistWindow(previousArtists.length || !starter?.previousArtist ? previousArtists : [starter.previousArtist])
+  const discovery = new FlowDiscovery(previous, feedback?.discoveryInterval ?? 6)
   const baseArtists = base.map(artistKey)
   let gap = (spacing ?? 2) - preceding
   const limit = starter?.slots.length ?? 24
@@ -220,6 +247,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (i > 0 && !pure) {
       result.push(base[i - 1])
       trail.add(baseArtists[i - 1])
+      discovery.afterRepost = possibleRepost(base[i - 1])
       gap--
     }
     if (gap > 0) continue
@@ -229,18 +257,26 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     }
     const upcoming = baseArtists.slice(i, i + ARTIST_GAP - 1)
     const slot = starter?.slots[result.length]
+    const explore = discovery.due()
     let best: Pick | undefined, top = -Infinity, bestTier = -1
+    let deferred: string | undefined
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue
       const direction = starter?.picks.get(pick.id)
       const next = upcoming.indexOf(pick.artist)
       const artistTier = trail.priority(pick.artist, next < 0 ? undefined : next + 1)
       const channelMatch = slot && (slot === 'personal' ? !direction : !!direction)
-      const tier = artistTier * 2 + Number(!!channelMatch)
+      const consecutive = discovery.afterRepost && pick.repost
+      if (consecutive) deferred ??= pick.id
+      const novelty = explore && pick.discovery && discovery.unseen(pick.artist) && !previousArtists.includes(pick.artist)
+      // Avoid consecutive unconfirmed uploads even across two refills. Keep
+      // artist spacing ahead of exploration and fall back for a sparse pool.
+      const tier = artistTier * 4 + Number(!!channelMatch) + Number(novelty) * 2
+        + (!consecutive && artistTier >= ARTIST_GAP ? 12 : 0)
       if (tier < bestTier) continue
       const bonus = !direction ? 0 : slot === 'explore'
         ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
-      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0)
+      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - discovery.repetition(pick.seeds)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
       if (tier > bestTier || score > top) { top = score; best = pick; bestTier = tier }
     }
@@ -248,10 +284,17 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     // Let the next refill seek more artists before committing a long
     // same-artist tail. Always leave a playable batch for a small pool.
     if (pure && result.length >= ARTIST_GAP && trail.priority(best.artist) < ARTIST_GAP) break
+    if (deferred && !best.repost) flowMetrics.mark('repostDeferred', deferred)
     pool.delete(best.key)
     if (starter && best.track.provenance) {
       best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt
     }
+    const opened = explore && best.discovery && discovery.unseen(best.artist) && !previousArtists.includes(best.artist)
+    if (opened && best.track.provenance) {
+      best.track.provenance.recommendationId += ':discovery'
+      flowMetrics.choice(best.track, { discovery: true })
+    }
+    discovery.add(best.artist, best.seeds, opened, best.repost)
     result.push(best.track)
     trail.add(best.artist)
     used.add(best.artist)

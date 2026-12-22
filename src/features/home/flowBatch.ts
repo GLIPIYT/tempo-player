@@ -13,6 +13,7 @@ import { warmFlowCatalog } from './flowCatalog'
 import { cachedFlowSets, directStream } from './flowPlaylistCache'
 import { flowVariation } from './flowVariation'
 import { artistShortlist, artistTrail } from './flowArtists'
+import { trackToUnified } from '../../utils/unified'
 
 const none: Track[] = []
 // Keep the five upcoming covers on the wheel stable, then consult the
@@ -92,7 +93,8 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
   const rotation = local.filter(track => !recent(track))
   const sparse = rotation.every(track => track.source === 'soundcloud')
     && new Set(rotation.map(sourceKey)).size < MIN_STREAM_LIBRARY
-  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played, artists,
+  const sound = recommendationService.flowAudioScore(feedback.acousticVotes())
+  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played, artists, sound,
     hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
@@ -124,7 +126,12 @@ export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: Uni
     : fresh(pool.offline, recent, last && queueKey(last))
   const hour = pool.hour.filter(track => !recent.has(sourceKey(track)) && !pool.recent(track)
     && (mode < 0 || pool.kept(track)))
-  return flowBase(hour, local, pool.liked, pool.feedback, pool.rotationKey, pool.artists)
+  return flowBase(hour, local, pool.liked, pool.feedback, pool.rotationKey, pool.artists, pool.sound)
+}
+
+export function warmFlowLibrary(base: Track[]) {
+  const files = base.filter(track => track.source === 'local' || track.source === 'youtube')
+  if (files.length) recommendationService.warmLibraryAudio(files.slice(0, 12).map(track => trackToUnified(track)))
 }
 
 let relatedCache: { key: string; time: number; result: Promise<FlowCandidate[]> } | null = null
@@ -250,7 +257,8 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
       .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track)
         && feedback.seedStrength(track) >= 0 && feedback.channelVote(sourceKey(track)) >= 0
         && (!('sourceId' in track) || feedback.seedStrength(track) > 0 || track.flowEntry?.startsWith('first-')))
-      .map(track => ({ track, score: feedback.seedStrength(track) + feedback.timeScore(track) + feedback.contextScore(track) }))
+      .map(track => ({ track, score: feedback.seedStrength(track) + feedback.timeScore(track)
+        + feedback.contextScore(track) + pool.sound(sourceKey(track)) + feedback.branchScore([sourceKey(track)]) }))
       .sort((a, b) => b.score - a.score)
     const distinct = artistShortlist(sources, item => feedback.artistKey(item.track), 12)
     const seeds = new Set(distinct.map(({ track }) => 'sourceId' in track ? track.sourceId : track.externalId)
@@ -317,10 +325,12 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     preceding++
   }
   const spacing = !base.length ? 0 : mode
-  const audioScore = recommendationService.flowAudioScore(feedback.acousticVotes())
-  candidates = candidates.map(item => ({ ...item, sound: audioScore('soundcloud:' + item.track.id) }))
+  candidates = candidates.map(item => {
+    const key = 'soundcloud:' + item.track.id
+    return { ...item, sound: pool.sound(key), seedSound: pool.sound.viaSeeds(key, item.seeds) }
+  })
   const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked,
-    spacing, preceding, feedback, starter?.plan, pool.rotationKey, pool.artists)
+    spacing, preceding, feedback, starter?.plan, pool.rotationKey, pool.artists, previous)
   // A short first batch lets the next refill react after just a few songs.
   const result = !base.length && pool.sparse ? ranked.slice(0, 8) : coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
@@ -337,7 +347,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
   const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
   const unused = known.filter(track => !pool.recent(track))
-  if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey, pool.artists)
+  if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound)
   // Only after exhausting discovery, try the oldest part of the listening
   // window. Never relax the queue exclusion, even for an alternate upload.
   const cooling = recentRecordings(pool.played.slice(-64), previous, recommendationService.flowRecordingGroup)
@@ -345,5 +355,5 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const oldest = new Map(pool.played.map((row, i) => [row.key, i]))
   const eligible = reserve.filter(track => oldest.has(sourceKey(track)))
     .sort((a, b) => oldest.get(sourceKey(a))! - oldest.get(sourceKey(b))!)
-  return flowBase([], eligible.slice(0, 8), pool.liked, feedback, pool.rotationKey, pool.artists).slice(0, 1)
+  return flowBase([], eligible.slice(0, 8), pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound).slice(0, 1)
 }

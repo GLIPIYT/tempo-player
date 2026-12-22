@@ -4,13 +4,12 @@ import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { getKnownSoundCloudTrack, rememberSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import { transientSoundCloudTrack } from '../../utils/transientTracks'
 import { scTrackToUnified } from '../../providers/soundcloudProvider'
-import { chooseOriginal, flowCredit, originalConfidence, soundCloudSongLink } from './flowCredits'
+import { chooseOriginal, flowCredit, flowOwnerKeys, originalConfidence, soundCloudSongLink } from './flowCredits'
 import { beforeCatalog, withCatalog } from './flowCatalog'
 import { flowMetrics } from './flowMetrics'
 import { directStream } from './flowPlaylistCache'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
-import { normalizeRecordingText } from '../recommendations/identity'
 
 // Only retain positive matches for this session. Both an earlier upload and
 // the artist's recording can occur in search, cached pages or a saved queue.
@@ -44,10 +43,11 @@ export function resolvePoolOriginals(candidates: FlowCandidate[], allowed: (item
   for (const item of candidates) {
     for (const track of [item.track, ...(item.alternates ?? [])]) {
       if (!track.uploaderId) continue
-      const owner = normalizeRecordingText(track.uploaderName || track.artist).replace(/ё/g, 'е')
-      const bucket = owners.get(owner) ?? []
-      bucket.push(track)
-      owners.set(owner, bucket)
+      for (const owner of flowOwnerKeys(track)) {
+        const bucket = owners.get(owner) ?? []
+        bucket.push(track)
+        owners.set(owner, bucket)
+      }
     }
   }
   const result: FlowCandidate[] = []
@@ -87,6 +87,8 @@ async function findOriginal(source: ScTrack) {
   const hits = await api.scSearchTracks((artist + ' ' + title).slice(0, 170), 18, 0)
   const best = chooseOriginal(source, hits)
   if (best) return best
+  // An ambiguous corroborated match must not be overridden by a weaker hit.
+  if (hits.some(hit => originalConfidence(source, hit) > 1)) return
   // Some SC search responses omit the user's verification flag. Resolve
   // only one exact account, never the first fuzzy search hit.
   const possible = hits.filter(hit => originalConfidence(source, hit) === 1)
@@ -94,7 +96,9 @@ async function findOriginal(source: ScTrack) {
   if (!candidate?.uploaderId || possible.some(t => t.uploaderId !== candidate.uploaderId)) return
   const account = await api.scGetArtist(candidate.uploaderId)
   if (account.id !== candidate.uploaderId || !account.verified) return
-  return chooseOriginal(source, [{ ...candidate, uploaderName: account.username, uploaderVerified: true }])
+  return chooseOriginal(source, possible.map(hit => ({
+    ...hit, uploaderName: account.username, uploaderVerified: true,
+  })))
 }
 
 // One background lookup at a time even when playback, preview and queue

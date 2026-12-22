@@ -3,6 +3,7 @@ import { parseLrc, shiftLyricsLines } from './lrc'
 import { overridePlaybackResult } from './playbackDocument'
 import { createPlaybackTiming } from './playbackTiming'
 import { sha256Hex } from './sha256'
+import { soundCloudLyricsQuery } from '../../soundcloud/uploadTitle'
 import { lyricTimingAt, resolveLyricTiming, type LyricTimingAnalysis, type ResolvedLyricsTiming } from './timingResolver'
 import type { LyricsResult } from './types'
 import type { VocalTimingEvidence } from './analysis/vocalContract'
@@ -168,7 +169,10 @@ async function fetchLyrics(track: LyricsTrack, cacheOnline: boolean): Promise<Ca
   }
   if (track.title.trim()) {
     try {
-      const data = await api.fetchOnlineLyrics(track.artists[0] ?? '', track.title, track.album ?? null, track.durationSec ?? null)
+      const query = track.source === 'soundcloud'
+        ? soundCloudLyricsQuery(track.title, track.artists[0] ?? '')
+        : { artist: track.artists[0] ?? '', title: track.title }
+      const data = await api.fetchOnlineLyrics(query.artist, query.title, track.album ?? null, track.durationSec ?? null)
       if (data) {
         const lines = data.syncedLrc ? parseLrc(data.syncedLrc) : null
         const result: LyricsResult | null = lines?.length ? { kind: 'synced', lines }

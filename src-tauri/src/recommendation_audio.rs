@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::codecs::{CodecParameters, DecoderOptions};
 use symphonia::core::errors::Error as DecodeError;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
@@ -49,7 +49,8 @@ CREATE INDEX idx_recommendation_audio_content
  WHERE supported=1 AND content_hash IS NOT NULL;
 "#;
 
-const ALGORITHM_VERSION: &str = "chromaprint-test2-sonara-15fb81d-windows-v3";
+// Retry cached "unsupported" results from the old Matroska reader on demand.
+const ALGORITHM_VERSION: &str = "chromaprint-test2-sonara-15fb81d-windows-v4";
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DURATION_SEC: f64 = 6.0 * 60.0 * 60.0;
 const MAX_DECODE_SEC: f64 = 90.0;
@@ -723,6 +724,26 @@ fn validate_request(
     Ok(())
 }
 
+// Matroska stores a layout without a channel mask, and its duration is in
+// time-base ticks (often milliseconds), not necessarily PCM samples.
+fn audio_channels(params: &CodecParameters) -> Option<usize> {
+    params
+        .channels
+        .or_else(|| params.channel_layout.map(|layout| layout.into_channels()))
+        .map(|channels| channels.count())
+        .filter(|count| (1..=MAX_CHANNELS).contains(count))
+}
+
+fn audio_duration(params: &CodecParameters, rate: u32) -> Option<f64> {
+    let frames = params.n_frames?;
+    if let Some(base) = params.time_base {
+        let time = base.calc_time(frames);
+        Some(time.seconds as f64 + time.frac)
+    } else {
+        Some(frames as f64 / f64::from(rate))
+    }
+}
+
 fn decode_fingerprint(
     path: &Path,
     cancel: &AtomicBool,
@@ -784,11 +805,7 @@ fn decode_fingerprint(
             signal_sec: 0.0,
         });
     };
-    let Some(channels) = codec_params
-        .channels
-        .map(|channels| channels.count())
-        .filter(|channels| *channels > 0 && *channels <= MAX_CHANNELS)
-    else {
+    let Some(channels) = audio_channels(&codec_params) else {
         return Ok(DecodedAudio {
             supported: false,
             fingerprint: None,
@@ -1036,17 +1053,15 @@ fn extract_window(
         .sample_rate
         .filter(|r| *r > 0 && *r <= MAX_SAMPLE_RATE)?;
     if let Some(expected) = expected_duration {
-        let actual = params.n_frames? as f64 / f64::from(rate);
+        let actual = audio_duration(&params, rate)?;
         if (actual - expected).abs() > 2.0_f64.max(expected * 0.01) {
             return None;
         }
     }
-    let channels = params.channels?.count();
-    if channels == 0
-        || channels > MAX_CHANNELS
-        || params
-            .max_frames_per_packet
-            .is_some_and(|n| n > MAX_PACKET_FRAMES)
+    audio_channels(&params)?;
+    if params
+        .max_frames_per_packet
+        .is_some_and(|n| n > MAX_PACKET_FRAMES)
     {
         return None;
     }
@@ -1182,6 +1197,56 @@ fn now_ms() -> i64 {
 mod sonara_tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn handles_layout_only_and_matroska_time_base() {
+        use symphonia::core::{audio::Layout, units::TimeBase};
+        let mut params = CodecParameters::new();
+        params
+            .with_channel_layout(Layout::Stereo)
+            .with_sample_rate(44_100)
+            .with_time_base(TimeBase::new(1_000_000, 1_000_000_000))
+            .with_n_frames(135_556);
+        assert_eq!(audio_channels(&params), Some(2));
+        assert!((audio_duration(&params, 44_100).unwrap() - 135.556).abs() < 1e-6);
+        let mut pcm = CodecParameters::new();
+        pcm.with_n_frames(88_200);
+        assert_eq!(audio_duration(&pcm, 44_100), Some(2.0));
+        assert_eq!(audio_channels(&pcm), None);
+    }
+
+    #[test]
+    fn analyzes_cached_matroska_aac_when_fixture_encoder_is_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cached.mka");
+        let mut encoder = std::process::Command::new("ffmpeg");
+        let status = crate::child::quiet(&mut encoder)
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=44100:duration=38",
+                "-ac",
+                "2",
+                "-c:a",
+                "aac",
+            ])
+            .arg(&path)
+            .status();
+        if matches!(&status, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return;
+        }
+        assert!(status.unwrap().success());
+        let cancel = AtomicBool::new(false);
+        let decoded = decode_fingerprint(&path, &cancel, MIN_SIGNAL_SEC).unwrap();
+        assert!(decoded.supported && decoded.fingerprint.is_some());
+        assert!(decoded.signal_sec >= MIN_SIGNAL_SEC);
+        assert!(extract_local_windows(&path, 38.0, &cancel).is_some());
+        assert!(extract_local_windows(&path, 138.0, &cancel).is_none());
+    }
+
     #[test]
     fn extracts_both_windows_and_rejects_missing_or_silent_audio() {
         let rate = 22_050_u32;

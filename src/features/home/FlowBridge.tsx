@@ -4,12 +4,12 @@ import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { mixTracksToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
-import { FLOW_RESERVE, flowWindow, libraryBatch, libraryPool, makeFlowBatch, queueKey, recentlyQueued, sampleFlowLibrary } from './flowBatch'
+import { FLOW_RESERVE, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary, warmFlowLibrary } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
 import { getFlowTaste, recentFlowStreams, rememberFlowPass, useFlowTaste } from './flowFeedback'
-import { recentRecordings } from './flowRecency'
+import { recentRecordings, uniqueFlowTail } from './flowRecency'
 import { flowSource, originalFor, originalTail, useFlowOriginals, warmOriginals } from './flowOriginals'
 import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
@@ -23,6 +23,7 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
   const pool = libraryPool(data, hour, getFlowTaste(), previous)
   if (starterOnly && !pool.sparse) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
+  warmFlowLibrary(fresh)
   const base = shuffle ? spreadShuffledArtists(shuffleMix(fresh), () => false, pool.artists) : fresh
   // Only loop a small library in device-only mode. Online, a short batch
   // can be followed by fresh discoveries instead of repeating its songs.
@@ -58,6 +59,11 @@ export default function FlowBridge() {
   const playing = usePlayerField('isPlaying')
   const preparing = usePlayerField('preparing')
   useEffect(() => {
+    const merged = () => setRetry(value => value + 1)
+    window.addEventListener('tempo:flow-recordings-merged', merged)
+    return () => window.removeEventListener('tempo:flow-recordings-merged', merged)
+  }, [])
+  useEffect(() => {
     const hide = () => { if (document.hidden) flushFlowMetrics() }
     window.addEventListener('pagehide', flushFlowMetrics)
     document.addEventListener('visibilitychange', hide)
@@ -73,10 +79,10 @@ export default function FlowBridge() {
     for (let i = index; i < queue.length; i++) flowMetrics.observe(queue[i])
   }, [queue, current, index])
   useEffect(() => {
-    if (!playing || preparing || current?.homeMixKey !== 'mix' || current.source !== 'soundcloud') return
+    if (!playing || preparing || current?.homeMixKey !== 'mix') return
     flowMetrics.observe(current, true)
     // An original found after playback starts changes the link only.
-    if (originals && originalFor(current.sourceId)) flowMetrics.mark('originalsLinkOnly', current.sourceId)
+    if (current.source === 'soundcloud' && originals && originalFor(current.sourceId)) flowMetrics.mark('originalsLinkOnly', current.sourceId)
   }, [current, playing, preparing, originals])
   useEffect(() => {
     if (mode < 0 || current?.homeMixKey !== 'mix') return
@@ -111,6 +117,13 @@ export default function FlowBridge() {
     }
     const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
     const changed = upcoming.some(entry => entry.flowSpacing !== mode)
+    if (!changed && mode >= 0 && current?.homeMixKey === 'mix') {
+      const unique = uniqueFlowTail(queue, index, recommendationService.flowRecordingGroup)
+      if (unique) {
+        playerController.extendFlow(unique, true)
+        return
+      }
+    }
     if (!changed && mode >= 0 && current?.homeMixKey === 'mix' && originals) {
       let played: ReturnType<typeof recentRecordings> | undefined
       const replacement = originalTail(queue, index, feedback, track => {
@@ -133,20 +146,6 @@ export default function FlowBridge() {
       && upcoming.length === queue.length - index - 1 && upcoming.length <= 64
       && upcoming.some(entry => entry.flowPick === false)
       && upcoming.every(entry => entry.source === 'soundcloud' && entry.flowEntry)
-    if (generatedTail) {
-      // Repair a saved queue without discarding its unplayed discoveries.
-      const seen = recentlyQueued(queue.slice(Math.max(0, index - 63), index + 1))
-      const remaining = upcoming.filter(entry => {
-        const key = queueKey(entry)
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-      })
-      if (remaining.length && remaining.length < upcoming.length) {
-        playerController.extendFlow(remaining, true)
-        return
-      }
-    }
     const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= FLOW_RESERVE
       && upcoming.every(entry => !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
     const refresh = changed || enrich || legacy

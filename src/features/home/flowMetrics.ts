@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Track, UnifiedTrack } from '../../types/models'
+import type { ListeningEvent } from '../recommendations/types'
+import { listeningSignal } from '../recommendations/listeningSignals'
 
 const events = {
   mbRequests: 0, mbChecks: 0, mbMatches: 0, mbMisses: 0, mbErrors: 0, mbCancelled: 0,
@@ -11,10 +13,14 @@ const tracks = {
   mbRankedTracks: 0, mbRankedQueued: 0, mbRankedPlayed: 0,
   originalsFound: 0, originalsReplaced: 0, originalsPlayed: 0, originalsLinkOnly: 0,
   mbAssistedFound: 0, mbAssistedReplaced: 0, scQueued: 0, scPlayed: 0,
+  sessionPositivePlayed: 0, sessionNegativePlayed: 0, connectionsPlayed: 0,
+  soundScored: 0, soundPlayed: 0, soundSeedPlayed: 0, discoveryQueued: 0, discoveryPlayed: 0,
+  repostDeferred: 0, duplicatesExcluded: 0, listensPositive: 0, skipsLearning: 0, listensNeutral: 0,
 }
 type TrackCounter = keyof typeof tracks
 const flags = new Map(Object.keys(tracks).map((name, i) => [name, 1 << i]))
-type Impact = { replacedId?: string; ranked?: boolean }
+type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; session?: number
+  linked?: boolean; audio?: 'track' | 'seed' }
 
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
 // hits must not turn a single recording into a hundred successful matches.
@@ -37,7 +43,7 @@ export function createFlowMetrics(changed: () => void) {
     changed()
   }
   function choice(track: Track, impact: Impact) {
-    if (impact.replacedId || impact.ranked) choices.set(track, impact)
+    choices.set(track, { ...choices.get(track), ...impact })
     return track
   }
   // Associate a proposed change with the exact queue slot. Only the player's
@@ -51,12 +57,25 @@ export function createFlowMetrics(changed: () => void) {
     return entry
   }
   function observe(item: UnifiedTrack, playing = false) {
-    if (item.homeMixKey !== 'mix' || !item.flowEntry || !item.flowPick || item.source !== 'soundcloud') return
+    if (item.homeMixKey !== 'mix' || !item.flowEntry) return
     const id = item.sourceId
-    mark('scQueued', id)
-    if (playing) mark('scPlayed', id)
+    if (item.flowPick && item.source === 'soundcloud') {
+      mark('scQueued', id)
+      if (playing) mark('scPlayed', id)
+    }
     const impact = entries.get(item.flowEntry)
     if (impact?.sourceId !== id) return
+    const key = item.source + ':' + id
+    if (impact.discovery) {
+      mark('discoveryQueued', key)
+      if (playing) mark('discoveryPlayed', key)
+    }
+    if (playing) {
+      if ((impact.session ?? 0) > .01) mark('sessionPositivePlayed', key)
+      if ((impact.session ?? 0) < -.01) mark('sessionNegativePlayed', key)
+      if (impact.linked) mark('connectionsPlayed', key)
+      if (impact.audio) mark(impact.audio === 'track' ? 'soundPlayed' : 'soundSeedPlayed', key)
+    }
     if (impact.ranked) {
       mark('mbRankedQueued', id)
       if (playing) mark('mbRankedPlayed', id)
@@ -68,7 +87,13 @@ export function createFlowMetrics(changed: () => void) {
       if (playing) mark('originalsPlayed', copy)
     }
   }
-  return { count, mark, choice, stage, observe, snapshot: () => ({ ...counts }) }
+  // Only live, final playback events. Hydrating the history is not another play.
+  function listen(event: ListeningEvent) {
+    if (!event.finished || !event.track.provenance?.recommendationId?.startsWith('flow:')) return
+    const value = listeningSignal(event)
+    mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)
+  }
+  return { count, mark, choice, stage, observe, listen, snapshot: () => ({ ...counts }) }
 }
 
 // Each line contains totals for the session, not a delta. Coalesce bursts
