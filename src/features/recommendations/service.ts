@@ -1,5 +1,6 @@
 import { api } from '../../api/client'
 import { learnFlowListening, resetFlowListening } from '../home/flowFeedback'
+import { artistShortlist } from '../home/flowArtists'
 import { onSoundcloudCacheReady } from '../../api/events'
 import { libraryVersion } from '../../utils/libraryVersion'
 import { getSettings } from '../../state/settings'
@@ -1462,7 +1463,7 @@ class RecommendationService {
       seen.add(key)
       return true
     })
-    return pool.map(item => {
+    const ranked = pool.map(item => {
       const seeds = [...new Set([item.seedTrackKey, ...(item.supportingSeedTrackKeys ?? [])])]
         .filter(key => !feedback?.blocked.has(key) && !feedback?.blocked.has(origins.get(key) ?? key))
       return {
@@ -1471,7 +1472,8 @@ class RecommendationService {
         affinity: candidateScore(item, profile),
       }
     }).filter(item => item.seeds.length).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
-      || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0))).slice(0, 144)
+      || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0)))
+    return artistShortlist(ranked, item => feedback?.artistKey(item.track) ?? item.track.artist, 144, 2)
   }
 
   toUnified = (track: ScTrack, origin: 'home' | 'radio' = 'home'): UnifiedTrack => {

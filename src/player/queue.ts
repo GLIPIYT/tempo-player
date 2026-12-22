@@ -1,4 +1,5 @@
 import { spaceFlowPicks } from './flowSpacing'
+import { flowArtistKey, spreadShuffledArtists } from '../features/home/flowArtists'
 import type { RepeatMode, UnifiedTrack } from '../types/models'
 
 export function withPlaylistOrigin(track: UnifiedTrack, playlistId?: number): UnifiedTrack {
@@ -15,7 +16,9 @@ function shuffleInto(target: UnifiedTrack[], head?: UnifiedTrack): UnifiedTrack[
     arr[i] = arr[j]
     arr[j] = tmp
   }
-  return head?.homeMixKey === 'mix' ? spaceFlowPicks(arr, isFlowPick, !isFlowPick(head), head.flowSpacing) : arr
+  if (head?.homeMixKey !== 'mix') return arr
+  const spaced = spaceFlowPicks(arr, isFlowPick, !isFlowPick(head), head.flowSpacing)
+  return spreadShuffledArtists(spaced, isFlowPick, [flowArtistKey(head)], item => item.homeMixKey === 'mix')
 }
 
 export class QueueController {
@@ -64,7 +67,7 @@ export class QueueController {
         selectionReason: track.selectionReason,
         listeningPlaylistId: track.listeningPlaylistId,
         homeMixKey: track.homeMixKey,
-        flowEntry: track.flowEntry, flowSpacing: track.flowSpacing, flowPick: track.flowPick,
+        flowEntry: track.flowEntry, flowSpacing: track.flowSpacing, flowPick: track.flowPick, flowArtist: track.flowArtist,
       }
       replacements.set(track, replacement)
       changed = true

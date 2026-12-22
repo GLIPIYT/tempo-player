@@ -7,6 +7,7 @@ import type { StarterPlan } from './flowStarter'
 import { beforeCatalog } from './flowCatalog'
 import { flowMetrics } from './flowMetrics'
 import { flowVariation } from './flowVariation'
+import { ARTIST_GAP, ArtistWindow } from './flowArtists'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -31,7 +32,8 @@ const weight = (track: Track, liked: ReadonlySet<number>) => {
 
 // Prioritize the hour's songs and fill sparse histories from the user's own
 // library. Prefer a local copy to another upload of the same recording.
-export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string) {
+export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string,
+  previousArtists: readonly string[] = []) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
@@ -60,17 +62,20 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
   })
   const counts = new Map<string, number>()
   const result: Track[] = []
-  let previous = ''
+  const artists = new ArtistWindow(previousArtists)
   while (ranked.length && result.length < 24) {
-    let best = -Infinity, index = 0
+    let best = -Infinity, bestTier = -1, index = 0
     for (let i = 0; i < ranked.length; i++) {
       const { score, artist } = ranked[i]
-      const adjusted = score - (artist ? (counts.get(artist) ?? 0) * .32 + (artist === previous ? 2.5 : 0) : 0)
-      if (adjusted > best) { best = adjusted; index = i }
+      const tier = artists.priority(artist)
+      const adjusted = score - (artist ? (counts.get(artist) ?? 0) * .32 : 0)
+      if (tier > bestTier || (tier === bestTier && adjusted > best)) {
+        best = adjusted; bestTier = tier; index = i
+      }
     }
     const { song, artist } = ranked.splice(index, 1)[0]
     result.push(song)
-    previous = artist
+    artists.add(artist)
     counts.set(artist, (counts.get(artist) ?? 0) + 1)
   }
   return result
@@ -101,7 +106,8 @@ function sameLength(a: number | null, b: number | null) {
 }
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
-  spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan, rotation?: string) {
+  spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan, rotation?: string,
+  previousArtists: readonly string[] = []) {
   const pure = spacing === 0
   if (pure) base = []
   else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
@@ -203,38 +209,48 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const result: Track[] = []
   const used = new Set<string>()
   const usedSeeds = new Map<string, number>()
+  const trail = new ArtistWindow(previousArtists.length || !starter?.previousArtist ? previousArtists : [starter.previousArtist])
+  const baseArtists = base.map(artistKey)
   let gap = (spacing ?? 2) - preceding
   const limit = starter?.slots.length ?? 24
   for (let i = 0; i <= base.length || (pure && result.length < limit); i++) {
-    if (i > 0 && !pure) { result.push(base[i - 1]); gap-- }
+    if (i > 0 && !pure) {
+      result.push(base[i - 1])
+      trail.add(baseArtists[i - 1])
+      gap--
+    }
     if (gap > 0) continue
     if (!pool.size) {
       if (!pure) result.push(...base.slice(i))
       break
     }
-    const neighbours = [result.length ? artistKey(result.at(-1)) : starter?.previousArtist ?? '', artistKey(base[i])]
+    const upcoming = baseArtists.slice(i, i + ARTIST_GAP - 1)
     const slot = starter?.slots[result.length]
     let best: Pick | undefined, top = -Infinity, bestTier = -1
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue
       const direction = starter?.picks.get(pick.id)
-      // When a single artist dominates a starter playlist, change direction
-      // rather than playing that artist twice in a row.
-      const tier = !slot || neighbours.includes(pick.artist) ? 0
-        : (slot === 'personal' ? !direction : !!direction) ? 2 : 1
+      const next = upcoming.indexOf(pick.artist)
+      const artistTier = trail.priority(pick.artist, next < 0 ? undefined : next + 1)
+      const channelMatch = slot && (slot === 'personal' ? !direction : !!direction)
+      const tier = artistTier * 2 + Number(!!channelMatch)
       if (tier < bestTier) continue
       const bonus = !direction ? 0 : slot === 'explore'
         ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
-      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - (neighbours.includes(pick.artist) ? 1.6 : 0)
+      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
       if (tier > bestTier || score > top) { top = score; best = pick; bestTier = tier }
     }
     if (!best) { if (pure) break; continue }
+    // Let the next refill seek more artists before committing a long
+    // same-artist tail. Always leave a playable batch for a small pool.
+    if (pure && result.length >= ARTIST_GAP && trail.priority(best.artist) < ARTIST_GAP) break
     pool.delete(best.key)
     if (starter && best.track.provenance) {
       best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt
     }
     result.push(best.track)
+    trail.add(best.artist)
     used.add(best.artist)
     const origin = starter?.picks.get(best.id)?.channel ?? best.origin
     usedSeeds.set(origin, (usedSeeds.get(origin) ?? 0) + 1)

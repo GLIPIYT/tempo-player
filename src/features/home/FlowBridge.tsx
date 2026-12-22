@@ -13,6 +13,7 @@ import { recentRecordings } from './flowRecency'
 import { flowSource, originalFor, originalTail, useFlowOriginals, warmOriginals } from './flowOriginals'
 import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
+import { spreadShuffledArtists } from './flowArtists'
 
 const LOOKAHEAD = 9
 
@@ -24,7 +25,7 @@ async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolea
   const pool = libraryPool(data, hour, getFlowTaste(), previous)
   if (starterOnly && !pool.sparse) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
-  const base = shuffle ? shuffleMix(fresh) : fresh
+  const base = shuffle ? spreadShuffledArtists(shuffleMix(fresh), () => false, pool.artists) : fresh
   // Only loop a small library in device-only mode. Online, a short batch
   // can be followed by fresh discoveries instead of repeating its songs.
   if (mode < 0 && base.length && base.length < LOOKAHEAD) {

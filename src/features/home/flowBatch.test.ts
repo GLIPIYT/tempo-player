@@ -5,6 +5,8 @@ import type { HomePageData, ScTrack, Track, UnifiedTrack } from '../../types/mod
 import { getFlowTaste, recentFlowStreams, rememberFlowPass, resetFlowListening, learnFlowListening, FLOW_HISTORY_LIMIT } from './flowFeedback'
 import type { ListeningEvent } from '../recommendations/types'
 import { libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary } from './flowBatch'
+import { recommendationService } from '../recommendations/service'
+import * as starter from './flowStarter'
 
 const sets = vi.hoisted(() => new Map<string, { tracks: ScTrack[] }>())
 vi.mock('./flowPlaylistCache', () => ({ cachedFlowSets: () => sets, directStream: () => true }))
@@ -30,6 +32,22 @@ const data = { total: 2, mixLibrary: tracks, played: [], topTracks: [], likedTra
 
 describe('Flow rotation', () => {
   beforeEach(() => { vi.restoreAllMocks(); resetFlowListening(); sets.clear() })
+
+  it('looks beyond a full page by one artist even with a populated library', async () => {
+    const candidate = (track: ScTrack) => ({ track, group: 'sc:' + track.id, affinity: 1, seeds: [], origins: [], alternates: [] })
+    const page = Array.from({ length: 40 }, (_, i) => candidate({ ...stream(i + 100), artist: 'Solo' }))
+    vi.spyOn(recommendationService, 'getFlowCandidates').mockReturnValueOnce(page)
+    const expand = vi.spyOn(starter, 'starterFlow').mockResolvedValueOnce({
+      candidates: Array.from({ length: 10 }, (_, i) => candidate(stream(i + 500))),
+      seedIds: [], pending: Promise.resolve([]), extras: () => [],
+      plan: { position: 0, previousArtist: '', picks: new Map(), slots: Array(8).fill('personal') },
+    })
+    const pool = libraryPool(data, [])
+    expect(pool.sparse).toBe(false)
+    const result = await makeFlowBatch(data, pool, [], 0)
+    expect(expand).toHaveBeenCalledOnce()
+    expect(new Set(result.map(track => track.artistName)).size).toBe(8)
+  })
 
   it('finds older music beyond a full page of recent tracks without copying the entire library', async () => {
     const songs = Array.from({ length: 1541 }, (_, i) => song(i + 1))

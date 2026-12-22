@@ -1,5 +1,6 @@
 import type { Track, UnifiedTrack } from '../../types/models'
 import { spaceFlowPicks } from '../../player/flowSpacing'
+import { spreadShuffledArtists } from './flowArtists'
 import { onlineTrackId } from '../../utils/transientTracks'
 import type { HourMix } from '../../utils/hourMixes'
 
@@ -76,5 +77,7 @@ export function shuffleMix(tracks: Track[], flow = false, spacing?: number) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[result[i], result[j]] = [result[j], result[i]]
   }
-  return flow ? spaceFlowPicks(result, track => track.source === 'soundcloud' && (track.id < 0 || !!track.provenance?.recommendationId?.startsWith('flow:')), false, spacing) : result
+  if (!flow) return result
+  const pick = (track: Track) => track.source === 'soundcloud' && (track.id < 0 || !!track.provenance?.recommendationId?.startsWith('flow:'))
+  return spreadShuffledArtists(spaceFlowPicks(result, pick, false, spacing), pick)
 }

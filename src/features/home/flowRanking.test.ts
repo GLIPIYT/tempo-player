@@ -3,6 +3,7 @@ import type { Track } from '../../types/models'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
 import { recentRecordings } from './flowRecency'
 import { buildFlowTaste, flowVote } from './flowTaste'
+import { artistShortlist, artistTrail, spreadShuffledArtists } from './flowArtists'
 import { flowAcoustics } from '../recommendations/profile'
 import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
@@ -25,6 +26,71 @@ const songs = Array.from({ length: 24 }, (_, i) => song(i + 1, { playCount: 14 }
 const likes = new Set<number>()
 
 describe('My flow', () => {
+  it('spaces a favourite across uploads, including a previous queue and recent listening', () => {
+    const taste = buildFlowTaste([], [], [], [{ name: 'cupsize' }])
+    const top = Array.from({ length: 15 }, (_, i) => {
+      const item = pick(i + 1, { affinity: 2, origins: ['a', 'b'] })
+      item.track.title = 'CUPSIZE — Track ' + i
+      item.track.artist = 'Uploader ' + i
+      return item
+    })
+    const pool = [...top, ...Array.from({ length: 30 }, (_, i) => pick(i + 100, { affinity: .7 }))]
+    const ranked = blendFlow([], [], pool, likes, 0, 0, taste)
+    const credits = ranked.map(taste.artistKey)
+    expect(credits).toHaveLength(24)
+    expect(credits[0]).toBe('cupsize')
+    expect(new Set(credits.slice(0, 8)).size).toBe(8)
+    expect(credits.filter(a => a === 'cupsize')).toHaveLength(2)
+    const previous = mixTracksToUnified(ranked.slice(0, 1), 'mix')
+    const recent = artistTrail([flowVote(song(701)), flowVote(previous[0])], previous)
+    expect(recent).toEqual(['artist701', 'cupsize'])
+    const more = blendFlow([], [], pool.slice(1), likes, 0, 0, taste, undefined, undefined, recent)
+    expect(more.slice(0, 7).map(taste.artistKey)).not.toContain('cupsize')
+    // At position 24 of the refill the previous head leaves the rolling window.
+    const all = [...recent, ...more.map(taste.artistKey)]
+    for (let i = 0; i + 24 <= all.length; i++) {
+      expect(all.slice(i, i + 24).filter(a => a === 'cupsize').length).toBeLessThanOrEqual(2)
+    }
+  })
+
+  it('keeps alternatives before the candidate cutoff and falls back for a one-artist library', () => {
+    const taste = buildFlowTaste([], [])
+    const top = Array.from({ length: 20 }, (_, i) => song(i + 101, { artistName: 'Solo' }))
+    const library = [...top, ...songs]
+    expect(artistShortlist(library, taste.artistKey, 5)).toEqual([top[0], ...songs.slice(0, 4)])
+    const ranked = flowBase(top, library, likes, taste)
+    expect(ranked.filter(track => track.artistName === 'Solo')).toHaveLength(2)
+    expect(flowBase([], top, likes, taste)).toEqual(top)
+    expect(artistShortlist(top, taste.artistKey, 4)).toEqual(top.slice(0, 4))
+  })
+
+  it('considers the next library song when inserting a recommendation', () => {
+    const taste = buildFlowTaste([], [])
+    const fromSameArtist = pick(1, { affinity: 2, origins: ['a', 'b'] })
+    fromSameArtist.track.title = 'Artist 2 — Another song'
+    const alternative = pick(5, { affinity: 1.8 })
+    const mixed = blendFlow(songs.slice(0, 2), [], [fromSameArtist, alternative], likes, 1, 0, taste)
+    expect(mixed[1].externalId).toBe('5')
+    expect(mixed[2]).toBe(songs[1])
+  })
+
+  it('refills before appending a long run by the only artist left', () => {
+    const page = Array.from({ length: 30 }, (_, i) => {
+      const item = pick(i + 1)
+      if (i >= 7) item.track.artist = 'Solo'
+      return item
+    })
+    const ranked = blendFlow([], [], page, likes, 0, 0, buildFlowTaste([], []))
+    expect(ranked).toHaveLength(8)
+    expect(new Set(ranked.map(track => track.artistName)).size).toBe(8)
+  })
+
+  it('swaps only movable songs of the same source group after shuffle', () => {
+    const rows = ['a', 'b', 'c', 'd', 'a'].map((artistName, i) => song(i + 1, { artistName }))
+    const shuffled = spreadShuffledArtists(rows, item => item.id !== 2, ['a'], item => item.id !== 3)
+    expect(shuffled.map(track => track.id)).toEqual([4, 2, 3, 1, 5])
+  })
+
   it('collapses reuploads in the same batch without suppressing a remix', () => {
     const uploads = [1, 2, 3].map(id => ({
       ...pick(id), track: { ...pick(id).track, title: 'CUPSIZE — опиат' + (id === 3 ? ' (remix)' : '') },

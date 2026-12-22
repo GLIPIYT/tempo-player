@@ -405,28 +405,81 @@ impl NativeQueue {
     }
 }
 
+fn is_flow_pick(entry: &QueueEntry) -> bool {
+    entry.track["homeMixKey"] == "mix"
+        && entry.track["source"] == "soundcloud"
+        && entry.track["flowPick"].as_bool().unwrap_or_else(|| entry.track["dbId"].is_null())
+}
+
+fn flow_artist(entry: &QueueEntry) -> &str {
+    entry.track["flowArtist"].as_str()
+        .or_else(|| entry.track["artists"][0].as_str())
+        .unwrap_or_default()
+}
+
+// Match ArtistWindow in the UI when shuffle is toggled during playback.
+// The first entry stays selected. Swap only equivalent generated slots.
+fn spread_flow_artists(items: &mut [QueueEntry]) {
+    for i in 1..items.len() {
+        if items[i].track["homeMixKey"] != "mix" {
+            continue;
+        }
+        let priority = |entry: &QueueEntry| {
+            let artist = flow_artist(entry);
+            if artist.is_empty() {
+                return 9;
+            }
+            let mut seen = false;
+            for (offset, past) in items[..i].iter().rev().take(23).enumerate() {
+                if artist != flow_artist(past) {
+                    continue;
+                }
+                if offset < 7 {
+                    return offset + 1;
+                }
+                if seen {
+                    return 8;
+                }
+                seen = true;
+            }
+            9
+        };
+        let mut best = i;
+        let mut score = priority(&items[i]);
+        let pick = is_flow_pick(&items[i]);
+        for j in i + 1..items.len().min(i + 36) {
+            if score == 9 {
+                break;
+            }
+            if items[j].track["homeMixKey"] == "mix" && is_flow_pick(&items[j]) == pick {
+                let next = priority(&items[j]);
+                if next > score {
+                    best = j;
+                    score = next;
+                }
+            }
+        }
+        items.swap(i, best);
+    }
+}
+
 fn shuffled_queue(head: Option<QueueEntry>, mut rest: Vec<QueueEntry>) -> Vec<QueueEntry> {
     shuffle(&mut rest);
-    let is_pick = |entry: &QueueEntry| {
-        entry.track["homeMixKey"] == "mix"
-            && entry.track["source"] == "soundcloud"
-            && entry.track["flowPick"].as_bool().unwrap_or_else(|| entry.track["dbId"].is_null())
-    };
     let mut result = Vec::with_capacity(rest.len() + 1);
     let flow = head
         .as_ref()
         .is_some_and(|entry| entry.track["homeMixKey"] == "mix");
     let spacing = head.as_ref().and_then(|entry| entry.track["flowSpacing"].as_u64())
         .filter(|gap| (1..=10).contains(gap));
-    let mut gap = spacing.unwrap_or(2) - u64::from(!head.as_ref().is_some_and(is_pick));
+    let mut gap = spacing.unwrap_or(2) - u64::from(!head.as_ref().is_some_and(is_flow_pick));
     result.extend(head);
-    if !flow || !rest.iter().any(is_pick) {
+    if !flow {
         result.extend(rest);
         return result;
     }
 
     // Same spacing as the browser player. Keep the current song first.
-    let (picks, own): (Vec<_>, Vec<_>) = rest.into_iter().partition(is_pick);
+    let (picks, own): (Vec<_>, Vec<_>) = rest.into_iter().partition(is_flow_pick);
     let mut picks = picks.into_iter();
     if gap == 0 {
         result.extend(picks.next());
@@ -443,6 +496,7 @@ fn shuffled_queue(head: Option<QueueEntry>, mut rest: Vec<QueueEntry>) -> Vec<Qu
         }
     }
     result.extend(picks);
+    spread_flow_artists(&mut result);
     result
 }
 
@@ -470,6 +524,21 @@ fn shuffle<T>(items: &mut [T]) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn artist_spacing_preserves_the_head_manual_tracks_and_source_slots() {
+        let mut entries: Vec<_> = ["a", "a", "b", "c", "d", "a"]
+            .into_iter().enumerate()
+            .map(|(i, artist)| QueueEntry::new(json!({
+                "flowArtist": artist, "homeMixKey": if i == 3 { "manual" } else { "mix" },
+                "source": "soundcloud", "flowPick": i != 2, "sourceId": i.to_string()
+            }))).collect();
+        spread_flow_artists(&mut entries);
+        assert_eq!(entries[0].track["sourceId"], "0");
+        assert_eq!(entries[1].track["sourceId"], "4");
+        assert_eq!(entries[2].track["sourceId"], "2");
+        assert_eq!(entries[3].track["sourceId"], "3");
+    }
 
     #[test]
     fn shuffled_flow_keeps_spacing_and_selected_head() {

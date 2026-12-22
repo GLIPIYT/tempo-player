@@ -317,6 +317,7 @@ export interface UnifiedTrack {
   flowEntry?: string
   flowSpacing?: number
   flowPick?: boolean
+  flowArtist?: string
   source: SourceId
   sourceId: string
   dbId: number | null

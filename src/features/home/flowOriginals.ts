@@ -147,7 +147,7 @@ export function originalTail(queue: UnifiedTrack[], index: number, feedback: Flo
     changed = true
     ids.add(match.id)
     return [flowMetrics.stage({
-      ...scTrackToUnified(withCatalog(match)), homeMixKey: item.homeMixKey, flowEntry: item.flowEntry,
+      ...scTrackToUnified(withCatalog(match)), homeMixKey: item.homeMixKey, flowEntry: item.flowEntry, flowArtist: item.flowArtist,
       flowPick: item.flowPick, flowSpacing: item.flowSpacing, homeMixRank: item.homeMixRank,
       provenance: item.provenance, selectionReason: item.selectionReason,
     }, item.sourceId)]

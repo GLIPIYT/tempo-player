@@ -5,6 +5,7 @@ import { flowPlaylists, flowSourceIds } from './flowPlaylists'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
 import { flowVariation as jitter } from './flowVariation'
+import { artistShortlist } from './flowArtists'
 
 type Sets = ReturnType<typeof cachedFlowSets>
 type Channel = { id: string; tags: string[] }
@@ -117,7 +118,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
       return { track, random, priority: random + feedback.score(track) * .55 }
     }).sort((a, b) => b.priority - a.priority)
     let accepted = 0
-    for (const { track, random } of shuffled) {
+    for (const { track, random } of artistShortlist(shuffled, item => feedback.artistKey(item.track), shuffled.length)) {
       if (references.has(track.id) || feedback.isBlocked(track)) continue
       const direction = { channel: id, preference, discovery }
       references.set(track.id, direction)
