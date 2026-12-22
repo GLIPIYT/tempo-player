@@ -19,8 +19,10 @@
 
 ## Git workflow
 
-- Commit every completed change directly on `main` and push it to GitHub.
+- Work on `dev` and push completed changes to `origin/dev`. This includes fixes, documentation, and beta releases.
+- Update `main` only when the user requests a stable release. Merge the approved changes from `dev` into `main` before publishing that release, then return to `dev` for ongoing work.
 - Do not create feature branches or separate Git worktrees. Subagents must use this project checkout and coordinate file ownership.
+
 ## Development preview
 
 - After code changes, keep the Tauri development player running so the user can review the result. Reuse the current `npm run tauri dev` session and its hot reload when it is already active; start it from the project root if it is not. Confirm that both the Vite dev server and the `target/debug/tempo.exe` process are running. Leave them open unless the user asks to stop them.
