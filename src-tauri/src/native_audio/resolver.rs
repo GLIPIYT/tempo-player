@@ -197,6 +197,9 @@ pub fn prepare_track(
                         force_soundcloud_ytdlp,
                         Some(app.clone()),
                         settings.cache_before_play,
+                        settings.temporary_flow_cache
+                            && track.get("homeMixKey").and_then(Value::as_str) == Some("mix")
+                            && track.get("flowPick").and_then(Value::as_bool) == Some(true),
                     ));
                 let resolved_kind = playback
                     .as_ref()

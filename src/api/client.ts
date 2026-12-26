@@ -452,18 +452,21 @@ export const api = {
   }) => invoke<number>('upsert_yt_track', payload),
 
   scGetPlayback: (trackId: string, waitForCache = false, permalinkUrl: string | null = null,
-    configured = '', forceYtdlp = false) =>
+    configured = '', forceYtdlp = false, temporaryFlow = false) =>
     invoke<{ url: string | null; cachedPath: string | null; format: string | null }>('sc_get_playback', {
       trackId,
       permalinkUrl,
       configured,
       forceYtdlp,
       waitForCache,
+      temporaryFlow,
     }),
 
   /** Fetches a track ahead of playback and files it once the cache is ready. */
-  scPrecache: (track: Pick<ScTrack, 'id' | 'title' | 'artist' | 'durationMs' | 'artworkUrl'> & Partial<Pick<ScTrack, 'artistAvatarUrl' | 'permalinkUrl'>>, ytdlpPath = '') =>
-    invoke<void>('sc_precache', { track, ytdlpPath }),
+  scPrecache: (track: Pick<ScTrack, 'id' | 'title' | 'artist' | 'durationMs' | 'artworkUrl'> & Partial<Pick<ScTrack, 'artistAvatarUrl' | 'permalinkUrl'>>, ytdlpPath = '', temporaryFlow = false) =>
+    invoke<void>('sc_precache', { track, ytdlpPath, temporaryFlow }),
+  scSweepFlowCache: (enabled: boolean, currentId: string | null, previousId: string | null) =>
+    invoke<number>('sc_sweep_flow_cache', { enabled, currentId, previousId }),
   upsertScTrack: (track: Omit<ScTrack, 'artistAvatarUrl' | 'permalinkUrl' | 'streamable' | 'hasProgressive' | 'hasHls'> & Partial<Pick<ScTrack, 'artistAvatarUrl' | 'permalinkUrl' | 'streamable' | 'hasProgressive' | 'hasHls'>>) =>
     invoke<number>('sc_upsert_track', { track }),
   fetchOnlineLyricsAll: (

@@ -102,7 +102,7 @@ fn sc_cache_options(state: &AppState, configured: Option<String>) -> crate::soun
             .and_then(|value| value.pointer("/settings/ytdlpPath").and_then(|value| value.as_str()).map(str::to_owned))
             .unwrap_or_default()
     });
-    crate::soundcloud_store::CacheOptions { bin_dir: state.bin_dir.clone(), ytdlp_path }
+    crate::soundcloud_store::CacheOptions { bin_dir: state.bin_dir.clone(), ytdlp_path, temporary_flow: false }
 }
 
 const SCAN_EVENT: &str = "scan://progress";
@@ -1762,6 +1762,7 @@ pub async fn sc_get_playback(
     configured: String,
     force_ytdlp: bool,
     wait_for_cache: bool,
+    temporary_flow: Option<bool>,
 ) -> Result<crate::soundcloud_store::ScPlayback, String> {
     let root = crate::soundcloud_store::cache_dir(&state.db, &state.sc_cache_dir);
     crate::soundcloud_store::get_playback(
@@ -1775,6 +1776,7 @@ pub async fn sc_get_playback(
         force_ytdlp,
         Some(app),
         wait_for_cache,
+        temporary_flow.unwrap_or(false),
     )
     .await
 }
@@ -1837,14 +1839,21 @@ pub async fn sc_precache(
     state: State<'_, AppState>,
     track: crate::soundcloud::ScTrack,
     ytdlp_path: Option<String>,
+    temporary_flow: Option<bool>,
 ) -> Result<(), String> {
+    let mut options = sc_cache_options(&state, ytdlp_path);
+    options.temporary_flow = temporary_flow.unwrap_or(false);
+    if !options.temporary_flow {
+        // Explicit cache requests can reuse an already downloaded Flow file.
+        crate::soundcloud_store::flow_cache::keep(&state.db, std::slice::from_ref(&track.id))?;
+    }
     let root = crate::soundcloud_store::cache_dir(&state.db, &state.sc_cache_dir);
     crate::soundcloud_store::precache_track(
         state.db.clone(),
         root,
         state.covers_dir.clone(),
         &track,
-        sc_cache_options(&state, ytdlp_path),
+        options,
         Some(app.clone()),
     )
     .await?;
@@ -1870,6 +1879,24 @@ pub async fn sc_precache(
     }
     let _ = app.emit(crate::soundcloud_store::LIBRARY_CHANGED_EVENT, track.id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn sc_sweep_flow_cache(
+    state: State<'_, AppState>,
+    enabled: bool,
+    current_id: Option<String>,
+    previous_id: Option<String>,
+) -> Result<usize, String> {
+    let db = state.db.clone();
+    let root = state.sc_cache_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::soundcloud_store::flow_cache::sweep(
+            &db, &root, enabled, current_id.as_deref(), previous_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -2130,6 +2157,7 @@ pub async fn sc_cache_tracks(
     ytdlp_path: Option<String>,
 ) -> Result<(), String> {
     let root = crate::soundcloud_store::cache_dir(&state.db, &state.sc_cache_dir);
+    crate::soundcloud_store::flow_cache::keep(&state.db, &track_ids)?;
     crate::soundcloud_store::run_cache_job(
         app,
         state.db.clone(),
@@ -2544,7 +2572,9 @@ pub fn set_sc_cache_dir(state: State<'_, AppState>, path: String) -> Result<(), 
 
 #[tauri::command]
 pub fn clear_sc_cache(state: State<'_, AppState>) -> Result<(u32, u32), String> {
-    crate::soundcloud_store::clear_cache(&state.db, &state.sc_cache_dir)
+    let result = crate::soundcloud_store::clear_cache(&state.db, &state.sc_cache_dir)?;
+    crate::soundcloud_store::flow_cache::clear(&state.db)?;
+    Ok(result)
 }
 
 #[tauri::command]

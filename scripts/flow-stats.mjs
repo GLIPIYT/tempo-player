@@ -63,6 +63,10 @@ for (const path of paths) {
     if ('pairedLikes' in rows[0]) {
       console.log(`Лайки с уменьшенным весом сейчас · скип сразу после лайка ${rows[0].pairedLikes}, скип при повторном включении ${rows[0].laterSkippedLikes}`)
     }
+    if (rows.some(row => 'languageFiltered' in row)) {
+      console.log(`Языковой фильтр · отсеяно кандидатов при подборе ${sum('languageFiltered')}, возвратов к выбору без фильтра ${sum('languageFallbacks')}`)
+      console.log(`Индекс звучания · найдено в индексе ${sum('indexHits')}, добавлено ${sum('indexAdded')}, анализ недоступен ${sum('indexMissing')}`)
+    }
     if (rows.some(row => 'discoveryInterval' in row)) {
       console.log(`Новые исполнители · пропусков ${sum('discoverySkips')}, дизлайков ${sum('discoveryDislikes')}, положительных прослушиваний ${sum('discoveryPositive')}`)
       const interval = rows[0].discoveryInterval

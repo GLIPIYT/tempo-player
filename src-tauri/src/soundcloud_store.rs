@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter};
 use crate::database::Db;
 
 mod cache_download;
+pub(crate) mod flow_cache;
 
 const DESKTOP_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
@@ -21,6 +22,7 @@ const CACHE_AUDIO_EXTENSIONS: &[&str] = &[
 pub struct CacheOptions {
     pub bin_dir: PathBuf,
     pub ytdlp_path: String,
+    pub temporary_flow: bool,
 }
 
 fn cache_download_locks(
@@ -221,6 +223,7 @@ pub async fn get_playback(
     force_ytdlp: bool,
     app: Option<AppHandle>,
     wait_for_cache: bool,
+    temporary_flow: bool,
 ) -> Result<ScPlayback, String> {
     let dir = cache_dir(&db, &default_root);
     if track_id.is_empty()
@@ -251,6 +254,7 @@ pub async fn get_playback(
     let options = CacheOptions {
         bin_dir: bin_dir.to_path_buf(),
         ytdlp_path: ytdlp_configured.to_string(),
+        temporary_flow,
     };
     let stream_info = if force_ytdlp {
         resolve_browser_stream(app.as_ref(), track_id, permalink_url).await
@@ -563,6 +567,32 @@ async fn ensure_cached_file_locked(
         return Ok(path);
     }
 
+    // Only the writer holding the per-track lock may label a fresh file.
+    // All cache hits returned above keep their previous ownership.
+    let pending = options.temporary_flow.then(|| flow_cache::begin(&db, track_id)).flatten();
+    let result = download_new_file(
+        db.clone(), dir, covers_dir, track_id, permalink_url, resolution, options,
+        app, library_track, notify_library, progress_app,
+    ).await;
+    if let Some(token) = pending {
+        flow_cache::complete(&db, track_id, &token, result.as_deref().ok());
+    }
+    result
+}
+
+async fn download_new_file(
+    db: Arc<Db>,
+    dir: PathBuf,
+    covers_dir: PathBuf,
+    track_id: &str,
+    permalink_url: Option<&str>,
+    resolution: CacheResolution,
+    options: CacheOptions,
+    app: Option<AppHandle>,
+    library_track: Option<&crate::soundcloud::ScTrack>,
+    notify_library: bool,
+    progress_app: Option<&AppHandle>,
+) -> Result<PathBuf, String> {
     emit_track_cache_progress(progress_app, track_id, 0, 0, "running", None);
 
     let mut errors = Vec::new();
@@ -1125,6 +1155,40 @@ mod tests {
     }
 
     #[test]
+    fn flow_expiration_is_anchored_to_leaving_the_track_and_respects_ownership() {
+        let (db, root) = test_env("flow_cache");
+        let cache = root.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let playlist = db.create_playlist("Keep").unwrap();
+        for id in ["101", "102", "103", "104", "105", "106", "107"] {
+            let path = cache.join(format!("{id}.mp3"));
+            std::fs::write(&path, b"song").unwrap();
+            let row = db.upsert_sc_track(id, "SC", "Artist", 120_000, None).unwrap();
+            db.mark_sc_cached(id, 4).unwrap();
+            if id == "107" { continue; } // A file that predated My Flow.
+            let token = flow_cache::begin(&db, id).unwrap();
+            if id == "102" { db.like_track(row).unwrap(); }
+            if id == "103" { db.playlist_add_track(playlist.id, row).unwrap(); }
+            if id == "104" { flow_cache::keep(&db, &[id.to_string()]).unwrap(); }
+            flow_cache::complete(&db, id, &token, Some(&path));
+            if id == "105" { std::fs::write(path, b"replacement").unwrap(); }
+        }
+        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + 3600;
+        assert_eq!(flow_cache::sweep_at(&db, &cache, Some("101"), None, at).unwrap(), 1);
+        assert!(find_cached_file(&cache, "106").is_none());
+        flow_cache::sweep_at(&db, &cache, None, Some("101"), at + 50).unwrap();
+        assert_eq!(flow_cache::sweep_at(&db, &cache, None, None, at + 949).unwrap(), 0);
+        assert_eq!(flow_cache::sweep_at(&db, &cache, None, None, at + 950).unwrap(), 1);
+        assert!(find_cached_file(&cache, "101").is_none());
+        for id in ["102", "103", "104", "105", "107"] {
+            assert!(find_cached_file(&cache, id).is_some());
+        }
+        assert_eq!(db.list_liked_track_ids().unwrap().len(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn cache_info_counts_only_mp3_files() {
         let (db, root) = test_env("info");
         let cache = root.join("cache");
@@ -1265,6 +1329,7 @@ mod tests {
             false,
             None,
             false,
+            true,
         )
         .await
         .unwrap();

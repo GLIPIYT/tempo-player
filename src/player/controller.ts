@@ -186,6 +186,11 @@ const SC_PLAYBACK_TTL_MS = 30_000
 type ScPlaybackEntry = { playback: ScPlayback | null; at: number }
 
 const scPlaybackCache = new Map<string, ScPlaybackEntry>()
+export function invalidateExpiredFlowFiles(): void {
+  for (const [key, hit] of scPlaybackCache) {
+    if (hit.playback?.cached) scPlaybackCache.delete(key)
+  }
+}
 
 function toScPlayback(res: { url: string | null; cachedPath: string | null; format: string | null }): ScPlayback | null {
   if (res.cachedPath) return { url: convertFileSrc(res.cachedPath), cached: true, format: res.format }
@@ -194,7 +199,7 @@ function toScPlayback(res: { url: string | null; cachedPath: string | null; form
 }
 
 async function fetchScPlayback(sourceId: string, waitForCache: boolean, permalinkUrl: string | null = null,
-  forceYtdlp = false, reportError = false): Promise<ScPlayback | null> {
+  forceYtdlp = false, reportError = false, flowPick = false): Promise<ScPlayback | null> {
   // The flag changes the answer, so it is part of the key: flipping the setting
   // must not keep serving the other mode's resolution.
   const key = `${sourceId}|${waitForCache ? 'cache' : 'stream'}${forceYtdlp ? '|ytdlp' : ''}`
@@ -210,8 +215,9 @@ async function fetchScPlayback(sourceId: string, waitForCache: boolean, permalin
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const settings = getSettings()
+      const temporaryFlow = flowPick && settings.soundcloud.temporaryFlowCache
       const playback = toScPlayback(await api.scGetPlayback(sourceId, waitForCache, permalinkUrl,
-        settings.ytdlp.path, forceYtdlp))
+        settings.ytdlp.path, forceYtdlp, temporaryFlow))
       scPlaybackCache.set(key, { playback, at: Date.now() })
       return playback
     } catch (error) {
@@ -819,7 +825,8 @@ export class PlayerController {
           this.queueCtl.invalidateSnapshot()
         } catch {}
       }
-      const playback = await fetchScPlayback(t.sourceId, cacheScBeforePlay(), t.externalUrl, false, true)
+      const playback = await fetchScPlayback(t.sourceId, cacheScBeforePlay(), t.externalUrl, false, true,
+        t.homeMixKey === 'mix' && t.flowPick === true)
       if (!playback) return null
       // Cached files are local; HLS reaches the element through MediaSource,
       // i.e. a blob URL, which is same-origin too. Only a progressive remote
@@ -923,7 +930,8 @@ export class PlayerController {
     this.preparing = true
     this.emit()
     try {
-      const playback = await fetchScPlayback(sourceId, false, track.externalUrl, true, true)
+      const playback = await fetchScPlayback(sourceId, false, track.externalUrl, true, true,
+        track.homeMixKey === 'mix' && track.flowPick === true)
       if (!playback) return false
       if (this.exiting || failedSeq !== this.startSeq || this.queueCtl.current() !== track) return true
 
@@ -1125,6 +1133,8 @@ export class PlayerController {
         this.prefetchActiveKey = item.key
         try {
           if (item.source === 'soundcloud') {
+            const temporaryFlow = item.track.homeMixKey === 'mix' && item.track.flowPick === true
+              && getSettings().soundcloud.temporaryFlowCache
             await api.scPrecache({
               id: item.track.sourceId,
               title: item.track.title,
@@ -1133,7 +1143,7 @@ export class PlayerController {
               artworkUrl: /^https?:\/\//.test(item.track.coverPath ?? '') ? item.track.coverPath : null,
               artistAvatarUrl: item.track.artistAvatarUrl ?? null,
               permalinkUrl: item.track.externalUrl,
-            }, getSettings().ytdlp.path)
+            }, getSettings().ytdlp.path, temporaryFlow)
           } else {
             await api.ytdlpCache(
               getSettings().ytdlp.path,
@@ -1166,7 +1176,8 @@ export class PlayerController {
       this.engine.getActiveChannel() !== 'stream'
     ) return
 
-    const playback = await fetchScPlayback(sourceId, false, current.externalUrl)
+    const playback = await fetchScPlayback(sourceId, false, current.externalUrl, false, false,
+      current.homeMixKey === 'mix' && current.flowPick === true)
     if (!playback?.cached) return
 
     const stillCurrent = this.queueCtl.current()

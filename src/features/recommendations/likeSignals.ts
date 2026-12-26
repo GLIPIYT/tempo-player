@@ -36,7 +36,7 @@ export function collectLikePlay(records: Map<string, LikePlay>, event: Listening
     || (signal <= 0 && event.endReason !== 'next' && event.endReason !== 'select')) return records.delete(event.id)
   records.set(event.id, {
     key: event.trackKey, at: event.startedAt, revision: event.revision, signal,
-    until: event.startedAt + event.elapsedSec * 1000, share: Math.min(1, event.coveredSec / duration),
+    until: event.endedAt ?? event.startedAt + event.elapsedSec * 1000, share: Math.min(1, event.coveredSec / duration),
   })
   return true
 }

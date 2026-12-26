@@ -59,6 +59,16 @@ describe('Listening memory in My flow', () => {
     } finally { updateFlowLike(first.id, false, first, new Set()) }
   })
 
+  it('pairs a late like with a short play interrupted by a long pause', () => {
+    const at = now - 3 * minute
+    try {
+      updateFlowLike(first.id, true, first, new Set([first.id]), at + 71_000)
+      learnFlowListening([play(first, at, 14, { endedAt: at + 73_000 })])
+      expect(getFlowTaste().seedStrength(first)).toBeCloseTo(.4 + 14 / 180 - .05)
+      expect(getFlowTaste().liked.has('local:1')).toBe(true)
+    } finally { updateFlowLike(first.id, false, first, new Set()) }
+  })
+
   it('scales a discovery like with coverage without applying the same skip twice', () => {
     const at = now - 3 * minute
     const event = play(first, at, 63)

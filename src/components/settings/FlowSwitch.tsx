@@ -7,7 +7,7 @@ import { toast } from '../common/Toast'
 import { useT } from '../../i18n'
 import { useSettings } from '../../state/settings'
 import { useSettingTarget } from './SettingsSection'
-import { CommitSlider, SettingsSwitch } from './SettingsControls'
+import { CommitSlider, Segmented, SettingsSwitch } from './SettingsControls'
 
 export default function FlowSwitch() {
   const { settings, update } = useSettings()
@@ -28,6 +28,18 @@ export default function FlowSwitch() {
       format={value => String(value)}
       onCommit={flowLocalTracks => update({ soundcloud: { flowLocalTracks } })} />}
     <div className="set-note">{enabled && t('At zero, only SoundCloud tracks play.') + ' '}{t('Offline, My flow plays music saved on this computer.')}</div>
+    <div className="set-row" data-setting="Song language in My flow">
+      <span className="set-row-label">{t('Song language in My flow')}</span>
+      <Segmented label={t('Song language in My flow')} value={settings.soundcloud.flowLanguage}
+        options={[
+          { value: 'auto', label: t('Auto') }, { value: 'rus', label: t('Russian') },
+          { value: 'eng', label: t('English') }, { value: 'all', label: t('All') },
+        ]}
+        onChange={(flowLanguage: typeof settings.soundcloud.flowLanguage) => update({ soundcloud: { flowLanguage } })} />
+    </div>
+    {settings.soundcloud.flowLanguage !== 'all' && <div className="set-note">{settings.soundcloud.flowLanguage === 'auto'
+      ? t('My flow learns your preferred languages from likes, dislikes and listening history on this device.')
+      : t('My flow prefers this language. Tracks without a known language may still play.')}</div>}
     {(enabled || target?.field === 'Look up tracks on MusicBrainz') && <>
       <div className="set-row" data-setting="Look up tracks on MusicBrainz">
         <span className="set-row-label">{t('Look up tracks on MusicBrainz')}</span>

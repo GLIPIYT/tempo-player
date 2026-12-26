@@ -359,7 +359,7 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
 // incompatible audio contributes zero; it never excludes a streamed candidate.
 const SONARA_WEIGHTS = [0.4,1,1,1,1,1,0.8,0.8,0.8,0.6,0.6,0.6,0.6,
   ...Array(12).fill(0.7), ...Array(6).fill(0.7), 1,0.8,0.8,0.8,2,1,1,0.6,0.3,0.6,0.6,0.6,1,1,0.5,1,0.7]
-function sonaraWindows(feature: RecommendationContext['features'][number] | undefined): number[][] | null {
+export function sonaraWindows(feature: RecommendationContext['features'][number] | undefined): number[][] | null {
   const audio = feature?.data.audio as { sonara?: { version?: unknown; windowSchema?: unknown; windows?: unknown } } | undefined
   const value = audio?.sonara
   if (value?.version !== 2 || value.windowSchema !== 1 || !Array.isArray(value.windows) || value.windows.length !== 2) return null

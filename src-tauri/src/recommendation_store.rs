@@ -156,6 +156,8 @@ pub struct ListeningEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_id: Option<i64>,
     pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
     pub elapsed_sec: f64,
     pub covered_sec: f64,
     pub duration_sec: Option<f64>,
@@ -420,6 +422,12 @@ fn validate(event: &ListeningEvent) -> Result<(), String> {
         }
     }
     stamp(event.started_at)?;
+    if let Some(end) = event.ended_at {
+        stamp(end)?;
+        if !event.finished || end < event.started_at {
+            return Err("Invalid listening session end".into());
+        }
+    }
     if event.started_at < millis() - SESSION_RETENTION_MS {
         return Err("Expired listening session".into());
     }

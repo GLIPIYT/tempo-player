@@ -104,6 +104,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   const weekList = playlists.activate(weekly)
   const fromHistory = listeningLinks(listens, recent)
   const history = artistHistory(listens, now, dislikes, likes, artists, adjustments)
+  const languageHistory = listens.slice(0, 192).filter(item => item.value && now - item.at <= 30 * DAY)
   // Siblings from a recommendation seed can help immediately, even before
   // the user has made playlists. Do not equate this with liking the seed.
   const branches: Weights = new Map()
@@ -151,7 +152,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   }
   return {
     score: (row: FlowVote, at = Date.now()) => parts(row, at).score,
-    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, adjustments, ...history,
+    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, adjustments, languageHistory, ...history,
     vote: (key: string) => (exact.get(key) ?? 0) * fade(Date.now()),
   }
 }

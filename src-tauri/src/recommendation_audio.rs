@@ -85,6 +85,8 @@ pub struct AudioRecordingFeature {
     pub duration_sec: Option<f64>,
     pub version_key: String,
     pub supported: bool,
+    pub preview: bool,
+    pub index_hit: bool,
     pub match_group: Option<String>,
     pub sonara: Option<SonaraEmbedding>,
 }
@@ -465,6 +467,8 @@ impl RecommendationAudioStore {
             duration_sec,
             version_key: version_key.into(),
             supported: true,
+            preview: true,
+            index_hit: false,
             match_group: None,
             sonara: Some(sonara),
         }))
@@ -496,6 +500,10 @@ impl RecommendationAudioStore {
             let value: Option<String> = conn.query_row("SELECT json_extract(data_json, '$.audio.sonara') FROM recommendation_features WHERE track_key=?1 AND json_extract(data_json, '$.audio.fileIdentity')=?2 AND json_extract(data_json, '$.audio.algorithmVersion')=?3", params![track_key, file_identity, ALGORITHM_VERSION], |row| row.get(0)).optional().map_err(|e| e.to_string())?.flatten();
             Ok(value.and_then(|s| serde_json::from_str(&s).ok()))
         })?;
+        let index_hit = cached
+            .as_ref()
+            .is_some_and(|record| record.duration_sec == duration_sec)
+            && cached_sonara.is_some();
         let mut row = if let Some(mut record) = cached {
             record.sonara = if record.duration_sec == duration_sec {
                 cached_sonara
@@ -569,6 +577,8 @@ impl RecommendationAudioStore {
             duration_sec: row.duration_sec,
             version_key: row.version_key,
             supported: row.supported,
+            preview: false,
+            index_hit,
             match_group,
             sonara: row.sonara,
         }))

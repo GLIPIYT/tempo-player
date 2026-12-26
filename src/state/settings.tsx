@@ -173,9 +173,12 @@ export interface AppSettings {
      * graph - instead of streaming past it.
      */
     cacheBeforePlay: boolean
+    /** Remove cache files first created by My Flow after their playback ends. */
+    temporaryFlowCache: boolean
     recommendationPreviewAnalysis: boolean
     mixSoundCloudIntoFlow: boolean
     flowMusicBrainz: boolean
+    flowLanguage: 'auto' | 'rus' | 'eng' | 'all'
     flowLocalTracks: number
   }
   ytdlp: {
@@ -251,7 +254,7 @@ export const defaultSettings: AppSettings = {
   audio: { normalize: false, crossfadeSec: 0, equalizer: DEFAULT_EQUALIZER_SETTINGS },
   // off by default: streaming starts immediately, which is what most people
   // expect from a search result
-  soundcloud: { cacheBeforePlay: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: true },
+  soundcloud: { cacheBeforePlay: false, temporaryFlowCache: false, recommendationPreviewAnalysis: false, mixSoundCloudIntoFlow: true, flowLocalTracks: 2, flowMusicBrainz: true, flowLanguage: 'auto' },
   // Empty by default: most people already have yt-dlp on PATH, and asking for
   // a path before anything works would be a poor first impression.
   ytdlp: { path: '' },
@@ -492,9 +495,12 @@ export function loadSettings(): AppSettings {
       },
       soundcloud: {
         cacheBeforePlay: parsed.soundcloud?.cacheBeforePlay ?? defaultSettings.soundcloud.cacheBeforePlay,
+        temporaryFlowCache: parsed.soundcloud?.temporaryFlowCache === true,
         recommendationPreviewAnalysis: parsed.soundcloud?.recommendationPreviewAnalysis === true,
         mixSoundCloudIntoFlow: parsed.soundcloud?.mixSoundCloudIntoFlow !== false,
         flowMusicBrainz: parsed.soundcloud?.flowMusicBrainz !== false,
+        flowLanguage: parsed.soundcloud?.flowLanguage === 'rus' || parsed.soundcloud?.flowLanguage === 'eng'
+          || parsed.soundcloud?.flowLanguage === 'all' ? parsed.soundcloud.flowLanguage : 'auto',
         flowLocalTracks: clampInt(parsed.soundcloud?.flowLocalTracks, [0, 10], 2),
       },
       ytdlp: { ...defaultSettings.ytdlp, ...parsed.ytdlp },

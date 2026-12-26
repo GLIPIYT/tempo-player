@@ -10,6 +10,7 @@ const events = {
   mbDetailErrors: 0, mbThrottled: 0, mbNetworkErrors: 0, mbHttpErrors: 0, mbOtherErrors: 0,
   scSearches: 0, scSearchErrors: 0, discoverySkips: 0, discoveryPositive: 0, discoveryDislikes: 0,
   familiarPriorityPlayed: 0, untrackedPicksPlayed: 0, reserveQueued: 0, reservePlayed: 0,
+  indexHits: 0, indexAdded: 0, indexMissing: 0, languageFiltered: 0, languageFallbacks: 0,
 }
 const tracks = {
   mbCheckedTracks: 0, mbFoundTracks: 0, mbTaggedTracks: 0, mbRecoveredArtists: 0,
@@ -51,8 +52,8 @@ export function createFlowMetrics(changed: () => void) {
   const seen = new Map<string, number>()
   const choices = new WeakMap<Track, Impact>()
   const entries = new Map<string, Impact & { sourceId: string }>()
-  function count(key: keyof typeof events) {
-    counts[key]++
+  function count(key: keyof typeof events, amount = 1) {
+    counts[key] += amount
     changed()
   }
   function first(key: TrackCounter, id: string) {
@@ -144,26 +145,31 @@ export function createFlowMetrics(changed: () => void) {
 
 // Each line contains totals for the session, not a delta. Coalesce bursts
 // and retain totals on an I/O failure. No timer runs while the flow is idle.
-let session: string | undefined
-let seq = 0
-let dirty = false
-let timer: ReturnType<typeof setTimeout> | undefined
-function schedule(delay: number) {
-  if (typeof window === 'undefined' || timer) return
-  timer = setTimeout(flushFlowMetrics, delay)
-}
-export const flowMetrics = createFlowMetrics(() => {
-  dirty = true
-  schedule(seq ? 15_000 : 2500)
-})
-export function flushFlowMetrics() {
-  clearTimeout(timer)
-  timer = undefined
-  if (!dirty) return
-  dirty = false
-  session ??= crypto.randomUUID()
-  const snapshot = { session, seq: ++seq, ...flowMetrics.snapshot() }
-  void invoke('flow_metrics_log', { snapshot }).catch(() => {
-    if (seq === snapshot.seq) dirty = true
+function metricSession() {
+  let session: string | undefined
+  let seq = 0
+  let dirty = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const metrics = createFlowMetrics(() => {
+    dirty = true
+    if (typeof window !== 'undefined' && !timer) timer = setTimeout(flush, seq ? 15_000 : 2500)
   })
+  function flush() {
+    clearTimeout(timer)
+    timer = undefined
+    if (!dirty) return
+    dirty = false
+    session ??= crypto.randomUUID()
+    const snapshot = { session, seq: ++seq, ...metrics.snapshot() }
+    void invoke('flow_metrics_log', { snapshot }).catch(() => {
+      if (seq === snapshot.seq) dirty = true
+    })
+  }
+  return { metrics, flush }
 }
+// A hot refresh must not split one listening session between the persistent
+// native listener and the freshly mounted queue observer.
+const dev = import.meta.hot?.data as { flow?: ReturnType<typeof metricSession> } | undefined
+const live = dev ? (dev.flow ??= metricSession()) : metricSession()
+export const flowMetrics = live.metrics
+export const flushFlowMetrics = live.flush

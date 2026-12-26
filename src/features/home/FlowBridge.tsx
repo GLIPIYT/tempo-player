@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useSettings } from '../../state/settings'
+import type { FlowLanguageMode } from './flowLanguage'
 import { api } from '../../api/client'
+import { useFlowCacheRetention } from '../../soundcloud/flowCacheRetention'
 import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { mixTracksToUnified } from '../../utils/unified'
 import type { UnifiedTrack } from '../../types/models'
-import { FLOW_RESERVE, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary, warmFlowLibrary } from './flowBatch'
+import { FLOW_RESERVE, flowLanguageFor, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary, warmFlowLibrary } from './flowBatch'
 import { useFlowMode } from './useMyFlow'
 import { recommendationService } from '../recommendations/service'
 import { shuffleMix } from './mixOrder'
@@ -15,12 +18,13 @@ import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 import { spreadShuffledArtists } from './flowArtists'
 
-async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean, refresh: boolean) {
+async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean, refresh: boolean,
+  languageMode: FlowLanguageMode) {
   const [data, hour] = await Promise.all([
     api.getHomePageData().then(home => mode === 0 ? home : sampleFlowLibrary(home, previous.at(-1)?.flowEntry ?? 'start')),
     api.getHourPicks(30).catch(() => []),
     recommendationService.prepareFlowHistory()])
-  const pool = libraryPool(data, hour, getFlowTaste(), previous)
+  const pool = libraryPool(data, hour, getFlowTaste(), previous, languageMode)
   if (starterOnly && !pool.sparse) return null
   const fresh = mode === 0 ? [] : libraryBatch(pool, previous, mode)
   warmFlowLibrary(fresh)
@@ -49,13 +53,19 @@ export default function FlowBridge() {
   const shuffle = usePlayerField('shuffle')
   const mode = useFlowMode()
   const feedback = useFlowTaste()
+  const { flowLanguage: languageMode, temporaryFlowCache } = useSettings().settings.soundcloud
+  const inFlow = queue[index]?.homeMixKey === 'mix'
+  const language = useMemo(() => inFlow ? flowLanguageFor(feedback, languageMode) : null,
+    [inFlow, feedback, languageMode])
+  const appliedLanguage = useRef<string | null>(null)
   const checkedLegacy = useRef(false)
-  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; interval: number
+  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; interval: number; language?: string
     work: ReturnType<typeof nextBatch> } | null>(null)
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
   const current = queue[index]
+  useFlowCacheRetention(temporaryFlowCache, current?.source === 'soundcloud' ? current.sourceId : null)
   const originals = useFlowOriginals()
   const playing = usePlayerField('isPlaying')
   const preparing = usePlayerField('preparing')
@@ -82,6 +92,7 @@ export default function FlowBridge() {
   useEffect(() => {
     if (!playing || preparing || current?.homeMixKey !== 'mix') return
     flowMetrics.observe(current, true)
+    recommendationService.indexFlowTrack(current)
     // An original found after playback starts changes the link only.
     if (current.source === 'soundcloud' && originals && originalFor(current.sourceId)) flowMetrics.mark('originalsLinkOnly', current.sourceId)
   }, [current, playing, preparing, originals])
@@ -117,7 +128,13 @@ export default function FlowBridge() {
       if (pruned) return
     }
     const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
-    const changed = upcoming.some(entry => entry.flowSpacing !== mode)
+    // Re-evaluate only the generated tail when a preference changes. Keep
+    // the current song intact and do not refill endlessly on offline fallback.
+    const languageChanged = language && appliedLanguage.current !== language.signature && upcoming.length > 0
+      && (upcoming.some(item => language.skip(item))
+        || (appliedLanguage.current !== null && appliedLanguage.current.split('/')[0] !== languageMode))
+    const changed = upcoming.some(entry => entry.flowSpacing !== mode) || !!languageChanged
+    if (language && !languageChanged) appliedLanguage.current = language.signature
     if (!changed && mode >= 0 && current?.homeMixKey === 'mix') {
       const unique = uniqueFlowTail(queue, index, recommendationService.flowRecordingGroup)
       if (unique) {
@@ -167,10 +184,10 @@ export default function FlowBridge() {
       // Reuse the request unless feedback changed the discovery cadence.
       const active = pending.current
       const reuse = !refresh && active && active.queue === queue && active.mode === mode && active.shuffle === shuffle
-        && active.interval === feedback.discoveryInterval
-      const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy, refresh)
+        && active.interval === feedback.discoveryInterval && active.language === language?.signature
+      const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy, refresh, languageMode)
       if (!refresh && !reuse) {
-        pending.current = { queue, mode, shuffle, interval: feedback.discoveryInterval, work }
+        pending.current = { queue, mode, shuffle, interval: feedback.discoveryInterval, language: language?.signature, work }
         const clear = () => { if (pending.current?.work === work) pending.current = null }
         void work.then(clear, clear)
       }
@@ -184,7 +201,9 @@ export default function FlowBridge() {
         }
       }
       if (!batch) return
+      if (languageChanged && !batch.length) { later(); return }
       if (enrich && !batch.some(entry => entry.flowPick)) return
+      if (language) appliedLanguage.current = language.signature
       if (batch.length || refresh) playerController.extendFlow([...keep, ...batch], refresh)
       else later()
     }
@@ -193,6 +212,6 @@ export default function FlowBridge() {
       void refill().catch(() => { if (stillCurrent()) later() })
     }, refresh || upcoming.length < 4 || pending.current ? 0 : 100)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current])
+  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current, language, languageMode])
   return null
 }

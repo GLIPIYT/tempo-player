@@ -10,6 +10,7 @@ import { flowVariation } from './flowVariation'
 import { ARTIST_GAP, ArtistWindow } from './flowArtists'
 import { FlowCopies, possibleRepost } from './flowCopies'
 import { FlowDiscovery } from './flowDiscovery'
+import type { FlowLanguage } from './flowLanguage'
 import { FlowSlot, FlowTransitions, type FlowAudioRead, type FlowMood } from './flowTransitions'
 
 export interface FlowCandidate {
@@ -20,6 +21,7 @@ export interface FlowCandidate {
   seeds: string[]
   origins: string[]
   reserve?: boolean
+  languageScore?: number
   affinity: number
   sound?: number
   seedSound?: number
@@ -42,7 +44,7 @@ const weight = (track: Track, liked: ReadonlySet<number>, feedback?: FlowTaste) 
 // library. Prefer a local copy to another upload of the same recording.
 export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string,
   previousArtists: readonly string[] = [], sound?: ((key: string) => number) & { transition?: FlowAudioRead },
-  previous: readonly UnifiedTrack[] = []) {
+  previous: readonly UnifiedTrack[] = [], language?: FlowLanguage) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
@@ -54,7 +56,10 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
   const transitions = new FlowTransitions(previous, sound?.transition)
   const ranked: { song: Track; artist: string; score: number; mood: FlowMood }[] = []
   const copies = new FlowCopies<number>()
-  songs.forEach((song, i) => {
+  const eligible = language ? songs.filter(song => !language.skip(song)) : songs
+  // Keep tiny offline collections usable even when every track is outside the preference.
+  const source = eligible.length ? eligible : songs
+  source.forEach((song, i) => {
     const artist = norm(song.artistName)
     const row = feedback?.rowFor(song) ?? flowVote(song)
     const variation = rotation === undefined ? 0 : .38 * flowVariation(rotation + '/' + sourceKey(song))
@@ -64,7 +69,7 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     if (feedback) flowMetrics.choice(song, { audio: audio ? 'track' : undefined,
       session: impact?.session, linked: (impact?.links ?? 0) > .01 })
     const score = (head.has(song) ? 2 : 0) + weight(song, liked, feedback) - i / 2000
-      + (feedback?.score(song) ?? 0) + variation + audio
+      + (feedback?.score(song) ?? 0) + variation + audio + (language?.score(song) ?? 0)
     const other = copies.find(row)
     if (other != null) {
       ranked[other].score = Math.max(ranked[other].score, score)
@@ -208,7 +213,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const audio = item.sound ?? 0
     if (audio) flowMetrics.mark('soundScored', row.key)
     const relevance = Math.min(2, Math.max(0, item.affinity)) * .65 + seed * 1.4
-      + tasteScore + audio + (item.seedSound ?? 0) + branch
+      + tasteScore + audio + (item.seedSound ?? 0) + branch + (item.languageScore ?? 0)
       + familiarArtist * .85 + genre * .38 + (local ? 1 + weight(local, liked, feedback) : 0)
       + (confirmations >= 2 ? 3 + Math.min(2, confirmations - 2) * .4 : 0)
     if (!pure && relevance < .78) return

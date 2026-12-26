@@ -1,8 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { ListeningEvent } from '../features/recommendations/types'
-import { learnFlowListening } from '../features/home/flowFeedback'
-import { flowMetrics } from '../features/home/flowMetrics'
 import { toast } from '../components/common/Toast'
 import { DEFAULT_EQUALIZER_SETTINGS, type EqualizerSettings } from '../audio/equalizer'
 import { lyricsService } from '../features/lyrics/lyricsService'
@@ -60,6 +58,7 @@ type NativeSettingsValues = {
   normalize?: boolean
   equalizer?: { enabled: boolean; bands: number[] }
   cacheBeforePlay?: boolean
+  temporaryFlowCache?: boolean
   ytdlpPath?: string
   controlTrackKey?: string | null
   persistPlaybackRate?: boolean
@@ -166,6 +165,7 @@ function appAudioSettings(settings: AppAudioPreferences): NativeSettingsValues {
     crossfadeSec: settings.audio.crossfadeSec,
     equalizer: { enabled: equalizer.enabled, bands: [...equalizer.bands] },
     cacheBeforePlay: settings.soundcloud.cacheBeforePlay,
+    temporaryFlowCache: settings.soundcloud.temporaryFlowCache,
     ytdlpPath: settings.ytdlp.path,
   }
 }
@@ -515,8 +515,9 @@ export class NativePlayerController {
 
   private async attach(): Promise<void> {
     void listen<ListeningEvent>('native-audio://listened', event => {
-      learnFlowListening([event.payload])
-      flowMetrics.listen(event.payload)
+      // Rust has already persisted this play. Notify the same consumer as
+      // web playback without writing the listening session a second time.
+      window.dispatchEvent(new CustomEvent('tempo:listening-feedback', { detail: event.payload }))
     })
       .catch(error => console.warn('[tempo native player] listening feedback unavailable', error))
     // Register both event streams before querying state. A snapshot taken

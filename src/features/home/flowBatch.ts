@@ -14,6 +14,8 @@ import { cachedFlowSets, directStream } from './flowPlaylistCache'
 import { flowVariation } from './flowVariation'
 import { artistShortlist, artistTrail } from './flowArtists'
 import { trackToUnified } from '../../utils/unified'
+import { buildFlowLanguage, type FlowLanguageMode } from './flowLanguage'
+import { flowMetrics } from './flowMetrics'
 
 const none: Track[] = []
 // Keep the five upcoming covers on the wheel stable, then consult the
@@ -69,7 +71,14 @@ export async function sampleFlowLibrary(data: HomePageData, rotation: string): P
   return { ...data, mixLibrary: [...pages.flat(), ...data.mixLibrary] }
 }
 
-export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste(), previous: UnifiedTrack[] = []) {
+export function flowLanguageFor(feedback: ReturnType<typeof getFlowTaste>, mode: FlowLanguageMode) {
+  return buildFlowLanguage(mode, feedback, recommendationLanguagePreference(), recommendationService.flowLanguageEvidence,
+    mode === 'all' ? undefined : cachedFlowSets())
+}
+
+export function libraryPool(data: HomePageData, picks: Track[], feedback = getFlowTaste(), previous: UnifiedTrack[] = [],
+  languageMode: FlowLanguageMode = 'auto') {
+  const language = flowLanguageFor(feedback, languageMode)
   const liked = new Set(data.likedTracks.map(track => track.id))
   const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
   const stored = new Set(library.map(track => track.id))
@@ -94,7 +103,7 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
   const sparse = rotation.every(track => track.source === 'soundcloud')
     && new Set(rotation.map(sourceKey)).size < MIN_STREAM_LIBRARY
   const sound = recommendationService.flowAudioScore(feedback.acousticVotes())
-  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played, artists, sound,
+  return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played, artists, sound, language,
     hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
 }
 
@@ -126,7 +135,7 @@ export function libraryBatch(pool: ReturnType<typeof libraryPool>, previous: Uni
     : fresh(pool.offline, recent, last && queueKey(last))
   const hour = pool.hour.filter(track => !recent.has(sourceKey(track)) && !pool.recent(track)
     && (mode < 0 || pool.kept(track)))
-  return flowBase(hour, local, pool.liked, pool.feedback, pool.rotationKey, pool.artists, pool.sound, previous)
+  return flowBase(hour, local, pool.liked, pool.feedback, pool.rotationKey, pool.artists, pool.sound, previous, pool.language)
 }
 
 export function warmFlowLibrary(base: Track[]) {
@@ -219,7 +228,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   mode: number, previous: UnifiedTrack[] = [], refresh = false) {
   if (mode < 0) return base
   const recent = recentlyQueued(previous)
-  const { feedback } = pool
+  const { feedback, language } = pool
   const allowed = (item: FlowCandidate) => !pool.recent(item.track, item.group)
     && !feedback.isBlocked(item.track, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
@@ -229,6 +238,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const availableArtists = (excludeRecent = true) => {
     const credits = new Set<string>()
     for (const { track } of candidates) {
+      if (language.skip(track)) continue
       const artist = feedback.artistKey(track)
       if (artist && (!excludeRecent || !lastArtists.has(artist))) credits.add(artist)
       if (credits.size >= 12) break
@@ -246,7 +256,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const canRequest = (recommendationService.getSnapshot().retryAt ?? 0) <= Date.now()
   const artistTracks = likedArtistTracks(feedback.artistLikes, canRequest)
   const starter = starting
-    ? await starterFlow(feedback, recommendationLanguagePreference(), canRequest, previous, allowed)
+    ? await starterFlow(feedback, recommendationLanguagePreference(), canRequest, previous, allowed, language)
     : undefined
   if (starter) candidates = candidates.filter(item => directStream(item.track))
   let discovery: Promise<FlowCandidate[]> = Promise.resolve([])
@@ -254,7 +264,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     // Don't use a skipped song as the starting point for related music.
     // Unplayed entries further down the queue are not evidence of taste.
     const sources = [...pool.history, ...previous.slice().reverse()]
-      .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track)
+      .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track) && !language.skip(track)
         && feedback.seedStrength(track) >= 0 && feedback.channelVote(sourceKey(track)) >= 0
         && (!('sourceId' in track) || feedback.seedStrength(track) > 0 || track.flowEntry?.startsWith('first-')))
       .map(track => ({ track, score: feedback.seedStrength(track) + feedback.timeScore(track)
@@ -320,6 +330,15 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
       }
     }
   }
+  // Apply once to the whole pool, including charts, artist expansion, reserve and replacements.
+  // A promoted discovery slot must not override a learned language rejection.
+  const preferred = candidates.filter(item => !language.skip(item.track))
+  if (preferred.length !== candidates.length) {
+    if (preferred.length || base.length) {
+      flowMetrics.count('languageFiltered', candidates.length - preferred.length)
+      candidates = preferred
+    } else flowMetrics.count('languageFallbacks')
+  }
   const matches = candidates.length && data.total > data.mixLibrary.length ? await matchLibrary(candidates, data.total) : none
   let preceding = 0
   for (let i = previous.length - 1; i >= 0; i--) {
@@ -331,7 +350,8 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const spacing = !base.length ? 0 : mode
   candidates = candidates.map(item => {
     const key = 'soundcloud:' + item.track.id
-    return { ...item, sound: pool.sound(key), seedSound: pool.sound.viaSeeds(key, item.seeds) }
+    return { ...item, languageScore: preferred.length ? language.score(item.track) : 0,
+      sound: pool.sound(key), seedSound: pool.sound.viaSeeds(key, item.seeds) }
   })
   const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked,
     spacing, preceding, feedback, starter?.plan, pool.rotationKey, pool.artists, previous, pool.sound.transition)
@@ -351,7 +371,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
   const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
   const unused = known.filter(track => !pool.recent(track))
-  if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound, previous)
+  if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound, previous, language)
   // Only after exhausting discovery, try the oldest part of the listening
   // window. Never relax the queue exclusion, even for an alternate upload.
   const cooling = recentRecordings(pool.played.slice(-64), previous, recommendationService.flowRecordingGroup)
@@ -359,5 +379,5 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const oldest = new Map(pool.played.map((row, i) => [row.key, i]))
   const eligible = reserve.filter(track => oldest.has(sourceKey(track)))
     .sort((a, b) => oldest.get(sourceKey(a))! - oldest.get(sourceKey(b))!)
-  return flowBase([], eligible.slice(0, 8), pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound, previous).slice(0, 1)
+  return flowBase([], eligible.slice(0, 8), pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound, previous, language).slice(0, 1)
 }

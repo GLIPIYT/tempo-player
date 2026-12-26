@@ -48,6 +48,7 @@ impl ListeningAccumulator {
                 start_reason: valid_reason(reason).to_string(),
                 playlist_id: payload.get("listeningPlaylistId").and_then(Value::as_i64).filter(|id| *id > 0),
                 started_at: now,
+                ended_at: None,
                 elapsed_sec: 0.0,
                 covered_sec: 0.0,
                 duration_sec: metadata.duration_sec,
@@ -155,6 +156,7 @@ impl ListeningAccumulator {
         }
         active.event.revision += 1;
         active.event.end_reason = Some(valid_end_reason(reason).to_string());
+        active.event.ended_at = Some(now_ms().max(active.event.started_at));
         active.event.finished = true;
         active.anchor = None;
         Some(active.event)

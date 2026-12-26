@@ -31,7 +31,7 @@ export function collectListen(history: Map<string, FlowListen>, event: Listening
   }
   history.set(event.id, {
     row, key, at, value, revision: event.revision, day: localDay(at),
-    until: Math.min(now, at + event.elapsedSec * 1000),
+    until: Math.min(now, event.endedAt ?? at + event.elapsedSec * 1000),
     manual: event.startReason === 'manual', playlist: event.playlistId,
     exposure: artistExposure(track.provenance?.recommendationId),
   })

@@ -162,6 +162,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const liked = new Set<string>()
   const likeWeight = (key: string) => context?.adjustments.get(key)?.weight ?? 1
   let likeMass = 0
+  const languageVotes: ListeningVote[] = []
   const seedVotes: Counts = new Map()
   function creditSeeds(row: FlowVote, value: number) {
     // A similar track is weaker evidence than a vote on the actual seed.
@@ -213,6 +214,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
       recordings.set(info.recording, votes)
     }
     learn(info, -1.6)
+    if (languageVotes.length < 128) languageVotes.push({ row, value: -1.6 })
     creditSeeds(row, -1)
   }
   for (const row of likes) {
@@ -222,12 +224,16 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     liked.add(row.key)
     const weight = likeWeight(row.key)
     likeMass += weight
+    if (languageVotes.length < 512) languageVotes.push({ row, value: weight })
     learn(info, weight)
     creditSeeds(row, weight)
   }
   // Don't multiply a direct vote by repeated playback. Feedback from skips
   // adjusts relevance only, never the explicit recording exclusions.
   const engagement = new Map<string, number>()
+  for (const item of context?.languageHistory ?? []) {
+    if (!blocked.has(item.key) && !liked.has(item.key)) languageVotes.push(item)
+  }
   for (const { row, value } of listening) {
     if (blocked.has(row.key) || liked.has(row.key)) continue
     const info = voteTraits(row)
@@ -303,7 +309,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
     liked, likeWeight, likeMass, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
-    sessionImpact, discoveryInterval: context?.discoveryInterval ?? 6 }
+    sessionImpact, languageVotes, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

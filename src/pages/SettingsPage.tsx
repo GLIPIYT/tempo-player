@@ -423,6 +423,12 @@ function StorageCard({ kind }: { kind: 'covers' | 'music' }) {
         <div className="set-note" style={{ marginTop: 6 }}>
           {t('Downloads first and enables SoundCloud spectrum analysis.')}
         </div>
+        <div className="set-row" data-setting="Do not cache My Flow songs">
+          <span className="set-row-label">{t('Do not cache My Flow songs')}</span>
+          <SettingsSwitch checked={settings.soundcloud.temporaryFlowCache} label={t('Do not cache My Flow songs')}
+            onClick={() => update({ soundcloud: { temporaryFlowCache: !settings.soundcloud.temporaryFlowCache } })} />
+        </div>
+        <div className="set-note">{t('My Flow cache is removed 15 minutes after playback ends.')}</div>
         <div className="set-row">
           <span className="set-row-label">{t('Analyze online recommendations')}</span>
           <SettingsSwitch checked={settings.soundcloud.recommendationPreviewAnalysis} label={t('Analyze online recommendations')}

@@ -7249,7 +7249,7 @@ mod tests {
                     provenance: None, traits: None,
                 },
                 start_reason: "manual".into(), playlist_id, started_at: (from + offset) * 1000,
-                elapsed_sec: seconds, covered_sec: seconds, duration_sec: Some(180.0),
+                ended_at: None, elapsed_sec: seconds, covered_sec: seconds, duration_sec: Some(180.0),
                 playback_rate: 1.0, end_reason: Some("select".into()), finished: true, generation: 0,
             }).unwrap();
         }

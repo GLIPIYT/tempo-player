@@ -37,6 +37,7 @@ pub struct NativeSettings {
     pub equalizer_enabled: bool,
     pub equalizer_gains: [f64; 10],
     pub cache_before_play: bool,
+    pub temporary_flow_cache: bool,
     pub ytdlp_path: String,
 }
 
@@ -53,6 +54,7 @@ impl Default for NativeSettings {
             equalizer_enabled: false,
             equalizer_gains: [0.0; 10],
             cache_before_play: false,
+            temporary_flow_cache: false,
             ytdlp_path: String::new(),
         }
     }

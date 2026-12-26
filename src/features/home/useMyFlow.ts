@@ -28,6 +28,7 @@ export function useFlowMode() {
 export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomePageData | null,
   published: ScTrack[], loading: boolean, profileRevision = 0): HourMix | null | undefined {
   const mode = useFlowMode()
+  const language = useSettings().settings.soundcloud.flowLanguage
   const t = useT()
   const feedback = useFlowTaste()
   const [historyReady, setHistoryReady] = useState(recommendationService.hasFlowHistory)
@@ -53,8 +54,8 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
   // FlowBridge already maintains the playing queue. Do not fetch a competing
   // preview each time a listening session finishes while Home is visible.
   const pool = useMemo(() => !restored.length && library && historyReady
-    ? { ...libraryPool(library, hour?.tracks ?? picks, feedback), revision: rotation } : null,
-    [restored, library, hour, picks, feedback, historyReady, rotation])
+    ? { ...libraryPool(library, hour?.tracks ?? picks, feedback, [], language), revision: rotation } : null,
+    [restored, library, hour, picks, feedback, historyReady, rotation, language])
   const base = useMemo(() => pool && mode !== 0 ? libraryBatch(pool, [], mode) : [], [pool, mode])
   useEffect(() => { warmFlowLibrary(base) }, [base])
   const hasData = !!data

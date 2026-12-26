@@ -71,6 +71,7 @@ export class ListeningAccumulator {
     if (!this.event || this.event.finished) return null
     this.event.finished = true
     this.event.endReason = reason
+    this.event.endedAt = Math.max(this.event.startedAt, Date.now())
     this.event.revision += 1
     this.anchor = null
     return { ...this.event, track: { ...this.event.track } }

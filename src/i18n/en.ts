@@ -1,6 +1,8 @@
 export const en: Record<string, string> = {
   'Beta': 'Beta',
   'My flow': 'My flow',
+  'Do not cache My Flow songs': 'Do not cache My Flow songs',
+  'My Flow cache is removed 15 minutes after playback ends.': 'My Flow cache is removed 15 minutes after playback ends.',
   'Mixes': 'Mixes',
   'Open mix page': 'Open mix page',
   'Mix tracks': 'Mix tracks',

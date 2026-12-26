@@ -87,6 +87,8 @@ export interface ListeningEvent {
   startReason: ListeningStartReason
   playlistId?: number
   startedAt: number
+  /** Wall-clock end, including any pauses. Older history stores played time only. */
+  endedAt?: number
   elapsedSec: number
   coveredSec: number
   durationSec: number | null
@@ -164,6 +166,8 @@ export interface AudioRecordingFeature {
   durationSec: number | null
   versionKey: string
   supported: boolean
+  preview: boolean
+  indexHit: boolean
   matchGroup: string | null
   sonara: { version: number; windowSchema: number; windows: number[][] } | null
 }

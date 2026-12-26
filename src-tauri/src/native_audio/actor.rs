@@ -2319,6 +2319,9 @@ impl Actor {
         if let Some(value) = patch.get("cacheBeforePlay").and_then(Value::as_bool) {
             settings.cache_before_play = value;
         }
+        if let Some(value) = patch.get("temporaryFlowCache").and_then(Value::as_bool) {
+            settings.temporary_flow_cache = value;
+        }
         if let Some(value) = patch.get("ytdlpPath").and_then(Value::as_str) {
             settings.ytdlp_path = value.to_string();
         }

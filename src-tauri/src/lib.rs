@@ -303,6 +303,7 @@ pub fn run() {
             commands::sc_set_capture_settings,
             commands::sc_get_cached_track_ids,
             commands::sc_precache,
+            commands::sc_sweep_flow_cache,
             commands::sc_upsert_track,
             commands::add_sc_track_to_playlist,
             commands::sc_cache_info,

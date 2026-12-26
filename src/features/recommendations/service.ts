@@ -15,10 +15,10 @@ import { compactScTrack, FEED_CACHE_TTL_MS, FEED_LIMITS, MAX_PENDING_RECOMMENDAT
   type FeedCandidate, type SeedFrontier, type StoredRecommendationState } from './storage'
 import type { AudioRecordingFeature, RecordingIdentity, RecommendationContext, RecommendationFeature, RecommendationImpression, RecommendationSeed } from './types'
 import { RecommendationReceipts } from './receipts'
-import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, flowAcoustics, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
+import { buildTasteProfile, candidateLanguage, candidateScore, effectiveLanguageWeights, flowAcoustics, sonaraWindows, mixBuckets, rankCandidates, rebalanceCandidateLanguages, recommendationSeedLanguage, type TasteContext, type TasteProfile } from './profile'
 import { seedSchedulingPool, selectRecommendationBatch } from './scheduling'
 import { detectLyricLanguages, type LyricEvidenceSource } from './language'
-import { analyzeCachedRecommendationTrack } from './audio'
+import { analyzeCachedRecommendationTrack, audioVersionKey } from './audio'
 import { canPlaySoundCloudTrack } from '../../soundcloud/playability'
 import { hasSupportedRecommendationTitle } from './title'
 import { flushFeedbackOperations, stopFeedbackOperations, type ExplicitActionIntent } from './feedbackBridge'
@@ -177,6 +177,10 @@ class RecommendationService {
   private sectionClocks = new Map<string, number>()
   private audioQueue = new Map<string, RecommendationTrack>()
   private audioAttempted = new Set<string>()
+  private recentFlowAudio = new Set<string>()
+  private pendingFlowAudio = new Map<string, RecommendationTrack>()
+  private readyFlowAudio = new Set<string>()
+  private retryFlowAfterActive = new Set<string>()
   private audioTimer: ReturnType<typeof setTimeout> | null = null
   private audioActive = new Map<string, { controller: AbortController; flight: Promise<void> }>()
   private lastAudioStartedAt = 0
@@ -199,6 +203,8 @@ class RecommendationService {
       if (this.context) this.scheduleContextAudioAnalysis(this.context)
       for (const item of this.candidates) this.queueAudioAnalysis(recommendationTrack(this.toUnified(item.track)), false, true)
     })
+    const feedbackListener = new AbortController()
+    import.meta.hot?.dispose(() => feedbackListener.abort())
     window.addEventListener('tempo:listening-feedback', event => {
       if (this.closing) return
       const detail = (event as CustomEvent<ListeningEvent>).detail
@@ -207,20 +213,32 @@ class RecommendationService {
         learnFlowListening([detail])
         flowMetrics.listen(detail)
       }
-      if (this.audioEligible(detail)) this.queueAudioAnalysis(detail.track)
+      if (detail.track.provenance?.recommendationId?.startsWith('flow:')) {
+        this.requestFlowAudio(detail.track)
+      } else if (this.audioEligible(detail)) {
+        this.queueAudioAnalysis(detail.track)
+      }
       this.scheduleFeedbackRefresh()
-    })
+    }, { signal: feedbackListener.signal })
     // One app-owned listener; flags stay bounded by the current metadata window.
     void onSoundcloudCacheReady(id => {
       // The first pass may have run before the file finished downloading.
       // A missed probe or a preview must not suppress the full fingerprint.
       const key = 'soundcloud:' + id
-      this.audioAttempted.delete(key)
-      const played = this.context?.sessions.find(event => event.trackKey === key)?.track
-      if (played) this.queueAudioAnalysis(played, true)
+      const flowTrack = this.pendingFlowAudio.get(key)
+      if (flowTrack) {
+        if (this.audioActive.has(key)) this.retryFlowAfterActive.add(key)
+        else this.submitFlowAudio(flowTrack)
+      } else if (!this.recentFlowAudio.has(key)) {
+        const played = this.context?.sessions.find(event => event.trackKey === key)?.track
+        if (played) this.queueAudioAnalysis(played, true)
+      }
       if (!this.published.some(item => item.track.id === id) && !this.visibleIds.has(id)) return
       this.cacheFlags.set(id, { cached: true, checkedAt: Date.now() })
       this.emitCacheFlags()
+    }).then(unlisten => {
+      if (feedbackListener.signal.aborted) unlisten()
+      else feedbackListener.signal.addEventListener('abort', () => unlisten(), { once: true })
     }).catch(() => undefined)
     libraryVersion.subscribe(() => {
       this.cacheEpoch += 1
@@ -242,6 +260,10 @@ class RecommendationService {
     })
     window.addEventListener('tempo:listening-history-cleared', () => {
       resetFlowListening()
+      this.pendingFlowAudio.clear()
+      this.readyFlowAudio.clear()
+      this.recentFlowAudio.clear()
+      this.retryFlowAfterActive.clear()
       this.epoch += 1
       this.storage.reset()
       this.initialized = false
@@ -620,6 +642,56 @@ class RecommendationService {
     if (!duration || duration < 30 || !Number.isFinite(event.coveredSec)) return false
     return event.finished || event.coveredSec >= Math.min(45, duration * 0.5)
   }
+  // Playback, native feedback and a cache completion may arrive in any
+  // order. Count each recent recording once and never wait in the player.
+  indexFlowTrack = (track: UnifiedTrack) => this.requestFlowAudio(recommendationTrack(track))
+  private requestFlowAudio(track: RecommendationTrack) {
+    const key = track.trackKey
+    if (this.closing || !key || !track.durationSec || track.durationSec < 30 ||
+      this.recentFlowAudio.has(key) || this.pendingFlowAudio.has(key)) return
+    this.pendingFlowAudio.set(key, track)
+    if (this.pendingFlowAudio.size > 64) {
+      this.finishFlowAudio(this.pendingFlowAudio.keys().next().value!, 'indexMissing')
+    }
+    // A previous full analysis survives expiration of the SC audio file.
+    // Local files still go through Rust's file identity check on each run.
+    if (this.hasStreamIndex(track)) {
+      this.finishFlowAudio(key, 'indexHits')
+      return
+    }
+    if (track.source !== 'soundcloud' || getSettings().soundcloud.recommendationPreviewAnalysis ||
+      this.cacheFlags.get(track.sourceId)?.cached) {
+      this.submitFlowAudio(track)
+      return
+    }
+    // No remote fetch for indexing. If not on disk yet, cache-ready will
+    // submit it. Never poll failed lookups while the listener is skipping.
+    void api.scGetCachedTrackIds([track.sourceId]).then(ids => {
+      if (ids.includes(track.sourceId) && this.pendingFlowAudio.get(key) === track) this.submitFlowAudio(track)
+    }).catch(() => undefined)
+  }
+  private hasStreamIndex(track: RecommendationTrack) {
+    if (track.source !== 'soundcloud') return false
+    const feature = this.features.get(track.trackKey)
+    const audio = feature?.data.audio as Partial<AudioRecordingFeature> | undefined
+    return !!audio && !audio.preview && !!audio.durationSec && !!track.durationSec
+      && Math.abs(audio.durationSec - track.durationSec) <= 1
+      && audio.versionKey === audioVersionKey(track) && !!sonaraWindows(feature)
+  }
+  private submitFlowAudio(track: RecommendationTrack) {
+    if (this.closing) return
+    if (!this.queueAudioAnalysis(track, true)) this.readyFlowAudio.add(track.trackKey)
+  }
+  private finishFlowAudio(key: string, metric: 'indexHits' | 'indexAdded' | 'indexMissing') {
+    if (!this.pendingFlowAudio.delete(key)) return
+    this.readyFlowAudio.delete(key)
+    this.retryFlowAfterActive.delete(key)
+    if (metric !== 'indexMissing') {
+      this.recentFlowAudio.add(key)
+      if (this.recentFlowAudio.size > 256) this.recentFlowAudio.delete(this.recentFlowAudio.values().next().value!)
+    }
+    flowMetrics.count(metric)
+  }
   private scheduleContextAudioAnalysis(context: RecommendationContext) {
     for (const event of context.sessions.filter(item => this.audioEligible(item)).slice(0, 8)) {
       this.queueAudioAnalysis(event.track)
@@ -642,21 +714,30 @@ class RecommendationService {
   queueGenreAudioAnalysis = (tracks: ScTrack[]) => {
     for (const track of tracks) this.queueAudioAnalysis(recommendationTrack(this.toUnified(track)))
   }
-  private queueAudioAnalysis(track: RecommendationTrack, refresh = false, speculative = false) {
-    if (this.closing || !track.trackKey || !track.durationSec || track.durationSec < 30) return
+  private queueAudioAnalysis(track: RecommendationTrack, refresh = false, speculative = false): boolean {
+    if (this.closing || !track.trackKey || !track.durationSec || track.durationSec < 30) return false
     // Keep room for recent playback and favourites. A speculative probe on
     // a remote track without a cache or preview permission cannot help.
     if (speculative && (this.audioQueue.size >= 6 || (track.source === 'soundcloud'
-      && !this.cacheFlags.get(track.sourceId)?.cached && !getSettings().soundcloud.recommendationPreviewAnalysis))) return
+      && !this.cacheFlags.get(track.sourceId)?.cached && !getSettings().soundcloud.recommendationPreviewAnalysis))) return false
     const key = track.trackKey
+    if (this.hasStreamIndex(track)) {
+      this.finishFlowAudio(key, 'indexHits')
+      return true
+    }
     const persisted = this.features.get(key)
     const audio = persisted?.data.audio as { preview?: boolean; sonara?: { version?: number; windowSchema?: number } } | undefined
     const clocks = persisted?.data.sectionUpdatedAt as { audio?: number } | undefined
-    if (!refresh && audio?.preview && audio.sonara?.version === 2 && audio.sonara.windowSchema === 1 && clocks?.audio && Date.now() - clocks.audio < 7 * 86_400_000) return
+    if (!refresh && audio?.preview && audio.sonara?.version === 2 && audio.sonara.windowSchema === 1 && clocks?.audio && Date.now() - clocks.audio < 7 * 86_400_000) {
+      // A preview never satisfies a request for the full cached file.
+      return true
+    }
     if (refresh) this.audioAttempted.delete(key)
-    if (this.audioAttempted.has(key) || this.audioQueue.has(key) || this.audioActive.has(key) || this.audioQueue.size >= 32) return
+    if (this.audioAttempted.has(key) || this.audioQueue.has(key) || this.audioActive.has(key)) return true
+    if (this.audioQueue.size >= 32) return false
     this.audioQueue.set(key, track)
     this.scheduleAudioDrain()
+    return true
   }
   private scheduleAudioDrain() {
     if (this.closing || this.audioTimer || this.audioActive.size >= 2 || !this.audioQueue.size) return
@@ -670,7 +751,8 @@ class RecommendationService {
   }
   private async drainAudioQueue() {
     if (this.closing || this.audioActive.size >= 2 || !this.audioQueue.size) return
-    const next = this.audioQueue.entries().next().value as [string, RecommendationTrack] | undefined
+    const next = Array.from(this.audioQueue).find(([key]) => this.pendingFlowAudio.has(key)) ??
+      this.audioQueue.entries().next().value
     if (!next) return
     const [trackKey, track] = next
     this.audioQueue.delete(trackKey)
@@ -681,6 +763,13 @@ class RecommendationService {
       this.lastAudioStartedAt = Date.now()
       const feature = await analyzeCachedRecommendationTrack(track, controller.signal)
       this.audioAttempted.add(trackKey)
+      if (!controller.signal.aborted && epoch === this.epoch && this.pendingFlowAudio.has(trackKey)) {
+        if (feature?.sonara && !feature.preview) {
+          this.finishFlowAudio(trackKey, feature.indexHit ? 'indexHits' : 'indexAdded')
+        } else if (track.source !== 'soundcloud' || (feature && !feature.preview)) {
+          this.finishFlowAudio(trackKey, 'indexMissing')
+        }
+      }
       if (this.audioAttempted.size > 5000) this.audioAttempted.delete(this.audioAttempted.values().next().value!)
       const current = this.features.get(trackKey)?.data.audio as Partial<AudioRecordingFeature> | undefined
       if (feature?.sonara && (!current?.sonara || current.fileIdentity !== feature.fileIdentity
@@ -716,6 +805,13 @@ class RecommendationService {
       }
     }).finally(() => {
       this.audioActive.delete(trackKey)
+      if (this.retryFlowAfterActive.delete(trackKey)) this.readyFlowAudio.add(trackKey)
+      for (const key of this.readyFlowAudio) {
+        if (this.audioQueue.size >= 32 || this.closing) break
+        this.readyFlowAudio.delete(key)
+        const pending = this.pendingFlowAudio.get(key)
+        if (pending) this.submitFlowAudio(pending)
+      }
       this.scheduleAudioDrain()
     })
     this.audioActive.set(trackKey, { controller, flight })
@@ -1462,9 +1558,12 @@ class RecommendationService {
   // Cached streams are not necessarily tracks the listener chose to keep.
   manualFlowKeys = () => this.context?.manuallySavedTrackKeys ?? []
   flowRecordingGroup = (key: string) => this.group(key)
+  flowLanguageEvidence = (key: string) => this.features.get(key)?.data.language as LanguageEvidence | undefined
   flowAudioScore = (votes: Iterable<readonly [string, number]>) => flowAcoustics(this.features, votes)
   warmLibraryAudio = (tracks: readonly UnifiedTrack[]) => {
-    let remaining = 3
+    // Flow supplies at most a dozen local candidates. Keep the warmup bounded,
+    // while covering most of that local set across the existing slow queue.
+    let remaining = Math.min(8, tracks.length)
     for (const track of tracks) {
       if (this.audioQueue.size >= 14) break
       const row = recommendationTrack(track)

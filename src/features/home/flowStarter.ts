@@ -6,6 +6,7 @@ import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
 import { flowVariation as jitter } from './flowVariation'
 import { artistShortlist } from './flowArtists'
+import type { FlowLanguage } from './flowLanguage'
 
 type Sets = ReturnType<typeof cachedFlowSets>
 type Channel = { id: string; tags: string[] }
@@ -22,7 +23,7 @@ const channels: Channel[] = flowSourceIds.map(id => ({
   id, tags: Object.entries(flowPlaylists[id]).map(([axis, value]) => axis + ':' + value),
 }))
 
-function channelScores(sets: Sets, feedback: FlowTaste, locale: string | null) {
+function channelScores(sets: Sets, feedback: FlowTaste, locale: string | null, language?: FlowLanguage) {
   // A track may be in both a genre and a mood playlist. Give it only one
   // vote per axis, even if the same language occurs on every matching set.
   const labels = new Map<string, Set<string>>()
@@ -53,7 +54,10 @@ function channelScores(sets: Sets, feedback: FlowTaste, locale: string | null) {
     let preference = 0, discovery = 0
     for (const tag of tags) {
       const evidence = exposure.get(tag) ?? 0
-      const prior = tag === 'language:' + locale ? .15 : 0
+      if (tag.startsWith('language:') && language?.mode === 'all') continue
+      const code = tag === 'language:ru' ? 'rus' : tag === 'language:en' ? 'eng' : undefined
+      const prior = code === locale && !language ? .15 : 0
+      if (code && language) preference += language.preference(code)
       const scale = tag.startsWith('language:') ? .8 : 1
       preference += scale * ((weights.get(tag) ?? 0) + prior) / (1.3 + evidence)
       discovery += 1 / (1 + evidence)
@@ -98,12 +102,13 @@ function schedule(feedback: FlowTaste, position: number): StarterPlan['slots'] {
 }
 
 export async function starterFlow(feedback: FlowTaste, locale: string | null, canRequest: boolean,
-  previous: UnifiedTrack[], allowed: (item: FlowCandidate) => boolean) {
+  previous: UnifiedTrack[], allowed: (item: FlowCandidate) => boolean, language?: FlowLanguage) {
   if (!channels.length) return
   const position = nextPosition(previous)
   const cached = cachedFlowSets()
-  const order = nextSources(channelScores(cached, feedback, locale), cached)
+  const order = nextSources(channelScores(cached, feedback, locale, language), cached)
   const sets = await loadFlowSets(order, canRequest)
+  language?.addSets(sets)
   // Keep all direct mood labels, even if a song also belongs to a hits set.
   const moods = new Map<string, string[]>()
   for (const [id, page] of sets) {
@@ -118,7 +123,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
   const references = new Map<string, StarterPick>()
   const candidates: FlowCandidate[] = []
   const seeds: { track: ScTrack; score: number; channel: string }[] = []
-  const scores = channelScores(sets, feedback, locale).sort((a, b) => b.preference - a.preference)
+  const scores = channelScores(sets, feedback, locale, language).sort((a, b) => b.preference - a.preference)
   for (const { id, preference, discovery } of scores) {
     const tracks = sets.get(id)?.tracks
     if (!tracks?.length) continue
@@ -134,7 +139,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
       const direction = { channel: id, preference, discovery }
       references.set(track.id, direction)
       const interest = feedback.seedStrength(track)
-      if (interest >= 0) {
+      if (interest >= 0 && !language?.skip(track)) {
         seeds.push({ track, score: preference + feedback.score(track) + interest * 2 + random * .4, channel: id })
       }
       if (!directStream(track)) continue
