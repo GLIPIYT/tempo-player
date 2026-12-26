@@ -57,6 +57,12 @@ for (const path of paths) {
     console.log(`Краткая память · среди заигравших треков получили прибавку ${sum('sessionPositivePlayed')}, штраф ${sum('sessionNegativePlayed')}, бонус за связи ${sum('connectionsPlayed')}`)
     console.log(`Звучание · оценка по аудио изменилась у ${sum('soundScored')}, из них играли ${sum('soundPlayed')}. По звучанию исходного трека в подборе · ${sum('soundSeedPlayed')}`)
     console.log(`Открытия · в очереди ${sum('discoveryQueued')}, играли ${sum('discoveryPlayed')}`)
+    if (rows.some(row => 'discoveryInterval' in row)) {
+      console.log(`Новые исполнители · пропусков ${sum('discoverySkips')}, дизлайков ${sum('discoveryDislikes')}, положительных прослушиваний ${sum('discoveryPositive')}`)
+      const interval = rows[0].discoveryInterval
+      if (interval) console.log(`Последний целевой интервал · ${interval} рекомендаций. С приоритетом знакомых исполнителей играло треков · ${sum('familiarPriorityPlayed')}`)
+      console.log(`Треков SoundCloud без данных о выборе в текущем сеансе · ${sum('untrackedPicksPlayed')}`)
+    }
     console.log(`Повторы · исключено копий ${sum('duplicatesExcluded')}, отложено возможных перезаливов ${sum('repostDeferred')}`)
   }
   if (rows.some(row => 'transitionPlayed' in row)) {

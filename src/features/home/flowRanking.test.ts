@@ -218,6 +218,26 @@ describe('My flow', () => {
     expect(choose([known, fresh], [...previous, ...played]).externalId).toBe('101')
   })
 
+  it('labels first appearances outside promoted slots, including cold start', () => {
+    const result = blendFlow([], [], [pick(401)], likes, 0, 0, buildFlowTaste([], []))
+    expect(result[0].provenance?.recommendationId).toMatch(/:discovery$/)
+    const preferred = buildFlowTaste([], [], [], [{ name: 'Band 401' }])
+    expect(blendFlow([], [], [pick(401)], likes, 0, 0, preferred)[0].provenance?.recommendationId).toMatch(/:known$/)
+  })
+
+  it('paces ordinary new artists after negative feedback without forcing a repeat or starving a small pool', () => {
+    const taste = buildFlowTaste([flowVote(pick(101).track)], [])
+    const known = pick(101, { affinity: 1 })
+    const newArtist = pick(202, { affinity: 2, origins: ['a', 'b'] })
+    const cautious = { ...taste, discoveryInterval: 9 }
+    const choose = (pool: FlowCandidate[], artists: string[] = []) =>
+      blendFlow([], [], pool, likes, 0, 0, cautious, undefined, undefined, artists)[0]
+    expect(blendFlow([], [], [newArtist, known], likes, 0, 0, taste)[0].externalId).toBe('202')
+    expect(choose([newArtist, known]).externalId).toBe('101')
+    expect(choose([newArtist, known], ['band101']).externalId).toBe('202')
+    expect(choose([newArtist]).externalId).toBe('202')
+  })
+
   it('prefers another source after a run from one seed and allows an independent confirmation', () => {
     const earlier = mixTracksToUnified(songs.slice(0, 3), 'mix').map(t => ({ ...t, flowPick: true,
       provenance: { origin: 'home' as const, seedIds: ['local:1'] } }))

@@ -38,6 +38,7 @@ export function playingMix(mix: HourMix, current: UnifiedTrack | null, queue: Un
     // An endless queue can contain several instances of one recording.
     const tracks = queue.filter(entry => entry.homeMixKey === mix.key).map(entry => ({
       ...(bySource.get(entry.source + ':' + entry.sourceId) ?? fromQueue(entry)),
+      provenance: entry.provenance,
       flowEntry: entry.flowEntry,
     }))
     const index = tracks.findIndex(track => track.flowEntry === current.flowEntry)

@@ -1,7 +1,8 @@
 import { DAY } from '../recommendations/listeningSignals'
 import { listeningLinks, type PlaylistLinks } from './flowConnections'
 import type { FlowListen } from './flowLearning'
-import { voteTraits, type FlowVote } from './flowTaste'
+import { voteTraits, type FlowArtist, type FlowVote } from './flowTaste'
+import { artistHistory } from './flowOpenness'
 
 const MINUTE = 60_000
 const SESSION_GAP = 25 * MINUTE
@@ -47,7 +48,8 @@ function styleProfile(anchors: ReadonlyMap<FlowVote, number>, skimmed?: Readonly
 // Listens are newest first. Score changes without a timer when a new batch
 // is requested after an idle period, even if the player stayed open.
 export function flowContext(listens: readonly FlowListen[], playlists: PlaylistLinks,
-  reactions: Iterable<Reaction>, now: number) {
+  reactions: Iterable<Reaction>, now: number, dislikes: readonly FlowVote[], likes: Iterable<FlowVote>,
+  artists: readonly FlowArtist[]) {
   const recent = new Map<FlowVote, number>()
   const exact: Weights = new Map()
   const weekly = new Map<FlowVote, number>()
@@ -99,7 +101,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   const fromList = playlists.activate(recent)
   const weekList = playlists.activate(weekly)
   const fromHistory = listeningLinks(listens, recent)
-  const familiar = new Set(listens.map(e => voteTraits(e.row).artists[0]).filter(Boolean))
+  const history = artistHistory(listens, now, dislikes, likes, artists)
   // Siblings from a recommendation seed can help immediately, even before
   // the user has made playlists. Do not equate this with liking the seed.
   const branches: Weights = new Map()
@@ -108,8 +110,6 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
     if (!parents?.length) continue
     for (const key of parents) branches.set(key, (branches.get(key) ?? 0) + value / parents.length)
   }
-  const discoveries = listens.filter(item => item.discovery && now - item.at < 7 * DAY).slice(0, 6)
-  const response = discoveries.reduce((sum, item) => sum + item.value, 0)
   const cache = new WeakMap<FlowVote, { session: number; week: number; link: number; weekLink: number }>()
   function fade(at: number) {
     const idle = Math.max(0, at - latest)
@@ -149,8 +149,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   }
   return {
     score: (row: FlowVote, at = Date.now()) => parts(row, at).score,
-    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, familiar,
-    discoveryInterval: response < -.6 ? 8 : response > .6 ? 4 : 6,
+    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, ...history,
     vote: (key: string) => (exact.get(key) ?? 0) * fade(Date.now()),
   }
 }

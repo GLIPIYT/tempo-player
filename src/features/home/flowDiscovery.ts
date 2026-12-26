@@ -1,5 +1,6 @@
 import type { UnifiedTrack } from '../../types/models'
 import { possibleRepost } from './flowCopies'
+import { artistExposure } from './flowOpenness'
 
 // Count recommendation slots, not the queue length. The player trims old
 // entries and mixes in the user's own library at a configurable interval.
@@ -12,7 +13,7 @@ export class FlowDiscovery {
   constructor(previous: readonly UnifiedTrack[], private readonly interval: number) {
     for (const entry of previous.slice(-64)) {
       if (entry.homeMixKey !== 'mix' || !entry.flowPick) continue
-      this.record(entry.provenance?.seedIds ?? [], !!entry.provenance?.recommendationId?.endsWith(':discovery'))
+      this.record(entry.provenance?.seedIds ?? [], artistExposure(entry.provenance?.recommendationId) === 'new')
       if (entry.flowArtist) this.artists.add(entry.flowArtist)
     }
     const last = previous.at(-1)
@@ -26,6 +27,14 @@ export class FlowDiscovery {
   }
 
   due() { return this.sinceDiscovery >= this.interval - 1 }
+  // After poor reception, give familiar artists a short head start even
+  // outside reserved slots. This is a preference, never a queue filter.
+  preferFamiliar() {
+    return !this.due() && this.sinceDiscovery < (this.interval - 6) * 2
+  }
+  familiarBonus() {
+    return this.due() ? 0 : Math.max(0, this.interval - 6) * .2
+  }
   unseen(artist: string) { return !!artist && !this.artists.has(artist) }
   add(artist: string, seeds: string[], discovery: boolean, repost: boolean) {
     this.artists.add(artist)

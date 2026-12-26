@@ -2,11 +2,13 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Track, UnifiedTrack } from '../../types/models'
 import type { ListeningEvent } from '../recommendations/types'
 import { listeningSignal } from '../recommendations/listeningSignals'
+import { artistExposure } from './flowOpenness'
 
 const events = {
   mbRequests: 0, mbChecks: 0, mbMatches: 0, mbMisses: 0, mbErrors: 0, mbCancelled: 0,
   mbDetailErrors: 0, mbThrottled: 0, mbNetworkErrors: 0, mbHttpErrors: 0, mbOtherErrors: 0,
-  scSearches: 0, scSearchErrors: 0,
+  scSearches: 0, scSearchErrors: 0, discoverySkips: 0, discoveryPositive: 0, discoveryDislikes: 0,
+  familiarPriorityPlayed: 0, untrackedPicksPlayed: 0,
 }
 const tracks = {
   mbCheckedTracks: 0, mbFoundTracks: 0, mbTaggedTracks: 0, mbRecoveredArtists: 0,
@@ -20,13 +22,18 @@ const tracks = {
 }
 type TrackCounter = keyof typeof tracks
 const flags = new Map(Object.keys(tracks).map((name, i) => [name, 1 << i]))
-type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; session?: number
+type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; familiar?: boolean; session?: number
   linked?: boolean; audio?: 'track' | 'seed'; transition?: boolean; redirected?: boolean; measured?: boolean }
 
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
 // hits must not turn a single recording into a hundred successful matches.
 export function createFlowMetrics(changed: () => void) {
-  const counts = { ...events, ...tracks }
+  const counts = { ...events, ...tracks, discoveryInterval: 6 }
+  function cadence(interval: number) {
+    if (counts.discoveryInterval === interval) return
+    counts.discoveryInterval = interval
+    changed()
+  }
   const seen = new Map<string, number>()
   const choices = new WeakMap<Track, Impact>()
   const entries = new Map<string, Impact & { sourceId: string }>()
@@ -37,11 +44,12 @@ export function createFlowMetrics(changed: () => void) {
   function mark(key: TrackCounter, id: string) {
     const bit = flags.get(key)!
     const previous = seen.get(id) ?? 0
-    if (previous & bit) return
+    if (previous & bit) return false
     seen.set(id, previous | bit)
     if (seen.size > 32768) seen.delete(seen.keys().next().value!)
     counts[key]++
     changed()
+    return true
   }
   function choice(track: Track, impact: Impact) {
     choices.set(track, { ...choices.get(track), ...impact })
@@ -60,17 +68,21 @@ export function createFlowMetrics(changed: () => void) {
   function observe(item: UnifiedTrack, playing = false) {
     if (item.homeMixKey !== 'mix' || !item.flowEntry) return
     const id = item.sourceId
+    const staged = entries.get(item.flowEntry)
+    const impact = staged?.sourceId === id ? staged : undefined
     if (item.flowPick && item.source === 'soundcloud') {
       mark('scQueued', id)
-      if (playing) mark('scPlayed', id)
+      if (playing && mark('scPlayed', id)) {
+        if (!impact) count('untrackedPicksPlayed')
+        if (impact?.familiar) count('familiarPriorityPlayed')
+      }
     }
-    const impact = entries.get(item.flowEntry)
-    if (impact?.sourceId !== id) return
     const key = item.source + ':' + id
-    if (impact.discovery) {
+    if (impact?.discovery || artistExposure(item.provenance?.recommendationId) === 'new') {
       mark('discoveryQueued', key)
       if (playing) mark('discoveryPlayed', key)
     }
+    if (!impact) return
     if (playing) {
       if ((impact.session ?? 0) > .01) mark('sessionPositivePlayed', key)
       if ((impact.session ?? 0) < -.01) mark('sessionNegativePlayed', key)
@@ -95,9 +107,12 @@ export function createFlowMetrics(changed: () => void) {
   function listen(event: ListeningEvent) {
     if (!event.finished || !event.track.provenance?.recommendationId?.startsWith('flow:')) return
     const value = listeningSignal(event)
-    mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)
+    const first = mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)
+    if (first && value && artistExposure(event.track.provenance.recommendationId) === 'new') {
+      count(value < 0 ? 'discoverySkips' : 'discoveryPositive')
+    }
   }
-  return { count, mark, choice, stage, observe, listen, snapshot: () => ({ ...counts }) }
+  return { count, mark, choice, stage, observe, listen, cadence, snapshot: () => ({ ...counts }) }
 }
 
 // Each line contains totals for the session, not a delta. Coalesce bursts

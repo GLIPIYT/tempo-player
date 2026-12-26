@@ -29,6 +29,22 @@ const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
 })
 
 describe('Local My flow metrics', () => {
+  it('counts restored first encounters, distinct reactions and the latest interval', () => {
+    const stats = createFlowMetrics(() => {})
+    const entry = { ...pick, provenance: { origin: 'home' as const, recommendationId: 'flow:512:discovery' } }
+    stats.observe(entry, true)
+    stats.observe(entry, true)
+    const skip = { id: 'exit', finished: true, endReason: 'next', durationSec: 180, elapsedSec: 4, coveredSec: 4,
+      track: { provenance: entry.provenance } } as ListeningEvent
+    stats.listen(skip)
+    stats.listen(skip)
+    stats.listen({ ...skip, id: 'good', endReason: 'end', elapsedSec: 180, coveredSec: 180 })
+    stats.cadence(8)
+    stats.cadence(7)
+    expect(stats.snapshot()).toMatchObject({ discoveryPlayed: 1, discoveryQueued: 1, untrackedPicksPlayed: 1,
+      discoverySkips: 1, discoveryPositive: 1, discoveryInterval: 7 })
+  })
+
   it('distinguishes real audio, indirect evidence and discovery without counting repeated snapshots', () => {
     const stats = createFlowMetrics(() => {})
     const source = stats.choice({} as Track, { session: .3, linked: true, audio: 'track' })

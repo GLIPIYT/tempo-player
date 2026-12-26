@@ -8,6 +8,8 @@ import { collectListen, summarizeListens, type FlowListen } from './flowLearning
 import { flowContext } from './flowContext'
 import { PlaylistLinks } from './flowConnections'
 import { flowCatalogTags } from './flowCatalog'
+import { artistExposure } from './flowOpenness'
+import { flowMetrics } from './flowMetrics'
 
 const STORAGE = 'tempo.flow.feedback.v1'
 const ARTISTS = 'tempo.flow.artistLikes.v1'
@@ -125,7 +127,8 @@ function publish() {
   const recent = [...listening.values()].sort((a, b) => b.at - a.at)
   const { votes, timed } = summarizeListens(recent, now)
   taste = buildFlowTaste(likes.values(), dislikes, votes, artistLikes, timed,
-    flowContext(recent, playlists, reactions.values(), now))
+    flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes))
+  flowMetrics.cadence(taste.discoveryInterval)
   for (const listener of listeners) listener()
 }
 export function resetFlowListening() {
@@ -226,8 +229,13 @@ export function dislikeFlowTrack(track: FlowInput) {
   const previous = taste.blockingKey(track)
   if (previous) return previous
   const row = evidence(track)
+  const exposure = artistExposure('provenance' in track ? track.provenance?.recommendationId : undefined)
+  if (exposure === 'new' || (exposure === 'legacy' && !taste.knownArtist(taste.artistKey(track)))) {
+    row.discoveryAt = Date.now()
+  }
   reactTo(row, -1.2)
   save([row, ...dislikes])
+  if (row.discoveryAt) flowMetrics.count('discoveryDislikes')
   return row.key
 }
 

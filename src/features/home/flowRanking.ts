@@ -171,7 +171,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   }
 
   type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string
-    seeds: string[]; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
+    seeds: string[]; newArtist: boolean; familiar: boolean; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
   const pool = new Map<string, Pick>()
   const groups = new Map<string, string>()
   const copies = new FlowCopies<string>()
@@ -234,12 +234,17 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
         seedTrackKey: item.seeds[0], seedIds: item.seeds,
       }
     }
-    const discovery = !!feedback?.positiveCount && !repost && !local && !artistTaste.has(credit)
-      && !feedback.knownArtist(credit) && tasteScore >= -.1 && branch >= -.1 && audio >= -.05
+    // Eligibility for a promoted slot is stricter than first exposure.
+    // A prior skip alone must not make an artist a preferred fallback.
+    const supported = familiarArtist > 0 || !!feedback?.supportedArtist(credit, sc.uploaderId)
+    const familiar = supported && !repost && tasteScore >= -.15 && branch >= -.35 && audio >= -.25
+    const newArtist = !!feedback && !!credit && !local && !artistTaste.has(credit) && !supported
+      && !feedback.knownArtist(credit) && !previousArtists.includes(credit)
+    const discovery = newArtist && !!feedback?.positiveCount && !repost && tasteScore >= -.1 && branch >= -.1 && audio >= -.05
       && (audio > .08 || branch > .05 || seed > .2 || tasteScore > .18 || genre > .12
         || item.seeds.some(id => feedback.channelVote(id) > .18))
     pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0],
-      seeds: item.seeds, discovery, repost, quality, mood: transitions.describe(row) })
+      seeds: item.seeds, newArtist, familiar, discovery, repost, quality, mood: transitions.describe(row) })
   })
 
   // Keep the relevance threshold and the best version of each recording
@@ -271,6 +276,8 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const upcoming = baseArtists.slice(i, i + ARTIST_GAP - 1)
     const slot = starter?.slots[result.length]
     const explore = discovery.due()
+    const preferFamiliar = discovery.preferFamiliar()
+    const familiarBonus = discovery.familiarBonus()
     const choice = new FlowSlot<Pick>()
     let deferred: string | undefined
     for (const pick of pool.values()) {
@@ -281,15 +288,18 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       const channelMatch = slot && (slot === 'personal' ? !direction : !!direction)
       const consecutive = discovery.afterRepost && pick.repost
       if (consecutive) deferred ??= pick.id
-      const novelty = explore && pick.discovery && discovery.unseen(pick.artist) && !previousArtists.includes(pick.artist)
+      const novelty = explore && pick.discovery && discovery.unseen(pick.artist)
+      const familiar = pick.familiar && artistTier > ARTIST_GAP
       // Avoid consecutive unconfirmed uploads even across two refills. Keep
       // artist spacing ahead of exploration and fall back for a sparse pool.
       const tier = artistTier * 4 + Number(!!channelMatch) + Number(novelty) * 2
+        + (preferFamiliar && familiar ? 6 : 0)
         + (!consecutive && artistTier >= ARTIST_GAP ? 12 : 0)
       if (tier < choice.tier) continue
       const bonus = !direction ? 0 : slot === 'explore'
         ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
-      const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - discovery.repetition(pick.seeds)
+      const score = pick.score + bonus + (familiar ? familiarBonus : 0)
+        - (used.has(pick.artist) ? 2 : 0) - discovery.repetition(pick.seeds)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
       choice.consider(pick, tier, score, transitions.score(pick.mood, baseMoods[i]))
     }
@@ -305,10 +315,11 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (starter && best.track.provenance) {
       best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt
     }
-    const opened = explore && best.discovery && discovery.unseen(best.artist) && !previousArtists.includes(best.artist)
-    if (opened && best.track.provenance) {
-      best.track.provenance.recommendationId += ':discovery'
-      flowMetrics.choice(best.track, { discovery: true })
+    const opened = best.newArtist && discovery.unseen(best.artist)
+    if (best.track.provenance?.recommendationId?.startsWith('flow:')) {
+      best.track.provenance.recommendationId += opened ? ':discovery' : ':known'
+      flowMetrics.choice(best.track, { discovery: opened, familiar: preferFamiliar && best.familiar
+        && !upcoming.includes(best.artist) && trail.priority(best.artist) > ARTIST_GAP })
     }
     discovery.add(best.artist, best.seeds, opened, best.repost)
     result.push(best.track)

@@ -50,7 +50,8 @@ export default function FlowBridge() {
   const mode = useFlowMode()
   const feedback = useFlowTaste()
   const checkedLegacy = useRef(false)
-  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; work: ReturnType<typeof nextBatch> } | null>(null)
+  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; interval: number
+    work: ReturnType<typeof nextBatch> } | null>(null)
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
@@ -163,13 +164,13 @@ export default function FlowBridge() {
       const keep = enrich && !legacy ? upcoming.slice(0, 5) : []
       const previous = (refresh ? [...queue.slice(0, index + 1), ...keep] : queue).slice(-64)
       // Skips move the cursor, but ordinary appends exclude the entire queue.
-      // Reuse that request until the queue itself changes. The latest effect
-      // still owns the append and checks the current ratings and cursor.
+      // Reuse the request unless feedback changed the discovery cadence.
       const active = pending.current
       const reuse = !refresh && active && active.queue === queue && active.mode === mode && active.shuffle === shuffle
+        && active.interval === feedback.discoveryInterval
       const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy, refresh)
       if (!refresh && !reuse) {
-        pending.current = { queue, mode, shuffle, work }
+        pending.current = { queue, mode, shuffle, interval: feedback.discoveryInterval, work }
         const clear = () => { if (pending.current?.work === work) pending.current = null }
         void work.then(clear, clear)
       }

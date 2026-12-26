@@ -3,6 +3,7 @@ import type { ListeningEvent } from '../recommendations/types'
 import { flowCatalogTags } from './flowCatalog'
 import { flowTags, type FlowVote, type ListeningVote } from './flowTaste'
 import type { FlowTimeEvent } from './flowTime'
+import { artistExposure } from './flowOpenness'
 
 // Keep just the evidence needed by the ranker, never a copy of the queue,
 // artwork or file metadata. Database hydration and live IPC can overlap.
@@ -11,7 +12,7 @@ export interface FlowListen extends FlowTimeEvent {
   day: number
   until: number
   manual: boolean
-  discovery?: boolean
+  exposure?: ReturnType<typeof artistExposure>
   playlist?: number
 }
 
@@ -32,7 +33,7 @@ export function collectListen(history: Map<string, FlowListen>, event: Listening
     row, key, at, value, revision: event.revision, day: localDay(at),
     until: Math.min(now, at + event.elapsedSec * 1000),
     manual: event.startReason === 'manual', playlist: event.playlistId,
-    discovery: track.provenance?.recommendationId?.endsWith(':discovery'),
+    exposure: artistExposure(track.provenance?.recommendationId),
   })
   return true
 }

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Track } from '../../types/models'
 import type { ListeningEvent, RecommendationContext } from '../recommendations/types'
 import { DAY, listeningSignal, skipStreaks } from '../recommendations/listeningSignals'
-import { getFlowTaste, learnFlowListening, prepareFlowPlaylists, resetFlowListening } from './flowFeedback'
+import { dislikeFlowTrack, getFlowTaste, learnFlowListening, prepareFlowPlaylists, resetFlowListening, restoreFlowTrack } from './flowFeedback'
+import { artistHistory } from './flowOpenness'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
 import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
 import { flowVote } from './flowTaste'
@@ -57,6 +58,51 @@ describe('Listening memory in My flow', () => {
     for (const event of events) event.track.provenance = { origin: 'home', recommendationId: 'flow:' + event.id + ':discovery' }
     learnFlowListening(events)
     expect(getFlowTaste().discoveryInterval).toBe(interval)
+  })
+
+  it('recovers first encounters from older flow events without learning from search or familiar artists', () => {
+    const known = play(first, now - 7 * minute)
+    const again = play(song(7, 'First'), now - 5 * minute, 3)
+    const fresh = play(ambient, now - 3 * minute, 4)
+    const another = play(song(8, 'Second'), now - minute, 3)
+    for (const event of [again, fresh, another]) {
+      event.track.provenance = { origin: 'home', recommendationId: 'flow:' + event.id }
+    }
+    learnFlowListening([again, known, play(song(9), now - 2 * minute, 4)])
+    expect(getFlowTaste().discoveryInterval).toBe(6)
+    learnFlowListening([fresh, another])
+    expect(getFlowTaste().discoveryInterval).toBe(7)
+    expect(getFlowTaste().supportedArtist('second')).toBe(false)
+    expect(getFlowTaste().supportedArtist('first')).toBe(true)
+    vi.setSystemTime(now + 8 * DAY)
+    learnFlowListening([play(song(10), Date.now() - minute, 3)])
+    expect(getFlowTaste().discoveryInterval).toBe(6)
+  })
+
+  it('gives an explicit dislike more weight than a skip, persists it and handles undo', () => {
+    let stored = ''
+    vi.stubGlobal('localStorage', { setItem: (_key: string, value: string) => { stored = value } })
+    const track = song(21)
+    track.provenance = { origin: 'home', recommendationId: 'flow:21:discovery' }
+    const skip = play(track, now - minute, 4)
+    skip.track.provenance = track.provenance
+    try {
+      learnFlowListening([skip])
+      expect(getFlowTaste().discoveryInterval).toBe(7)
+      const key = dislikeFlowTrack(track)
+      expect(getFlowTaste().discoveryInterval).toBe(9)
+      expect(artistHistory([], now, JSON.parse(stored).dislikes, [], []).discoveryInterval).toBe(9)
+      expect(getFlowTaste().isBlocked(track)).toBe(true)
+      restoreFlowTrack(key)
+      expect(getFlowTaste().discoveryInterval).toBe(7)
+      expect(getFlowTaste().isBlocked(track)).toBe(false)
+      track.provenance.recommendationId = 'flow:21:known'
+      dislikeFlowTrack(track)
+      expect(getFlowTaste().discoveryInterval).toBe(7)
+    } finally {
+      restoreFlowTrack('local:21')
+      vi.unstubAllGlobals()
+    }
   })
 
   it('lets the last few listens change direction and fades the session on idle', () => {

@@ -17,6 +17,7 @@ export type FlowVote = {
   group?: string
   aliases?: string[]
   seedIds?: string[]
+  discoveryAt?: number
   tags?: string[]
   bpm?: number
   isrc?: string | null
@@ -280,6 +281,9 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const positiveCount = liked.size + [...engagement.values()].filter(value => value > 0).length
   const knownArtist = (name: string) => !name || artists.has(name) || preferred.has(name)
     || !!context?.familiar.has(name)
+  const supportedArtist = (name: string, uploaderId?: string | null) => !!name && (
+    preferred.has(name) || !!(uploaderId && accounts.has(uploaderId)) || !!context?.supported.has(name)
+    || (artists.get(name) ?? 0) > 0)
   const branchScore = (seeds: readonly string[]) => context?.branch(seeds) ?? 0
   const sessionImpact = (track: FlowInput) => context?.impact(timeRow(track))
   function* acousticVotes(): Generator<[string, number]> {
@@ -293,7 +297,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     yield* engagement
   }
   return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
-    liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, branchScore,
+    liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
     sessionImpact, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 
