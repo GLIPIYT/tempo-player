@@ -100,7 +100,10 @@ pub fn run() {
             std::fs::create_dir_all(&sc_cache_dir)?;
             std::fs::create_dir_all(&yt_cache_dir)?;
             std::fs::create_dir_all(&bin_dir)?;
-            let db = database::Db::open_at(&data_dir.join("tempo.db"))?;
+            let (db, recovery) = updater::rollback::open_profile(
+                &data_dir, &app.package_info().version.to_string(),
+            )?;
+            app.manage(recovery);
             custom_mixes::init_schema(&db)?;
             app.manage(commands::AppState {
                 db: Arc::new(db),
@@ -355,6 +358,8 @@ pub fn run() {
             service_status::check_services,
             updater::updater_download,
             updater::updater_install,
+            updater::updater_restore_settings,
+            updater::updater_finish_restore,
             updater::updater_discard
         ])
         .on_window_event(|window, event| {

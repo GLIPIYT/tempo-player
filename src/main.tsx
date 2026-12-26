@@ -1,42 +1,16 @@
-import React from 'react'
-import ReactDOM from 'react-dom/client'
-import App from './App'
-import { loadSettings } from './state/settings'
-import { applyTheme } from './theme/engine'
-import './styles/global.css'
+import { restoreRollbackProfile } from './updater/rollback'
 
-applyTheme(loadSettings().theme)
-
-function renderApp(): void {
-  ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
-  )
+// Modules for the queue, flow and layout read saved state on first import.
+// Finish any pending restoration before loading those singletons or React.
+async function start() {
+  let failed = false
+  const restored = await restoreRollbackProfile().catch(error => {
+    console.error('[tempo] rollback recovery failed', error)
+    failed = true
+    return null
+  })
+  const { showRecoveryNotice } = await import('./startApp')
+  if (failed || restored) showRecoveryNotice(failed, restored?.databaseRecovered ?? false)
 }
 
-if (import.meta.env.DEV) {
-  let captureOnLaunch = false
-  try {
-    captureOnLaunch = window.localStorage.getItem('tempo.devPerformance.autoStart.v1') === '1'
-  } catch {
-    /* local storage is optional */
-  }
-
-  if (captureOnLaunch) {
-    void import('./dev-performance/DevPerformancePanel')
-      .then(({ mountDevPerformancePanel, startDevPerformanceCapture }) => {
-        mountDevPerformancePanel()
-        startDevPerformanceCapture()
-        renderApp()
-      })
-      .catch(() => renderApp())
-  } else {
-    renderApp()
-    void import('./dev-performance/DevPerformancePanel')
-      .then(({ mountDevPerformancePanel }) => mountDevPerformancePanel())
-      .catch(() => {})
-  }
-} else {
-  renderApp()
-}
+void start()

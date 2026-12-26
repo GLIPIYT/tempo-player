@@ -4,8 +4,10 @@ import { isPrerelease } from './version'
 
 export type ReleaseTypeFilter = 'all' | 'beta' | ReleaseType
 
+export function matchesReleaseType(beta: boolean, type: ReleaseType | null, filter: ReleaseTypeFilter) {
+  return filter === 'all' || (filter === 'beta' ? beta : type === filter)
+}
+
 export function filterReleasesByType(choices: readonly ReleaseInfo[], releases: readonly ReleaseInfo[], filter: ReleaseTypeFilter): ReleaseInfo[] {
-  if (filter === 'all') return [...choices]
-  if (filter === 'beta') return choices.filter(isPrerelease)
-  return choices.filter(release => releaseType(release, releases) === filter)
+  return choices.filter(release => matchesReleaseType(isPrerelease(release), releaseType(release, releases), filter))
 }

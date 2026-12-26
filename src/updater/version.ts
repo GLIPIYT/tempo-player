@@ -93,6 +93,14 @@ export function latestStableRelease<T extends { version: string; prerelease?: bo
     .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
 }
 
+/** Selects the newest installable, unskipped release for startup notifications. */
+export function latestNotSkippedRelease<T extends { version: string; assetUrl: string | null }>(
+  releases: readonly T[], skipped: ReadonlySet<string>,
+): T | null {
+  return [...releases].filter(release => release.assetUrl !== null && !skipped.has(release.version))
+    .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null
+}
+
 /**
  * Releases strictly newer than `current`, newest first.
  *

@@ -7,7 +7,8 @@ import {
   takePendingUpdate,
   type ReleaseInfo,
 } from './service'
-import { compareVersions, isPrereleaseVersion, latestStableRelease } from './version'
+import { compareVersions, isPrerelease, isPrereleaseVersion, latestNotSkippedRelease, latestStableRelease } from './version'
+import { readUpdatePreferences } from './updatePreferences'
 
 const UpdateDialog = lazy(() => import('./UpdateDialog'))
 
@@ -16,6 +17,7 @@ interface UpdateDialogState {
   initialVersion: string
   currentVersion: string
   installedVersion?: string
+  autoOffer?: boolean
 }
 
 /** Finds an update once per launch, or opens the same version browser after installation. */
@@ -40,7 +42,8 @@ export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) =
 
       const pending = takePendingUpdate()
       const updateLanded = Boolean(pending && compareVersions(current, pending) >= 0)
-      if (!updateLanded) {
+      const preferences = readUpdatePreferences()
+      if (!updateLanded && !preferences.notify) {
         const latest = await latestRelease().catch(() => undefined)
         if (cancelled || latest === null || (latest && !isPrereleaseVersion(latest.version) && compareVersions(latest.version, current) <= 0)) return
       }
@@ -62,10 +65,13 @@ export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) =
       }
 
       const skipped = new Set(skippedVersions())
-      const candidate = latestStableRelease(releases)
+      const candidate = preferences.notify
+        ? latestNotSkippedRelease(releases, skipped)
+        : latestStableRelease(releases)
       if (candidate && compareVersions(candidate.version, current) > 0
         && candidate.assetUrl !== null && !skipped.has(candidate.version)) {
-        setDialog({ releases, initialVersion: candidate.version, currentVersion: current })
+        setDialog({ releases, initialVersion: candidate.version, currentVersion: current,
+          autoOffer: preferences.notify && preferences.hide && isPrerelease(candidate) })
       }
     }
     // Keep later startup offers blocked until we know whether the update
@@ -81,6 +87,7 @@ export default function UpdateWatcher({ onReady }: { onReady: (ready: boolean) =
       initialVersion={dialog.initialVersion}
       currentVersion={dialog.currentVersion}
       installedVersion={dialog.installedVersion}
+      autoOffer={dialog.autoOffer}
       onDismiss={() => setDialog(null)}
     />
   </Suspense>

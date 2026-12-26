@@ -4,6 +4,7 @@ import {
   checkReleaseAvailability,
   compareVersions,
   isPrerelease,
+  latestNotSkippedRelease,
   latestStableRelease,
   newerThan,
   parseVersion,
@@ -86,6 +87,13 @@ describe('prerelease selection', () => {
     expect(checkReleaseAvailability([beta], '1.6.2')).toEqual({
       status: 'no-releases', latest: null,
     })
+  })
+
+  it('selects the newest installable unskipped release, falling back from a skipped beta', () => {
+    const beta = { ...release('1.7.0-beta'), prerelease: true }
+    const stable = { ...release('1.6.3'), prerelease: false }
+    expect(latestNotSkippedRelease([beta, stable], new Set(['1.7.0-beta']))).toEqual(stable)
+    expect(latestNotSkippedRelease([{ ...release('1.8.0', null) }, stable], new Set())).toEqual(stable)
   })
 })
 

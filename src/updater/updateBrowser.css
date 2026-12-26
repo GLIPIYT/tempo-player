@@ -1,0 +1,243 @@
+.modal-overlay.update-modal-overlay {
+  z-index:1000; align-items:center; justify-content:center; padding:0;
+  background:rgba(7,6,14,.60); isolation:isolate;
+}
+.tempo-updates {
+  color-scheme: dark;
+  --dialog-surface:#181720; --rail:#13121b; --pop:#22212d;
+  --ink:#f2effc; --soft:#bbb8cc; --muted:#9895ad; --rule:#f4efff12;
+  --wash:#f6eeff0b; --hot:#bba2ff; --selected:#ad85ff1c; --stroke:#b79aff30;
+  --ok:#79d5b9; --a:#ac86fa; --b:#73cff6; --shade:#0008;
+  --action-ink:#23143f; --tween: cubic-bezier(.2,.72,.24,1);
+  --error:#ff9eac;
+}
+:is(html[data-theme-mode=light], .preview-light) .tempo-updates {
+  --error:#a02035;
+  color-scheme:light; --dialog-surface:#f9f8fc; --rail:#f0eef6; --pop:#fdfbff;
+  --ink:#242033; --soft:#504c64; --muted:#6d667f; --rule:#2f175116;
+  --wash:#4c3f800d; --hot:#6843bd; --selected:#8752ef17; --stroke:#815dda36;
+  --ok:#187264; --a:#8251dc; --b:#3d96ce; --shade:#47356933; --action-ink:white;
+}
+.tempo-updates button, .tempo-updates input { background:none; border:none; font:inherit; color:inherit; padding:0; min-width:0 }
+.tempo-updates button {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; cursor:pointer;
+  transition:background .16s, color .16s, transform .2s var(--tween), border-color .16s;
+}
+.tempo-updates button:active { transform:scale(.976) }
+.tempo-updates button:focus-visible, .tempo-updates article:focus-visible { outline:2px solid var(--hot); outline-offset:-2px }
+.tempo-updates svg { flex-shrink:0; stroke-width:1.75 }
+.tempo-updates {
+  position:relative; isolation:isolate; display:grid;
+  font:14px/1.45 'Segoe UI Variable Text','Segoe UI',sans-serif;
+  color:var(--ink); outline:none; text-align:left;
+  grid-template:64px minmax(0,1fr) / 264px minmax(0,1fr);
+  width:min(1012px, calc(100vw - 48px)); height:min(714px, calc(100dvh - 52px));
+  border:1px solid var(--rule); border-radius:19px; overflow:hidden; background:var(--dialog-surface);
+  box-shadow:0 32px 95px -28px var(--shade),0 0 0 1px var(--rule);
+  animation:updates-show .32s var(--tween) both;
+}
+.tempo-updates header, .tempo-updates .installed, .tempo-updates .search-row, .tempo-updates .search, .tempo-updates .options-title, .tempo-updates .pref, .tempo-updates .number, .tempo-updates .tagline, .tempo-updates .beta, .tempo-updates .notes-bar, .tempo-updates footer, .tempo-updates .status { display:flex; align-items:center }
+.tempo-updates header { grid-column:1/-1; gap:12px; padding:0 16px 0 21px; border-bottom:1px solid var(--rule) }
+.tempo-updates header img { border-radius:9px }
+.tempo-updates h1 { font-size:19px; letter-spacing:-.45px; font-weight:690 }
+.tempo-updates .installed, .tempo-updates .status { gap:7px; color:var(--soft); font-size:12.5px }
+.tempo-updates .installed { margin-left:auto; margin-right:6px }
+.tempo-updates .installed svg, .tempo-updates .status svg, .tempo-updates .number svg { color:var(--ok) }
+.tempo-updates .icon { width:35px; height:35px; border-radius:10px; color:var(--soft); flex-shrink:0 }
+.tempo-updates .icon:hover, .tempo-updates .poster-toggle:hover, .tempo-updates .release-button:hover, .tempo-updates .types button:hover, .tempo-updates .version:hover { background:var(--wash); color:var(--ink) }
+.tempo-updates aside { min-height:0; display:flex; flex-direction:column; background:var(--rail); border-right:1px solid var(--rule) }
+.tempo-updates .toolbar { padding:17px 15px 3px; position:relative; z-index:2 }
+.tempo-updates .search-row { gap:8px }
+.tempo-updates .gear, .tempo-updates .search { height:36px; border:1px solid var(--rule); background:var(--wash); border-radius:10px }
+.tempo-updates .search { flex:1; min-width:0; gap:8px; padding:0 9px 0 11px; color:var(--muted); transition:border-color .2s }
+.tempo-updates .search:focus-within { border-color:var(--hot) }
+.tempo-updates .search input { width:100%; color:var(--ink); outline:none; font-size:13px }
+.tempo-updates .search input::placeholder { color:var(--muted) }
+.tempo-updates .search button:hover, .tempo-updates .filter:hover, .tempo-updates .skip:hover { color:var(--hot) }
+.tempo-updates .gear { position:relative; width:36px }
+.tempo-updates .gear:hover, .tempo-updates .gear[aria-expanded=true] { border-color:var(--stroke); background:var(--selected); color:var(--hot) }
+.tempo-updates .gear i { position:absolute; width:6px; height:6px; background:var(--hot); border-radius:50%; top:5px; right:5px }
+.tempo-updates .filter { display:flex; min-height:37px; width:100%; padding:0 4px; font-size:12px; gap:6px; margin-top:5px; color:var(--soft); font-weight:600 }
+.tempo-updates .filter span { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); margin-left:auto }
+.tempo-updates .pop {
+  position:absolute; left:15px; background:var(--pop); border:1px solid var(--rule); border-radius:14px;
+  box-shadow:0 16px 45px -8px var(--shade), 0 0 0 1px var(--rule); padding:6px;
+  animation:updates-show .18s var(--tween) both; z-index:3;
+}
+.tempo-updates .types { top:92px; right:15px; max-height:min(260px,45vh); overflow:auto }
+.tempo-updates .types button { display:flex; padding:9px 10px; border-radius:8px; font-size:13px; width:100%; justify-content:space-between }
+.tempo-updates .types button[aria-pressed=true] { color:var(--hot); background:var(--selected) }
+.tempo-updates .options { top:61px; width:min(320px,calc(100vw - 58px)); padding:5px 15px 7px }
+.tempo-updates .options-title { padding:10px 0 12px; gap:8px; font-weight:650; font-size:13px; border-bottom:1px solid var(--rule); margin-bottom:3px }
+.tempo-updates .options-title svg { color:var(--hot) }
+.tempo-updates .pref { gap:12px }
+.tempo-updates .pref-name { height:43px; flex:1; justify-content:start; text-align:left; font-size:13px }
+.tempo-updates .pref-name svg { color:var(--muted) }
+.tempo-updates .pref-name:hover svg { color:var(--hot) }
+.tempo-updates .switch { position:relative; width:35px; height:20px; border-radius:12px; background:color-mix(in srgb,var(--muted) 32%,transparent); flex-shrink:0 }
+.tempo-updates .switch::after { content:''; position:absolute; left:3px; top:3px; width:14px; height:14px; border-radius:50%; background:var(--ink); transition:transform .23s var(--tween), background .2s }
+.tempo-updates .switch.is-on { background:var(--hot) }
+.tempo-updates .switch.is-on::after { transform:translateX(15px); background:var(--action-ink) }
+.tempo-updates .versions, .tempo-updates article, .tempo-updates .types { scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 32%,transparent) transparent }
+.tempo-updates .versions { min-height:0; padding:0 11px 12px; overflow:auto }
+.tempo-updates .version { position:relative; width:100%; flex-direction:column; gap:4px; padding:11px 13px; border:1px solid transparent; border-radius:11px; margin-bottom:3px; align-items:stretch; text-align:left }
+.tempo-updates .number { flex-wrap:wrap; font-size:14px; font-weight:650; line-height:19px; letter-spacing:.1px; gap:7px; font-variant-numeric:tabular-nums }
+.tempo-updates .release-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted) }
+.tempo-updates .version[aria-pressed=true] { border-color:var(--stroke); background:var(--selected); color:var(--hot) }
+.tempo-updates .version[aria-pressed=true] .release-name { color:var(--soft) }
+.tempo-updates .number .beta, .tempo-updates .number .update-release-kind { margin-left:auto }
+.tempo-updates .number > svg, .tempo-updates .status > svg { flex:none }
+.tempo-updates .beta { gap:5px; width:fit-content; color:var(--hot); background:var(--selected); border-radius:6px; font-size:11px; line-height:19px; font-weight:650; padding:0 7px }
+.tempo-updates .update-release-kind {
+  font-size:10px; font-weight:620; gap:4px; padding:3px 7px;
+  color:color-mix(in srgb,var(--release-kind-color),var(--ink) 25%);
+  border-color:color-mix(in srgb,var(--release-kind-color) 25%,transparent);
+  background:color-mix(in srgb,var(--release-kind-color) 10%,transparent);
+}
+:is(html[data-theme-mode=light], .preview-light) .tempo-updates .update-release-kind { color:color-mix(in srgb,var(--release-kind-color),var(--ink) 55%) }
+.tempo-updates .update-release-kind svg { color:currentColor }
+.tempo-updates .tagline .update-release-kind { padding:4px 9px; font-size:11.5px }
+.tempo-updates .tagline .update-release-kind svg { width:13px; height:13px }
+.tempo-updates [data-kind=major] { --a:#ffb254; --b:#ffdd98; --gold:#ffe4a8; --shine:#fffef0 }
+:is(html[data-theme-mode=light], .preview-light) .tempo-updates [data-kind=major] { --a:#ec882d; --b:#b77813; --gold:#8b4e14; --shine:#ce812a }
+.tempo-updates .detail[data-kind=major] .headline {
+  background:radial-gradient(ellipse 52% 180% at 82% 100%,#e9972b26,transparent),
+    linear-gradient(113deg,#ebaa3816,var(--wash)); border-color:#efa63835;
+}
+.tempo-updates .detail[data-kind=major] .pulse { filter:drop-shadow(0 0 9px #ffb84c66) }
+.tempo-updates .version[data-kind=major][aria-pressed=true] { border-color:#efac3952; background:#ebb64812 }
+.tempo-updates [data-kind=major] :is(.digits,.headline h2) {
+  display:block; width:fit-content; color:transparent;
+  background:linear-gradient(112deg,var(--gold) 32%,var(--shine) 47%,var(--gold) 62%) 100% 50% / 270% 100%;
+  background-clip:text; -webkit-background-clip:text; filter:drop-shadow(0 0 9px #eaa94657);
+  animation:updates-glint 4.8s ease-in-out infinite;
+}
+@keyframes updates-glint { 0%,32% { background-position:100% 50% } 80%,100% { background-position:0 50% } }
+.tempo-updates .detail { min-height:0; min-width:0; display:grid; grid-template-rows:auto 56px minmax(0,1fr) auto; animation:updates-arrive .24s var(--tween) both }
+.tempo-updates .headline {
+  isolation:isolate; position:relative; margin:20px 24px 0; border-radius:14px; padding:20px 24px 21px;
+  background:radial-gradient(ellipse 52% 180% at 88% 110%,#65bff620,transparent),
+    linear-gradient(113deg,var(--selected),var(--wash)); border:1px solid var(--rule); overflow:hidden;
+}
+.tempo-updates .tagline { gap:9px; color:var(--soft); font-size:12px; font-weight:550; min-height:22px }
+.tempo-updates .tagline .beta { padding:1px 8px; border:1px solid var(--stroke) }
+.tempo-updates .headline h2 { margin:6px 0 0; font-size:clamp(28px,3vw,36px); letter-spacing:-1.35px; line-height:1.22; font-weight:720 }
+.tempo-updates .headline p { font-size:14px; font-weight:500; color:var(--soft); margin-top:3px }
+.tempo-updates .pulse { position:absolute; top:50%; right:-1%; width:48%; transform:translateY(-50%); overflow:visible; z-index:-1; filter:drop-shadow(0 1px 10px #8967cd44) }
+
+.tempo-updates .notes-bar { padding:0 30px; gap:14px }
+.tempo-updates .notes-bar strong { font-size:16px; font-weight:650; letter-spacing:-.2px }
+.tempo-updates .poster-toggle { color:var(--hot); font-size:12px; border-radius:7px; padding:5px 7px }
+.tempo-updates .lang { margin-left:auto; background:var(--wash); border-radius:8px; padding:3px; display:flex }
+.tempo-updates .lang button { font-size:11px; font-weight:650; color:var(--muted); padding:3px 8px; border-radius:6px }
+.tempo-updates .lang button[aria-pressed=true] { background:var(--pop); color:var(--ink); box-shadow:0 1px 3px #0001 }
+.tempo-updates article { min-height:0; overflow:auto; outline:none; margin-right:10px; padding:0 20px 24px 30px; font-size:14px; line-height:1.61; color:var(--soft); overflow-wrap:anywhere; animation:updates-arrive .22s var(--tween) both }
+.tempo-updates .update-markdown img { display:block; width:100%; border-radius:10px; margin-bottom:20px }
+.tempo-updates .update-markdown :is(h2,h3,h4) { font-size:16px; line-height:1.32; letter-spacing:-.2px; margin:24px 0 11px; font-weight:670; color:var(--ink) }
+.tempo-updates .update-markdown h4 { font-size:14px; color:var(--hot); margin:16px 0 9px }
+.tempo-updates .update-markdown > :first-child { margin-top:0 }
+.tempo-updates .update-markdown strong { color:var(--ink); font-weight:620 }
+.tempo-updates .update-markdown ul, .tempo-updates .update-markdown ol { margin:0; padding-left:19px }
+.tempo-updates .update-markdown li { margin-bottom:11px; padding-left:3px }
+.tempo-updates .update-markdown li::marker { color:var(--hot); font-size:.9em }
+.tempo-updates .update-markdown p + p { margin-top:12px }
+.tempo-updates .update-markdown a { color:var(--hot); text-underline-offset:3px }
+.tempo-updates .update-markdown code { font-size:12px; background:var(--wash); padding:2px 4px; border-radius:4px }
+.tempo-updates footer { min-height:68px; gap:12px; border-top:1px solid var(--rule); padding:0 24px 0 29px }
+.tempo-updates .skip { font-weight:550; font-size:13px; color:var(--muted) }
+.tempo-updates .release-button { flex:none; min-height:36px; padding:0 16px; border:1px solid var(--rule); border-radius:10px; font-weight:620; font-size:13px }
+.tempo-updates footer .release-button { margin-left:auto }
+.tempo-updates footer.confirm .status { line-height:1.35; margin-right:auto }
+.tempo-updates footer.confirm .release-button { flex:none; margin:0 }
+.tempo-updates footer.confirm { min-height:68px; padding-block:12px }
+.tempo-updates .release-button.primary { background:var(--hot); color:var(--action-ink); box-shadow:0 3px 15px -6px var(--stroke) }
+.tempo-updates .release-button.primary:hover { background:color-mix(in srgb,var(--hot),var(--ink) 15%) }
+.tempo-updates progress { accent-color:var(--hot); flex:1; min-width:24px; height:6px }
+.tempo-updates .release-empty { align-self:center; justify-self:center; text-align:center; color:var(--muted) }
+.tempo-updates .release-empty h2 { margin:10px auto 16px; font-size:18px; color:var(--ink) }
+@keyframes updates-show { from { opacity:0; transform:translateY(-5px) scale(.99) } to { opacity:1; transform:none } }
+@keyframes updates-arrive { from { opacity:0; transform:translateX(7px) } to { opacity:1; transform:none } }
+
+@media (max-width:820px) {
+  .tempo-updates { width:calc(100vw - 24px); grid-template-columns:232px minmax(0,1fr) }
+  .tempo-updates .headline { margin:16px 16px 0; padding:16px }
+  .tempo-updates .notes-bar, .tempo-updates footer { padding-inline:18px }
+  .tempo-updates article { padding-inline:18px 8px }
+  .tempo-updates .pulse { width:39% }
+  .tempo-updates footer.confirm { flex-wrap:wrap; justify-content:flex-end }
+  .tempo-updates footer.confirm .status { flex-basis:100% }
+  .tempo-updates .version .update-release-kind { font-size:9px; padding:2px 4px }
+}
+@media (max-width:680px) {
+  .tempo-updates { grid-template:50px auto minmax(0,1fr) / minmax(0,1fr); height:calc(100dvh - 28px); border-radius:15px }
+  .tempo-updates header { gap:8px; padding:0 9px 0 13px }
+  .tempo-updates h1 { font-size:16px }
+  .tempo-updates .installed { font-size:11px; margin-right:0 }
+  .tempo-updates aside { border:0; border-bottom:1px solid var(--rule) }
+  .tempo-updates .toolbar { padding:9px 12px; display:flex; gap:8px }
+  .tempo-updates .filter { width:34px; min-height:34px; margin:0; font-size:0; gap:0 }
+  .tempo-updates .filter span { display:none }
+  .tempo-updates .search-row { min-width:0; flex:1 }
+  .tempo-updates .options, .tempo-updates .types { top:52px; left:auto; right:12px }
+  .tempo-updates .types { width:220px }
+  .tempo-updates .versions { display:flex; gap:5px; padding-bottom:7px }
+  .tempo-updates .version { width:202px; flex-shrink:0; padding:6px 9px; gap:2px; margin:0 }
+  .tempo-updates .number { font-size:12px; gap:4px }
+  .tempo-updates .release-name { font-size:11px }
+  .tempo-updates .detail { grid-template-rows:auto 44px minmax(0,1fr) auto }
+  .tempo-updates .headline { padding:11px 15px; margin:12px 12px 0 }
+  .tempo-updates .headline h2 { font-size:24px; margin-top:2px }
+  .tempo-updates .headline p, .tempo-updates .skip, .tempo-updates .release-button { font-size:12px }
+  .tempo-updates .notes-bar, .tempo-updates footer { padding-inline:14px; gap:7px }
+  .tempo-updates .notes-bar strong { font-size:14px }
+  .tempo-updates .release-button { padding-inline:10px }
+  .tempo-updates article { font-size:13px; padding-left:14px }
+}
+@media (max-height:590px) {
+  .tempo-updates .headline { margin-block:8px 0; padding-block:6px; display:flex; gap:12px; align-items:center }
+  .tempo-updates .headline p { display:none }
+  .tempo-updates .headline h2 { order:-1; font-size:19px; margin:0 }
+  .tempo-updates .headline .pulse { width:32% }
+  .tempo-updates footer { min-height:54px }
+  .tempo-updates .detail { grid-template-rows:auto 44px minmax(0,1fr) auto }
+}
+@media (prefers-reduced-motion:reduce) {
+  .tempo-updates, .tempo-updates *, .tempo-updates *::after { transition:none !important; animation:none !important }
+}
+
+.tempo-updates button:disabled { cursor:default; opacity:.68 }
+.tempo-updates .digits { white-space:nowrap }
+.tempo-updates .newest { margin-right:6px; font-size:11px; color:var(--ok); font-weight:600 }
+
+.tempo-updates .tagline { flex-wrap:wrap }
+.tempo-updates .headline p { max-width:76%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tempo-updates .release-name:empty { display:none }
+.tempo-updates .update-markdown { user-select:text; white-space:normal; line-height:1.6 }
+.tempo-updates .update-markdown-image-link { display:block; line-height:0; border-radius:10px }
+.tempo-updates .update-markdown-image-fallback { display:inline-block; padding:16px; line-height:1.6 }
+.tempo-updates .update-markdown h5 { font-size:14px; color:var(--hot); margin:16px 0 9px }
+.tempo-updates .detail[data-kind=minor] { --a:#b38aff; --b:#da99ff }
+:is(html[data-theme-mode=light], .preview-light) .tempo-updates .detail[data-kind=minor] { --a:#7343d4; --b:#a443dc }
+.tempo-updates .detail[data-kind=minor] .headline {
+  background:radial-gradient(ellipse 52% 180% at 82% 100%,#b058f234,transparent),
+    linear-gradient(113deg,#9864ff22,var(--wash)); border-color:#af75ff42;
+}
+.tempo-updates .detail[data-kind=minor] .pulse { filter:drop-shadow(0 0 10px #ac63f582) }
+.tempo-updates .version[data-kind=minor][aria-pressed=true] { border-color:#ae77ff52; background:#a35bff15 }
+.tempo-updates footer .status { min-width:0 }
+.tempo-updates footer .status span { overflow-wrap:anywhere }
+.tempo-updates footer .size { font-size:12px; color:var(--muted) }
+.tempo-updates footer .download { flex:1; min-width:0; color:var(--soft); font-size:12px }
+.tempo-updates footer .download progress { display:block; width:100%; margin-top:5px }
+.tempo-updates footer.with-error { flex-wrap:wrap; padding-block:10px }
+.tempo-updates footer .error { width:100%; font-size:12px; color:var(--error); max-height:72px; overflow:auto; overflow-wrap:anywhere }
+@media (max-width:820px) {
+  .tempo-updates footer .size { display:none }
+  .tempo-updates .headline p { max-width:92% }
+}
+@media (max-width:470px) {
+  .tempo-updates header h1 { font-size:14px; min-width:0; flex:1 }
+  .tempo-updates .installed { white-space:nowrap }
+  .tempo-updates footer { flex-wrap:wrap; padding-block:8px }
+  .tempo-updates .headline .pulse { width:30% }
+}

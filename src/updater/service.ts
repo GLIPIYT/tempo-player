@@ -82,6 +82,14 @@ export function skipVersion(version: string): void {
   }
 }
 
+export function unskipVersion(version: string): void {
+  try {
+    localStorage.setItem(SKIPPED_KEY, JSON.stringify(skippedVersions().filter(value => value !== version)))
+  } catch {
+    /* storage full or unavailable */
+  }
+}
+
 export function forgetSkippedVersions(): void {
   try {
     localStorage.removeItem(SKIPPED_KEY)
@@ -124,13 +132,13 @@ export function takePendingUpdate(): string | null {
   }
 }
 
-export function downloadUpdate(version: string): Promise<string> {
-  return invoke<string>('updater_download', { version })
+export function downloadUpdate(version: string, rollback = false): Promise<string> {
+  return invoke<string>('updater_download', { version, rollback })
 }
 
 /** Starts the installer and quits - it cannot replace a running executable. */
-export function installUpdate(token: string): Promise<void> {
-  return invoke<void>('updater_install', { token })
+export function installUpdate(token: string, preferences?: Record<string, string>): Promise<void> {
+  return invoke<void>('updater_install', { token, preferences })
 }
 
 /** Keeps the next-launch notice only when the installer command starts successfully. */

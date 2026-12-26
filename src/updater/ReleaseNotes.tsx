@@ -7,6 +7,7 @@ import preview150 from './assets/v1.5.0-changelog-preview.webp'
 import preview160 from './assets/v1.6.0-changelog-preview.webp'
 
 const POSTER_PREVIEWS = new Map([
+  ['https://raw.githubusercontent.com/GLIPIYT/tempo-player/main/docs/design/changelog-1.6.0/tempo-1.6.0-changelog-preview.webp', preview160],
   ['https://raw.githubusercontent.com/GLIPIYT/tempo-player/v1.5.0/docs/design/changelog-1.5.0/tempo-1.5.0-changelog.webp', preview150],
   ['https://raw.githubusercontent.com/GLIPIYT/tempo-player/v1.6.0/src/updater/assets/v1.6.0-changelog-preview.webp', preview160],
 ])

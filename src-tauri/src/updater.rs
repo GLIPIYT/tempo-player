@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 mod installer;
+pub(crate) mod rollback;
 pub use installer::InstallerState;
 
 const RELEASES_API: &str = "https://api.github.com/repos/GLIPIYT/tempo-player/releases";
@@ -216,6 +217,25 @@ fn release_version(version: &str) -> Option<([u64; 3], u8, String)> {
     Some((base, if prerelease.is_some() { 0 } else { 1 }, prerelease.unwrap_or(suffix).to_string()))
 }
 
+// Match the version order shown by the renderer, including dotted numeric
+// prereleases and legacy single-letter suffixes encoded as build metadata.
+fn compare_releases(left: &str, right: &str) -> Result<std::cmp::Ordering, String> {
+    let (a, stable_a, suffix_a) = release_version(left).ok_or("invalid release version")?;
+    let (b, stable_b, suffix_b) = release_version(right).ok_or("invalid release version")?;
+    let main = (a, stable_a).cmp(&(b, stable_b));
+    if !main.is_eq() { return Ok(main); }
+    if stable_a != 0 { return Ok(suffix_a.cmp(&suffix_b)); }
+    let ids = |s: &str| s.split('.').map(|part| {
+        if part.bytes().all(|c| c.is_ascii_digit()) {
+            let digits = part.trim_start_matches('0');
+            (false, digits.len(), digits.to_string())
+        } else {
+            (true, 0, part.to_string())
+        }
+    }).collect::<Vec<_>>();
+    Ok(ids(&suffix_a).cmp(&ids(&suffix_b)))
+}
+
 fn trusted_github_host(url: &reqwest::Url) -> bool {
     url.scheme() == "https"
         && url.port_or_known_default() == Some(443)
@@ -267,21 +287,46 @@ fn verified_installer_asset(release: &GhRelease) -> Option<(&GhAsset, [u8; 32])>
 #[tauri::command]
 pub async fn updater_download(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, InstallerState>,
     version: String,
+    rollback: Option<bool>,
 ) -> Result<String, String> {
-    state.download(&app, &version).await
+    ensure_main(&window)?;
+    state.download(&app, &version, rollback.unwrap_or(false)).await
+}
+
+fn ensure_main(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("only the main window can manage updates".into()); }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn updater_install(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, InstallerState>,
     token: String,
+    preferences: Option<rollback::Preferences>,
 ) -> Result<(), String> {
-    state.install(&token).await?;
-    app.exit(0);
+    ensure_main(&window)?;
+    state.install(&app, &token, preferences).await?;
+    crate::tray::request_exit(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub fn updater_restore_settings(window: tauri::WebviewWindow, state: State<'_, rollback::Recovery>)
+    -> Result<Option<rollback::RestoredSettings>, String> {
+    ensure_main(&window)?;
+    state.settings()
+}
+
+#[tauri::command]
+pub fn updater_finish_restore(window: tauri::WebviewWindow, state: State<'_, rollback::Recovery>)
+    -> Result<(), String> {
+    ensure_main(&window)?;
+    state.acknowledge()
 }
 
 #[tauri::command]

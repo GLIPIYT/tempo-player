@@ -324,16 +324,6 @@ html:root[data-theme-mode='light'] .history-delta[data-direction='-1'] {
   color: #a5223e;
 }
 
-html:root[data-theme-mode='light'] .update-release-kind {
-  background: color-mix(in srgb, var(--release-kind-color) 26%, var(--surface));
-  color: var(--text);
-  text-shadow: none;
-}
-
-html:root[data-theme-mode='light'] .update-version-choice.is-major-release .update-version-choice-main > strong {
-  color: #6d4a09;
-}
-
 html:root[data-theme-mode='light'] .processing-warning {
   color: #67420c;
   background: #f9ecd7;

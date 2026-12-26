@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use super::{
-    client, release_version, verified_installer_asset, GhRelease, PROGRESS_EVENT, RELEASES_API,
+    client, compare_releases, rollback, verified_installer_asset, GhRelease, PROGRESS_EVENT, RELEASES_API,
 };
 
 #[derive(Default)]
@@ -19,6 +19,7 @@ pub struct InstallerState(Mutex<Option<StagedInstaller>>);
 struct StagedInstaller {
     token: String,
     file: TempPath,
+    version: String,
     size: u64,
     digest: [u8; 32],
 }
@@ -32,12 +33,8 @@ struct DownloadProgress<'a> {
 }
 
 impl InstallerState {
-    pub(super) async fn download(&self, app: &AppHandle, version: &str) -> Result<String, String> {
-        let wanted = release_version(version).ok_or("invalid update version")?;
-        let current = release_version(&app.package_info().version.to_string()).ok_or("invalid installed version")?;
-        if wanted <= current {
-            return Err("the update must be newer than the installed version".into());
-        }
+    pub(super) async fn download(&self, app: &AppHandle, version: &str, rollback: bool) -> Result<String, String> {
+        validate_direction(&app.package_info().version.to_string(), version, rollback)?;
 
         let mut slot = self
             .0
@@ -122,6 +119,7 @@ impl InstallerState {
         *slot = Some(StagedInstaller {
             token: token.clone(),
             file: path,
+            version: version.to_owned(),
             size: asset.size,
             digest,
         });
@@ -136,7 +134,9 @@ impl InstallerState {
         Ok(token)
     }
 
-    pub(super) async fn install(&self, token: &str) -> Result<(), String> {
+    pub(super) async fn install(&self, app: &AppHandle, token: &str, preferences: Option<rollback::Preferences>) -> Result<(), String> {
+        let current = app.package_info().version.to_string();
+        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let mut slot = self
             .0
             .try_lock()
@@ -146,7 +146,7 @@ impl InstallerState {
         }
         let installer = slot.take().expect("verified installer present");
         let (installer, result) = tauri::async_runtime::spawn_blocking(move || {
-            let result = installer.launch();
+            let result = installer.launch(&data, &current, preferences);
             (installer, result)
         })
         .await
@@ -192,8 +192,15 @@ impl StagedInstaller {
         Ok(file)
     }
 
-    fn launch(&self) -> Result<(), String> {
+    fn launch(&self, root: &std::path::Path, current: &str, preferences: Option<rollback::Preferences>) -> Result<(), String> {
+        // Use the verified tag bound to the opaque token, never a renderer-
+        // supplied version or a flag to decide whether a backup is necessary.
+        validate_direction(current, &self.version, preferences.is_some())?;
         let _verified_file = self.open_verified()?;
+        let snapshot = preferences.as_ref()
+            .map(|prefs| rollback::prepare(root, current, &self.version, prefs))
+            .transpose()
+            .map_err(|error| format!("rollback-backup: {error}"))?;
         let mut command = std::process::Command::new(&self.file);
         crate::child::quiet(&mut command);
         // NSIS silent install and restart.
@@ -201,8 +208,17 @@ impl StagedInstaller {
             .args(["/S", "/R"])
             .spawn()
             .map_err(|error| format!("could not start the installer: {error}"))?;
+        if let Some(snapshot) = snapshot { let _ = snapshot.keep(); }
         Ok(())
     }
+}
+
+fn validate_direction(current: &str, target: &str, rollback: bool) -> Result<(), String> {
+    let direction = compare_releases(current, target)?;
+    if direction.is_eq() || direction.is_gt() != rollback {
+        return Err("requested version does not match the confirmed installation direction".into());
+    }
+    Ok(())
 }
 
 fn check_integrity(
@@ -222,12 +238,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rollback_is_explicit_and_never_uses_the_normal_update_path() {
+        assert!(validate_direction("1.7.0-beta2", "1.6.3", false).is_err());
+        assert!(validate_direction("1.7.0-beta2", "1.6.3", true).is_ok());
+        assert!(validate_direction("1.7.0", "1.7.0-beta2", true).is_ok());
+        assert!(validate_direction("1.7.0-beta.2", "1.7.0-beta.10", false).is_ok());
+        assert!(validate_direction("1.6.2+a", "1.6.2a", true).is_err());
+        assert!(validate_direction("1.6.3", "1.7.0", true).is_err());
+        assert!(validate_direction("1.6.3", "1.6.3", false).is_err());
+    }
+
+    #[test]
     fn rejects_replaced_and_truncated_installers_before_launch() {
         let contents = b"fixture installer";
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), contents).unwrap();
         let installer = StagedInstaller {
             token: "test".into(),
+            version: "1.6.3".into(),
             file: file.into_temp_path(),
             size: contents.len() as u64,
             digest: Sha256::digest(contents).into(),
