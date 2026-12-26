@@ -1,6 +1,7 @@
 import { api } from '../../api/client'
 import { learnFlowListening, prepareFlowPlaylists, resetFlowListening } from '../home/flowFeedback'
 import { artistShortlist } from '../home/flowArtists'
+import { familiarReserve } from './flowReserve'
 import { flowMetrics } from '../home/flowMetrics'
 import { skipStreaks } from './listeningSignals'
 import { onSoundcloudCacheReady } from '../../api/events'
@@ -1501,12 +1502,15 @@ class RecommendationService {
     // Apply exclusions before ranking and truncating. Otherwise yesterday's
     // top 144 can hide the entire pool of fresh recordings underneath them.
     const seen = new Set<string>()
+    const available = (track: ScTrack, group: string) => {
+      const key = keyOf(track)
+      return !seen.has(key) && playable(track) && !recent.has(group) && !this.isReserved(group)
+        && this.skipCooldownUntil(group) <= now && this.skipCooldownUntil(key) <= now && !this.radioSeen.has(group)
+        && !alreadyPlayed?.(track, group) && !feedback?.isBlocked(track, group)
+    }
     const pool = [...this.published, ...this.candidates, ...this.discoveryPool].filter(item => {
-      const group = this.group(item.groupKey)
       const key = keyOf(item.track)
-      if (seen.has(key) || !playable(item.track) || recent.has(group) || this.isReserved(group)
-        || this.skipCooldownUntil(group) > now || this.skipCooldownUntil(key) > now || this.radioSeen.has(group)
-        || alreadyPlayed?.(item.track, group) || feedback?.isBlocked(item.track, group)) return false
+      if (!available(item.track, this.group(item.groupKey))) return false
       seen.add(key)
       return true
     })
@@ -1520,7 +1524,9 @@ class RecommendationService {
       }
     }).filter(item => item.seeds.length).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
       || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0)))
-    return artistShortlist(ranked, item => feedback?.artistKey(item.track) ?? item.track.artist, 144, 2)
+    const picks = artistShortlist(ranked, item => feedback?.artistKey(item.track) ?? item.track.artist, 144, 2)
+    if (!feedback || feedback.discoveryInterval <= 6) return picks
+    return [...picks, ...familiarReserve(this.features.values(), feedback, ranked, this.flowRecordingGroup, available)]
   }
 
   toUnified = (track: ScTrack, origin: 'home' | 'radio' = 'home'): UnifiedTrack => {

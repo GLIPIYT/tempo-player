@@ -5,6 +5,7 @@ import { recentRecordings, uniqueFlowTail } from './flowRecency'
 import { buildFlowTaste, flowVote } from './flowTaste'
 import { artistShortlist, artistTrail, spreadShuffledArtists } from './flowArtists'
 import { flowAcoustics } from '../recommendations/profile'
+import { familiarReserve } from '../recommendations/flowReserve'
 import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
 import { mixTracksToUnified } from '../../utils/unified'
@@ -236,6 +237,20 @@ describe('My flow', () => {
     expect(choose([newArtist, known]).externalId).toBe('101')
     expect(choose([newArtist, known], ['band101']).externalId).toBe('202')
     expect(choose([newArtist]).externalId).toBe('202')
+  })
+
+  it('only supplements a cautious flow with playable, distinct recordings from supported artists', () => {
+    const taste = buildFlowTaste([], [], [], [{ name: 'Group' }, { name: 'Other' }])
+    const features = Array.from({ length: 10 }, (_, i) => {
+      const artist = i === 9 ? 'Unknown' : i >= 8 ? 'Other' : 'Group'
+      const track = { ...pick(500 + i).track, artist, hasHls: i !== 3 }
+      const catalog = { playable: track, recordingGroup: i === 4 ? 'sc:500' : 'sc:' + track.id }
+      return { trackKey: 'soundcloud:' + track.id, updatedAt: 1, revision: 1, data: { catalog } }
+    })
+    const reserve = (interval: number) => familiarReserve(features, { ...taste, discoveryInterval: interval },
+      [pick(500)], key => key, track => !['501', '502'].includes(track.id))
+    expect(reserve(6)).toEqual([])
+    expect(reserve(9).map(item => item.track.id)).toEqual(['505', '506', '508'])
   })
 
   it('prefers another source after a run from one seed and allows an independent confirmation', () => {
