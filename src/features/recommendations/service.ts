@@ -4,6 +4,7 @@ import { artistShortlist } from '../home/flowArtists'
 import { familiarReserve } from './flowReserve'
 import { flowMetrics } from '../home/flowMetrics'
 import { skipStreaks } from './listeningSignals'
+import { savedLikeTimes } from './likeSignals'
 import { onSoundcloudCacheReady } from '../../api/events'
 import { libraryVersion } from '../../utils/libraryVersion'
 import { getSettings } from '../../state/settings'
@@ -362,7 +363,7 @@ class RecommendationService {
     this.generation = context.generation
     const links = await prepareFlowPlaylists(context.flowPlaylists)
     if (epoch !== this.epoch) return
-    learnFlowListening(context.sessions, links, context.generation)
+    learnFlowListening(context.sessions, links, context.generation, savedLikeTimes(context))
     const previousAliases = new Map(this.aliases)
     this.aliases.clear()
     // Samples are hints only; missing identities are resolved authoritatively.

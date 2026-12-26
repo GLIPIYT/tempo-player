@@ -4,6 +4,7 @@ import { getKnownSoundCloudTrack } from '../../soundcloud/cacheMetadata'
 import type { ListeningEvent, RecommendationContext } from '../recommendations/types'
 import { buildFlowTaste, flowArtistName, flowTags, sameFlowArtist, type FlowArtist, flowVote, voteTraits, type FlowInput, type FlowMetadata, type FlowVote } from './flowTaste'
 import { DAY } from '../recommendations/listeningSignals'
+import { adjustedLikes, collectLikePlay, type LikePlay } from '../recommendations/likeSignals'
 import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
 import { flowContext } from './flowContext'
 import { PlaylistLinks } from './flowConnections'
@@ -59,6 +60,8 @@ const hints = new Map(saved.hints)
 const likes = new Map<number, FlowVote>()
 let dislikes = saved.dislikes
 const listening = new Map<string, FlowListen>()
+const likePlays = new Map<string, LikePlay>()
+let savedTimes: ReadonlyMap<string, number> = new Map()
 let playlists = new PlaylistLinks()
 export function prepareFlowPlaylists(groups: RecommendationContext['flowPlaylists']) {
   return playlists.updated(groups ?? [])
@@ -124,11 +127,23 @@ export const useFlowArtists = () => useSyncExternalStore(subscribe, () => artist
 
 function publish() {
   const now = Date.now()
-  const recent = [...listening.values()].sort((a, b) => b.at - a.at)
-  const { votes, timed } = summarizeListens(recent, now)
+  const times = new Map<string, number>()
+  const excluded = new Set(dislikes.map(row => row.key))
+  for (const row of likes.values()) {
+    const at = row.likedAt ?? savedTimes.get(row.key)
+    if (at && !excluded.has(row.key)) times.set(row.key, at)
+  }
+  const adjustments = adjustedLikes(times, likePlays.values(), now)
+  // The paired skip has already reduced the like. Do not penalize the
+  // artist, genre and recommendation branch again for the same action.
+  const recent = [...listening.values()].map(item =>
+    adjustments.get(item.key)?.pairedAt === item.at ? { ...item, value: 0 } : item)
+    .sort((a, b) => b.at - a.at)
+  const { votes, timed } = summarizeListens(recent.filter(item => item.value !== 0), now)
   taste = buildFlowTaste(likes.values(), dislikes, votes, artistLikes, timed,
-    flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes))
+    flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes, adjustments))
   flowMetrics.cadence(taste.discoveryInterval)
+  flowMetrics.likeFeedback(adjustments)
   for (const listener of listeners) listener()
 }
 export function resetFlowListening() {
@@ -137,6 +152,8 @@ export function resetFlowListening() {
   evictedThrough = 0
   recentStreams.clear()
   listening.clear()
+  likePlays.clear()
+  savedTimes = new Map()
   reactions.clear()
   rotationChanged()
   publish()
@@ -145,7 +162,7 @@ export function resetFlowListening() {
 // Rehydrate from Tempo's existing listening log and update only at session
 // boundaries. Live events can arrive before the first database snapshot.
 export function learnFlowListening(events: readonly ListeningEvent[],
-  links = playlists, generation?: number) {
+  links = playlists, generation?: number, times?: ReadonlyMap<string, number>) {
   if (generation != null && generation < historyGeneration) return
   const now = Date.now()
   let changed = links !== playlists
@@ -163,11 +180,17 @@ export function learnFlowListening(events: readonly ListeningEvent[],
       historyGeneration = next
       discardedBefore = 0
       listening.clear()
+      likePlays.clear()
+      savedTimes = new Map()
       changed = true
       rotated = true
     }
   }
   if (generation != null) advance(generation)
+  if (times && (times.size !== savedTimes.size || [...times].some(([key, at]) => savedTimes.get(key) !== at))) {
+    savedTimes = times
+    changed = true
+  }
   for (const event of events) {
     if (event.generation < historyGeneration) continue
     advance(event.generation)
@@ -184,7 +207,13 @@ export function learnFlowListening(events: readonly ListeningEvent[],
         seconds: duration, genre: null, group: track.provenance?.recordingGroup } })
       rotated = true
     }
-    if (at > discardedBefore && collectListen(listening, event, now)) changed = true
+    if (at > discardedBefore) {
+      if (collectLikePlay(likePlays, event) && taste.liked.has(key)) changed = true
+      if (collectListen(listening, event, now)) changed = true
+    }
+  }
+  if (likePlays.size > 1400) {
+    for (const [id] of [...likePlays].sort((a, b) => b[1].at - a[1].at).slice(1200)) likePlays.delete(id)
   }
   trimRecent()
   if (rotated) rotationChanged()
@@ -269,16 +298,19 @@ export async function syncFlowLikes(ids: ReadonlySet<number>) {
 
 // Called only after a successful library operation, never on an optimistic
 // button press. Repeated toggles replace the same vote rather than adding up.
-export function updateFlowLike(id: number, liked: boolean, source: FlowInput | undefined, ids: ReadonlySet<number>) {
+export function updateFlowLike(id: number, liked: boolean, source: FlowInput | undefined, ids: ReadonlySet<number>,
+  clickedAt = Date.now()) {
   if (liked && !source) {
     void invoke<FlowMetadata[]>('flow_like_details', { ids: [id] }).then(([track]) => {
-      if (track && ids.has(id)) updateFlowLike(id, true, track, ids)
+      if (track && ids.has(id)) updateFlowLike(id, true, track, ids, clickedAt)
     }).catch(() => undefined)
     return
   }
   const row = source ? evidence(source) : likes.get(id)
-  if (liked && row) likes.set(id, row)
-  else likes.delete(id)
+  if (liked && row) {
+    row.likedAt = clickedAt
+    likes.set(id, row)
+  } else likes.delete(id)
   if (!row) { publish(); return }
   reactTo(row, liked ? 1.2 : 0)
   const blockedKey = liked && source ? taste.blockingKey(source) : undefined

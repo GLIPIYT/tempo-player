@@ -29,6 +29,28 @@ const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
 })
 
 describe('Local My flow metrics', () => {
+  it('distinguishes reserve tracks from familiar priority after queue restoration and reports current like adjustments', () => {
+    const stats = createFlowMetrics(() => {})
+    const restored = { ...pick, provenance: { origin: 'home' as const, recommendationId: 'flow:starter:2:512:1:reserve:known' } }
+    stats.observe(restored)
+    stats.observe(restored)
+    expect(stats.snapshot()).toMatchObject({ reserveQueued: 1, reservePlayed: 0 })
+    stats.observe(restored, true)
+    stats.observe(restored, true)
+    stats.observe({ ...pick, sourceId: 'other' }, true)
+    expect(stats.snapshot()).toMatchObject({ scPlayed: 2, reservePlayed: 1, familiarPriorityPlayed: 0, discoveryPlayed: 0 })
+    stats.observe({ ...restored, sourceId: 'other' }, true)
+    expect(stats.snapshot()).toMatchObject({ scPlayed: 2, reservePlayed: 2, reserveQueued: 2 })
+    const weights = new Map<string, { weight: number; pairedAt?: number }>([
+      ['first', { pairedAt: 123, weight: .4 }], ['other', { weight: .9 }],
+    ])
+    stats.likeFeedback(weights)
+    stats.likeFeedback(weights)
+    expect(stats.snapshot()).toMatchObject({ pairedLikes: 1, laterSkippedLikes: 1 })
+    stats.likeFeedback(new Map())
+    expect(stats.snapshot()).toMatchObject({ pairedLikes: 0, laterSkippedLikes: 0 })
+  })
+
   it('counts restored first encounters, distinct reactions and the latest interval', () => {
     const stats = createFlowMetrics(() => {})
     const entry = { ...pick, provenance: { origin: 'home' as const, recommendationId: 'flow:512:discovery' } }

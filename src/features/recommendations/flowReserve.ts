@@ -32,7 +32,7 @@ export function familiarReserve(features: Iterable<RecommendationFeature>, feedb
     byArtist.set(artist, count + 1)
     groups.add(group)
     ids.add(track.id)
-    result.push({ track, group, seeds: [], origins: ['artist:' + artist], affinity: 1.15 })
+    result.push({ track, group, reserve: true, seeds: [], origins: ['artist:' + artist], affinity: 1.15 })
     if (result.length >= 16) break
   }
   return result

@@ -9,9 +9,10 @@ if (typeof window !== 'undefined') window.addEventListener('tempo:listening-hist
 
 /** Successful explicit UI operations only. Precache/import/playback callers do not use this bridge. */
 type IntentDetails = Omit<ExplicitActionIntent, 'at'> | Omit<ExplicitActionIntent, 'at'>[]
-export async function withExplicitFeedback<T>(operation: () => Promise<T>, detail: IntentDetails | ((result: T) => IntentDetails)): Promise<T> {
+export async function withExplicitFeedback<T>(operation: () => Promise<T>, detail: IntentDetails | ((result: T) => IntentDetails),
+  at = Date.now()): Promise<T> {
   if (!accepting) throw new Error('Player is exiting')
-  const captured = boundary, at = Date.now()
+  const captured = boundary
   // Capture the DB generation before the actual action. An asynchronous clear can
   // commit before its frontend event arrives; a UI epoch alone cannot guard that gap.
   const capturedGeneration = invoke<number>('get_recommendation_generation')

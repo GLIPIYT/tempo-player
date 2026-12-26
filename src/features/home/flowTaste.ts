@@ -18,6 +18,7 @@ export type FlowVote = {
   aliases?: string[]
   seedIds?: string[]
   discoveryAt?: number
+  likedAt?: number
   tags?: string[]
   bpm?: number
   isrc?: string | null
@@ -159,6 +160,8 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const groups = new Map<string, string>()
   const recordings = new Map<string, FlowVote[]>()
   const liked = new Set<string>()
+  const likeWeight = (key: string) => context?.adjustments.get(key)?.weight ?? 1
+  let likeMass = 0
   const seedVotes: Counts = new Map()
   function creditSeeds(row: FlowVote, value: number) {
     // A similar track is weaker evidence than a vote on the actual seed.
@@ -217,8 +220,10 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     const info = voteTraits(row)
     if (match(info.recording, row.seconds)) continue
     liked.add(row.key)
-    learn(info, 1)
-    creditSeeds(row, 1)
+    const weight = likeWeight(row.key)
+    likeMass += weight
+    learn(info, weight)
+    creditSeeds(row, weight)
   }
   // Don't multiply a direct vote by repeated playback. Feedback from skips
   // adjusts relevance only, never the explicit recording exclusions.
@@ -268,22 +273,22 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const recordingKey = (track: FlowInput) => traits(track).recording
   function seedStrength(track: FlowInput) {
     const key = flowKey(track)
-    return liked.has(key) ? 1 : engagement.get(key) ?? 0
+    return liked.has(key) ? likeWeight(key) : engagement.get(key) ?? 0
   }
   function channelVote(key: string) {
     if (blocked.has(key)) return -1
-    if (liked.has(key)) return 1
+    if (liked.has(key)) return likeWeight(key)
     return (engagement.get(key) ?? 0) + Math.max(-.5, Math.min(.5, seedVotes.get(key) ?? 0))
       + (context?.vote(key) ?? 0) * .45
   }
   // Skips can narrow the choices, but cannot by themselves establish what
   // the user likes. Keep the starter mix until there is positive evidence.
-  const positiveCount = liked.size + [...engagement.values()].filter(value => value > 0).length
+  const positiveCount = likeMass + [...engagement.values()].filter(value => value > 0).length
   const knownArtist = (name: string) => !name || artists.has(name) || preferred.has(name)
     || !!context?.familiar.has(name)
   const supportedArtist = (name: string, uploaderId?: string | null) => !!name && (
     preferred.has(name) || !!(uploaderId && accounts.has(uploaderId)) || !!context?.supported.has(name)
-    || (artists.get(name) ?? 0) > 0)
+    || (artists.get(name) ?? 0) >= .55)
   const branchScore = (seeds: readonly string[]) => context?.branch(seeds) ?? 0
   const sessionImpact = (track: FlowInput) => context?.impact(timeRow(track))
   function* acousticVotes(): Generator<[string, number]> {
@@ -292,12 +297,12 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (context) for (const [key, strength] of context.soundVotes()) {
       if (!liked.has(key) && !blocked.has(key)) yield [key, strength]
     }
-    for (const key of liked) yield [key, 1]
+    for (const key of liked) yield [key, likeWeight(key)]
     for (const key of blocked) yield [key, -1]
     yield* engagement
   }
   return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
-    liked, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
+    liked, likeWeight, likeMass, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
     sessionImpact, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 

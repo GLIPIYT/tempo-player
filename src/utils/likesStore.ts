@@ -12,7 +12,7 @@ import { ensureLibraryTrackId, savedTrackId } from './transientTracks'
 
 type Listener = () => void
 type SourceTrack = Track | UnifiedTrack
-type RatingOperation = { desired: boolean; source?: SourceTrack; preserveDislike?: boolean }
+type RatingOperation = { desired: boolean; source?: SourceTrack; preserveDislike?: boolean; clickedAt: number }
 
 let version = 0
 let loaded = false
@@ -97,6 +97,7 @@ async function applyRating(key: number, operation: RatingOperation): Promise<voi
       const existing = operations.get(id)
       if (existing && existing !== operation) {
         existing.desired = operation.desired
+        existing.clickedAt = operation.clickedAt
         emit()
         return
       }
@@ -105,7 +106,7 @@ async function applyRating(key: number, operation: RatingOperation): Promise<voi
     // the request update desired and are reconciled after it finishes.
     while (ids.has(id) !== operation.desired) {
       const target = operation.desired
-      if (target) await api.likeTrack(id)
+      if (target) await api.likeTrack(id, operation.clickedAt)
       else await api.unlikeTrack(id)
       confirm(id, target)
       changed = true
@@ -120,7 +121,7 @@ async function applyRating(key: number, operation: RatingOperation): Promise<voi
       const savedSource = source && 'id' in source ? { ...source, id } : source
       // A newer dislike must survive an older in-flight like.
       if (liked && operation.preserveDislike) void syncFlowLikes(ids)
-      else updateFlowLike(id, liked, savedSource, ids)
+      else updateFlowLike(id, liked, savedSource, ids, operation.clickedAt)
       bumpLibraryVersion()
       if (liked && savedSource?.source === 'soundcloud') scheduleTrackCacheForSource(savedSource)
     }
@@ -159,11 +160,12 @@ export const likesStore = {
     const operation = operationFor(trackId)
     if (operation) {
       operation.desired = !operation.desired
+      operation.clickedAt = Date.now()
       if (operation.desired) operation.preserveDislike = false
       emit()
       return
     }
-    const next: RatingOperation = { desired: !isLiked(trackId, source), source }
+    const next: RatingOperation = { desired: !isLiked(trackId, source), source, clickedAt: Date.now() }
     operations.set(id, next)
     emit()
     void applyRating(id, next)

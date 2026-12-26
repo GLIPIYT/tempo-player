@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Track, UnifiedTrack } from '../../types/models'
 import type { ListeningEvent } from '../recommendations/types'
+import type { LikeAdjustment } from '../recommendations/likeSignals'
 import { listeningSignal } from '../recommendations/listeningSignals'
 import { artistExposure } from './flowOpenness'
 
@@ -8,7 +9,7 @@ const events = {
   mbRequests: 0, mbChecks: 0, mbMatches: 0, mbMisses: 0, mbErrors: 0, mbCancelled: 0,
   mbDetailErrors: 0, mbThrottled: 0, mbNetworkErrors: 0, mbHttpErrors: 0, mbOtherErrors: 0,
   scSearches: 0, scSearchErrors: 0, discoverySkips: 0, discoveryPositive: 0, discoveryDislikes: 0,
-  familiarPriorityPlayed: 0, untrackedPicksPlayed: 0,
+  familiarPriorityPlayed: 0, untrackedPicksPlayed: 0, reserveQueued: 0, reservePlayed: 0,
 }
 const tracks = {
   mbCheckedTracks: 0, mbFoundTracks: 0, mbTaggedTracks: 0, mbRecoveredArtists: 0,
@@ -28,7 +29,20 @@ type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; fami
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
 // hits must not turn a single recording into a hundred successful matches.
 export function createFlowMetrics(changed: () => void) {
-  const counts = { ...events, ...tracks, discoveryInterval: 6 }
+  const counts = { ...events, ...tracks, discoveryInterval: 6, pairedLikes: 0, laterSkippedLikes: 0 }
+  // Current profile totals, not new clicks. Rehydrating cannot add votes.
+  function likeFeedback(adjustments: ReadonlyMap<string, LikeAdjustment>) {
+    let paired = 0, later = 0
+    for (const { pairedAt, weight } of adjustments.values()) {
+      if (weight >= 1) continue
+      if (pairedAt != null) paired++
+      else later++
+    }
+    if (counts.pairedLikes === paired && counts.laterSkippedLikes === later) return
+    counts.pairedLikes = paired
+    counts.laterSkippedLikes = later
+    changed()
+  }
   function cadence(interval: number) {
     if (counts.discoveryInterval === interval) return
     counts.discoveryInterval = interval
@@ -41,12 +55,16 @@ export function createFlowMetrics(changed: () => void) {
     counts[key]++
     changed()
   }
-  function mark(key: TrackCounter, id: string) {
+  function first(key: TrackCounter, id: string) {
     const bit = flags.get(key)!
     const previous = seen.get(id) ?? 0
     if (previous & bit) return false
     seen.set(id, previous | bit)
     if (seen.size > 32768) seen.delete(seen.keys().next().value!)
+    return true
+  }
+  function mark(key: TrackCounter, id: string) {
+    if (!first(key, id)) return false
     counts[key]++
     changed()
     return true
@@ -71,7 +89,16 @@ export function createFlowMetrics(changed: () => void) {
     const staged = entries.get(item.flowEntry)
     const impact = staged?.sourceId === id ? staged : undefined
     if (item.flowPick && item.source === 'soundcloud') {
+      const source = item.provenance?.recommendationId
+      const reserve = source?.startsWith('flow:') && source.includes(':reserve:')
       mark('scQueued', id)
+      // The same song can reappear through a different source in a long
+      // session. Deduplicate its reserve appearances independently.
+      if (reserve) {
+        const key = 'reserve:' + id
+        if (first('scQueued', key)) count('reserveQueued')
+        if (playing && first('scPlayed', key)) count('reservePlayed')
+      }
       if (playing && mark('scPlayed', id)) {
         if (!impact) count('untrackedPicksPlayed')
         if (impact?.familiar) count('familiarPriorityPlayed')
@@ -112,7 +139,7 @@ export function createFlowMetrics(changed: () => void) {
       count(value < 0 ? 'discoverySkips' : 'discoveryPositive')
     }
   }
-  return { count, mark, choice, stage, observe, listen, cadence, snapshot: () => ({ ...counts }) }
+  return { count, mark, choice, stage, observe, listen, cadence, likeFeedback, snapshot: () => ({ ...counts }) }
 }
 
 // Each line contains totals for the session, not a delta. Coalesce bursts

@@ -1,4 +1,5 @@
 import { DAY } from '../recommendations/listeningSignals'
+import type { LikeAdjustment } from '../recommendations/likeSignals'
 import { listeningLinks, type PlaylistLinks } from './flowConnections'
 import type { FlowListen } from './flowLearning'
 import { voteTraits, type FlowArtist, type FlowVote } from './flowTaste'
@@ -49,12 +50,13 @@ function styleProfile(anchors: ReadonlyMap<FlowVote, number>, skimmed?: Readonly
 // is requested after an idle period, even if the player stayed open.
 export function flowContext(listens: readonly FlowListen[], playlists: PlaylistLinks,
   reactions: Iterable<Reaction>, now: number, dislikes: readonly FlowVote[], likes: Iterable<FlowVote>,
-  artists: readonly FlowArtist[]) {
+  artists: readonly FlowArtist[], adjustments: ReadonlyMap<string, LikeAdjustment> = new Map()) {
   const recent = new Map<FlowVote, number>()
   const exact: Weights = new Map()
   const weekly = new Map<FlowVote, number>()
   const selection = new Set<string>()
-  const actions = [...reactions].filter(item => now - item.at < SESSION_GAP)
+  const actions = [...reactions].filter(item => now - item.at < SESSION_GAP).map(item =>
+    item.value > 0 ? { ...item, value: item.value * (adjustments.get(item.row.key)?.weight ?? 1) } : item)
   // An explicit favourite followed by Next is still a favourite.
   const rated = new Set(actions.map(e => e.row.key))
   const timeline = [
@@ -101,7 +103,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   const fromList = playlists.activate(recent)
   const weekList = playlists.activate(weekly)
   const fromHistory = listeningLinks(listens, recent)
-  const history = artistHistory(listens, now, dislikes, likes, artists)
+  const history = artistHistory(listens, now, dislikes, likes, artists, adjustments)
   // Siblings from a recommendation seed can help immediately, even before
   // the user has made playlists. Do not equate this with liking the seed.
   const branches: Weights = new Map()
@@ -149,7 +151,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   }
   return {
     score: (row: FlowVote, at = Date.now()) => parts(row, at).score,
-    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, ...history,
+    impact: (row: FlowVote) => parts(row, Date.now()), branch, soundVotes, adjustments, ...history,
     vote: (key: string) => (exact.get(key) ?? 0) * fade(Date.now()),
   }
 }

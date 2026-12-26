@@ -89,7 +89,7 @@ function schedule(feedback: FlowTaste, position: number): StarterPlan['slots'] {
   // Reserve one in seven slots for a less explored direction. Hand the
   // remaining slots to personal discovery as genuine reactions accumulate.
   const priority = [0, 3, 5, 1, 6, 2, 4]
-  const confidence = (feedback.positiveCount + feedback.liked.size * 3) / 16
+  const confidence = (feedback.positiveCount + feedback.likeMass * 3) / 16
   const quota = Math.round(4 * Math.max(0, 1 - confidence))
   return Array.from({ length: position ? 4 : 8 }, (_, i) => {
     const rank = priority[(position + i) % priority.length]

@@ -131,8 +131,8 @@ export const api = {
   recordHistory: (trackId: number, listenedSec: number | null, completed: boolean, skipped: boolean) =>
     invoke<void>('record_history', { trackId, listenedSec, completed, skipped }),
 
-  likeTrack: (trackId: number) => withExplicitFeedback(() => invoke<void>('like_track', { trackId }),
-    { trackKey: `local:${trackId}`, dbId: trackId, action: 'like', intent: 'manual' }),
+  likeTrack: (trackId: number, clickedAt?: number) => withExplicitFeedback(() => invoke<void>('like_track', { trackId }),
+    { trackKey: `local:${trackId}`, dbId: trackId, action: 'like', intent: 'manual' }, clickedAt),
   unlikeTrack: (trackId: number) => withExplicitFeedback(() => invoke<void>('unlike_track', { trackId }),
     { trackKey: `local:${trackId}`, dbId: trackId, action: 'unlike', intent: 'manual' }),
   listLikedTrackIds: () => invoke<number[]>('list_liked_track_ids'),

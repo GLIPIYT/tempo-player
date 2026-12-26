@@ -45,12 +45,15 @@ describe('Flow ratings', () => {
     const request = deferred<number>()
     const track = { id: -22, source: 'soundcloud', externalId: '22', title: 'Track' } as Track
     api.scImportTrack.mockReturnValueOnce(request.promise)
+    const clickedAt = Date.now() - 1500
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(clickedAt)
     likesStore.toggle(-22, track)
+    clock.mockRestore()
     expect(likesStore.isLiked(-22)).toBe(true)
     likesStore.noteFlowDislike(track)
     request.release(42)
-    await vi.waitFor(() => expect(api.likeTrack).toHaveBeenCalledWith(42))
-    expect(updateFlowLike).not.toHaveBeenCalledWith(42, true, expect.anything(), expect.anything())
+    await vi.waitFor(() => expect(api.likeTrack).toHaveBeenCalledWith(42, clickedAt))
+    expect(updateFlowLike).not.toHaveBeenCalledWith(42, true, expect.anything(), expect.anything(), expect.any(Number))
     expect(likesStore.isLiked(42)).toBe(true)
   })
 })

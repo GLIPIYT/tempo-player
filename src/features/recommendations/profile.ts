@@ -1,5 +1,6 @@
 import { normalizeRecordingText } from './identity'
 import { skipStreaks } from './listeningSignals'
+import { contextLikeAdjustments } from './likeSignals'
 import type { FeedCandidate } from './storage'
 import type { LanguageEvidence, RecommendationContext, RecommendationSeed, RecommendationTrack } from './types'
 
@@ -133,9 +134,10 @@ export function buildTasteProfile(context: TasteContext, now: number): TasteProf
   const sessionStart = context.sessionStartedAt ?? now - 6 * 60 * 60_000
   const days = new Map<string, { track: RecommendationTrack; at: number; listen: number; listenCap: number; action: number; sessionListen: number; sessionAction: number; confidence: number; discovery: boolean }>()
   const likeFamilies = new Map<string, number>(), likeArtists = new Map<string, number>()
+  const adjustments = contextLikeAdjustments(context, now)
   const addLike = (track: RecommendationTrack, at: number, discovery: boolean) => {
     const clip = (track.durationSec ?? 0) > 0 && track.durationSec! < 15
-    const amount = clip ? 0.1 : limitedLike(track) ? 0.35 : 1
+    const amount = (clip ? 0.1 : limitedLike(track) ? 0.35 : 1) * (adjustments.get(track.trackKey)?.weight ?? 1)
     const day = Math.floor(at / DAY), family = `${familyOf(track)}|${day}`
     const artist = `${norm(track.artists[0] ?? canonical(track.trackKey))}|${day}`
     const contribution = Math.max(0, Math.min(amount - (likeFamilies.get(family) ?? 0), 1 - (likeArtists.get(artist) ?? 0)))

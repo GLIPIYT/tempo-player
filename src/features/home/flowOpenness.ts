@@ -1,4 +1,5 @@
 import { DAY } from '../recommendations/listeningSignals'
+import type { LikeAdjustment } from '../recommendations/likeSignals'
 import type { FlowListen } from './flowLearning'
 import { flowArtistName, voteTraits, type FlowArtist, type FlowVote } from './flowTaste'
 
@@ -17,15 +18,17 @@ type Response = { at: number; value: number }
 // The history is newest first. Count the first encounter with each artist,
 // including organic recommendations outside reserved discovery positions.
 export function artistHistory(listens: readonly FlowListen[], now: number, dislikes: readonly FlowVote[],
-  likes: Iterable<FlowVote>, artists: readonly FlowArtist[]) {
+  likes: Iterable<FlowVote>, artists: readonly FlowArtist[], adjustments: ReadonlyMap<string, LikeAdjustment> = new Map()) {
   const supported = new Set(artists.map(item => flowArtistName(item.name)).filter(Boolean))
+  const familiar = new Set(supported)
   const liked = new Set<string>()
   for (const row of likes) {
     liked.add(row.key)
     const name = voteTraits(row).artists[0]
-    if (name) supported.add(name)
+    if (!name) continue
+    familiar.add(name)
+    if ((adjustments.get(row.key)?.weight ?? 1) >= .55) supported.add(name)
   }
-  const familiar = new Set(supported)
   const responses = new Map<string, Response>()
   for (let i = listens.length - 1; i >= 0; i--) {
     const item = listens[i]
@@ -35,7 +38,13 @@ export function artistHistory(listens: readonly FlowListen[], now: number, disli
     // classification. Playing a song from search never counts as discovery.
     const first = item.exposure === 'new' || (item.exposure === 'legacy' && !familiar.has(name))
     if (first && now - item.at < WEEK && !responses.has(name)) {
-      responses.set(name, { at: item.at, value: liked.has(item.key) ? .4 : item.value })
+      const adjustment = adjustments.get(item.key)
+      // Saving the current discovery and skipping it is a weak endorsement.
+      // An old favourite skipped on a new play is not another positive vote.
+      const value = !liked.has(item.key) ? item.value
+        : item.value < 0 && adjustment && adjustment.pairedAt !== item.at ? item.value * .5
+        : .4 * (adjustment?.weight ?? 1)
+      responses.set(name, { at: item.at, value })
     }
     familiar.add(name)
     if (item.value > 0) supported.add(name)

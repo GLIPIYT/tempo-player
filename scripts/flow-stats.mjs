@@ -57,6 +57,12 @@ for (const path of paths) {
     console.log(`Краткая память · среди заигравших треков получили прибавку ${sum('sessionPositivePlayed')}, штраф ${sum('sessionNegativePlayed')}, бонус за связи ${sum('connectionsPlayed')}`)
     console.log(`Звучание · оценка по аудио изменилась у ${sum('soundScored')}, из них играли ${sum('soundPlayed')}. По звучанию исходного трека в подборе · ${sum('soundSeedPlayed')}`)
     console.log(`Открытия · в очереди ${sum('discoveryQueued')}, играли ${sum('discoveryPlayed')}`)
+    if (rows.some(row => 'reservePlayed' in row)) {
+      console.log(`Запас знакомых исполнителей · в очереди ${sum('reserveQueued')}, играли ${sum('reservePlayed')}`)
+    }
+    if ('pairedLikes' in rows[0]) {
+      console.log(`Лайки с уменьшенным весом сейчас · скип сразу после лайка ${rows[0].pairedLikes}, скип при повторном включении ${rows[0].laterSkippedLikes}`)
+    }
     if (rows.some(row => 'discoveryInterval' in row)) {
       console.log(`Новые исполнители · пропусков ${sum('discoverySkips')}, дизлайков ${sum('discoveryDislikes')}, положительных прослушиваний ${sum('discoveryPositive')}`)
       const interval = rows[0].discoveryInterval

@@ -19,6 +19,7 @@ export interface FlowCandidate {
   group: string
   seeds: string[]
   origins: string[]
+  reserve?: boolean
   affinity: number
   sound?: number
   seedSound?: number
@@ -33,7 +34,8 @@ const weight = (track: Track, liked: ReadonlySet<number>, feedback?: FlowTaste) 
   // Prefer actual listening evidence when available.
   const skips = (feedback?.seedStrength(track) ?? 0) > 0 ? 0 : Math.max(0, track.skipCount - 1)
   const completion = (plays + 2) / (plays + skips + 2)
-  return Math.min(1, Math.log1p(plays) / Math.log(21)) * completion + (liked.has(track.id) ? .45 : 0)
+  const like = liked.has(track.id) ? .45 * (feedback?.likeWeight(sourceKey(track)) ?? 1) : 0
+  return Math.min(1, Math.log1p(plays) / Math.log(21)) * completion + like
 }
 
 // Prioritize the hour's songs and fill sparse histories from the user's own
@@ -170,7 +172,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     byRecording.set(key, rows)
   }
 
-  type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string
+  type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string; reserve?: boolean
     seeds: string[]; newArtist: boolean; familiar: boolean; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
   const pool = new Map<string, Pick>()
   const groups = new Map<string, string>()
@@ -243,7 +245,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const discovery = newArtist && !!feedback?.positiveCount && !repost && tasteScore >= -.1 && branch >= -.1 && audio >= -.05
       && (audio > .08 || branch > .05 || seed > .2 || tasteScore > .18 || genre > .12
         || item.seeds.some(id => feedback.channelVote(id) > .18))
-    pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0],
+    pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0], reserve: item.reserve,
       seeds: item.seeds, newArtist, familiar, discovery, repost, quality, mood: transitions.describe(row) })
   })
 
@@ -317,6 +319,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     }
     const opened = best.newArtist && discovery.unseen(best.artist)
     if (best.track.provenance?.recommendationId?.startsWith('flow:')) {
+      if (best.reserve) best.track.provenance.recommendationId += ':reserve'
       best.track.provenance.recommendationId += opened ? ':discovery' : ':known'
       flowMetrics.choice(best.track, { discovery: opened, familiar: preferFamiliar && best.familiar
         && !upcoming.includes(best.artist) && trail.priority(best.artist) > ARTIST_GAP })

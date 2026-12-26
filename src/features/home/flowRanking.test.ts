@@ -251,6 +251,10 @@ describe('My flow', () => {
       [pick(500)], key => key, track => !['501', '502'].includes(track.id))
     expect(reserve(6)).toEqual([])
     expect(reserve(9).map(item => item.track.id)).toEqual(['505', '506', '508'])
+    const queued = blendFlow([], [], reserve(9), likes, 0, 0, taste)
+    expect(queued[0].provenance?.recommendationId).toMatch(/:reserve:known$/)
+    const regular = { ...reserve(9)[0], reserve: false }
+    expect(blendFlow([], [], [regular], likes, 0, 0, taste)[0].provenance?.recommendationId).not.toContain(':reserve:')
   })
 
   it('prefers another source after a run from one seed and allows an independent confirmation', () => {

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Track } from '../../types/models'
 import type { ListeningEvent, RecommendationContext } from '../recommendations/types'
 import { DAY, listeningSignal, skipStreaks } from '../recommendations/listeningSignals'
-import { dislikeFlowTrack, getFlowTaste, learnFlowListening, prepareFlowPlaylists, resetFlowListening, restoreFlowTrack } from './flowFeedback'
+import { dislikeFlowTrack, getFlowTaste, learnFlowListening, prepareFlowPlaylists, resetFlowListening, restoreFlowTrack, updateFlowLike } from './flowFeedback'
+import { contextLikeAdjustments, savedLikeTimes } from '../recommendations/likeSignals'
 import { artistHistory } from './flowOpenness'
 import { blendFlow, flowBase, type FlowCandidate } from './flowRanking'
 import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
@@ -37,6 +38,81 @@ describe('Listening memory in My flow', () => {
     learnFlowListening([], await prepareFlowPlaylists([]), generation)
   })
   afterEach(() => { vi.useRealTimers() })
+
+  it('keeps a like made just before playback but softens it even if the skip finishes before the like is saved', () => {
+    const at = now - 6 * minute
+    const event = play(first, at, .524, { endReason: 'select' })
+    learnFlowListening([event])
+    expect(listeningSignal(event)).toBe(0)
+    try {
+      updateFlowLike(first.id, true, first, new Set([first.id]), at - 11)
+      const taste = getFlowTaste()
+      expect(taste.liked.has(event.trackKey)).toBe(true)
+      expect(taste.seedStrength(first)).toBeCloseTo(.4)
+      expect(taste.channelVote(event.trackKey)).toBeCloseTo(.4)
+      expect(new Map(taste.acousticVotes()).get(event.trackKey)).toBeCloseTo(.4)
+      expect(taste.supportedArtist('first')).toBe(false)
+      expect(taste.score(ambient)).toBeLessThan(taste.score(first))
+      learnFlowListening([event, play(first, now - 4 * minute, 120)])
+      expect(getFlowTaste().seedStrength(first)).toBe(1)
+      expect(getFlowTaste().supportedArtist('first')).toBe(true)
+    } finally { updateFlowLike(first.id, false, first, new Set()) }
+  })
+
+  it('scales a discovery like with coverage without applying the same skip twice', () => {
+    const at = now - 3 * minute
+    const event = play(first, at, 63)
+    event.track.provenance = { origin: 'home', recommendationId: 'flow:track:discovery' }
+    try {
+      updateFlowLike(first.id, true, first, new Set([first.id]), at + 2_000)
+      learnFlowListening([event])
+      expect(getFlowTaste().seedStrength(first)).toBeCloseTo(.7)
+      expect(getFlowTaste().timeScore(first)).toBe(0)
+      expect(getFlowTaste().discoveryInterval).toBe(5)
+      learnFlowListening([{ ...event, revision: 2, coveredSec: 117, elapsedSec: 117 }])
+      expect(getFlowTaste().seedStrength(first)).toBe(1)
+    } finally { updateFlowLike(first.id, false, first, new Set()) }
+  })
+
+  it('uses the saved action time after restart and ignores interrupted playback and old generations', () => {
+    const at = now - 3 * minute
+    const skipped = play(first, at, 4)
+    const { track, trackKey } = skipped
+    const context: RecommendationContext = {
+      generation, sessions: [skipped], likedTrackKeys: [trackKey], manuallySavedTrackKeys: [],
+      impressions: [], features: [], storedState: null,
+      seedTracks: [{ track, at: now, weight: 1, evidence: 'like', confidence: 1 }],
+      explicitActions: [
+        { id: 'a', at: at + 100, generation, trackKey, track, action: 'like', intent: 'manual' },
+        { id: 'b', at: now, generation: generation - 1, trackKey, track, action: 'like', intent: 'manual' },
+      ],
+    }
+    expect(savedLikeTimes(context).get(trackKey)).toBe(at + 100)
+    expect(contextLikeAdjustments(context, now).get(trackKey)?.weight).toBeCloseTo(.4)
+    for (const endReason of ['remove', 'error', 'stop', 'exit', 'previous'] as const) {
+      expect(contextLikeAdjustments({ ...context, sessions: [{ ...skipped, endReason }] }, now).size).toBe(0)
+    }
+    expect(contextLikeAdjustments({ ...context, sessions: [{ ...skipped, generation: generation - 1 }] }, now).size).toBe(0)
+    expect(contextLikeAdjustments({ ...context, sessions: [{ ...skipped, finished: false }] }, now).size).toBe(0)
+  })
+
+  it('does not turn a later skip of an old favourite into a discovery like or stack repeated penalties', () => {
+    const event = play(first, now - minute, 3)
+    event.track.provenance = { origin: 'home', recommendationId: 'flow:track:discovery' }
+    try {
+      updateFlowLike(first.id, true, first, new Set([first.id]), now - 3 * DAY)
+      learnFlowListening([event])
+      const weight = getFlowTaste().seedStrength(first)
+      expect(weight).toBeGreaterThan(.8)
+      expect(weight).toBeLessThan(1)
+      expect(getFlowTaste().discoveryInterval).toBe(7)
+      learnFlowListening([play(first, now - 4 * minute, 3), event])
+      expect(getFlowTaste().seedStrength(first)).toBe(weight)
+      vi.setSystemTime(now + 8 * DAY)
+      learnFlowListening([play(ambient, Date.now() - minute, 5)])
+      expect(getFlowTaste().seedStrength(first)).toBe(1)
+    } finally { updateFlowLike(first.id, false, first, new Set()) }
+  })
 
   it('adapts related uploads within the session, then retires the shared seed signal', () => {
     const seed = ['soundcloud:123']
