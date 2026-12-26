@@ -14,6 +14,7 @@ export interface StarterPlan {
   position: number
   previousArtist: string
   picks: Map<string, StarterPick>
+  moods?: Map<string, string[]>
   slots: ('playlist' | 'personal' | 'explore')[]
 }
 
@@ -103,6 +104,16 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
   const cached = cachedFlowSets()
   const order = nextSources(channelScores(cached, feedback, locale), cached)
   const sets = await loadFlowSets(order, canRequest)
+  // Keep all direct mood labels, even if a song also belongs to a hits set.
+  const moods = new Map<string, string[]>()
+  for (const [id, page] of sets) {
+    const mood = flowPlaylists[id]?.mood
+    if (!mood) continue
+    for (const track of page.tracks) {
+      const key = 'soundcloud:' + track.id
+      moods.set(key, [...(moods.get(key) ?? []), mood])
+    }
+  }
   const picks = new Map<string, StarterPick>()
   const references = new Map<string, StarterPick>()
   const candidates: FlowCandidate[] = []
@@ -151,7 +162,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
   const previousArtist = last ? feedback.artistKey(last) : ''
   return {
     candidates, seedIds, pending: discovery.pending,
-    plan: { position, previousArtist, picks, slots: schedule(feedback, position) },
+    plan: { position, previousArtist, picks, moods, slots: schedule(feedback, position) },
     extras() {
       const result: FlowCandidate[] = []
       const byArtist = new Map<string, number>()

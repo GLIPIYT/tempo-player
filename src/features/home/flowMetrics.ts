@@ -16,11 +16,12 @@ const tracks = {
   sessionPositivePlayed: 0, sessionNegativePlayed: 0, connectionsPlayed: 0,
   soundScored: 0, soundPlayed: 0, soundSeedPlayed: 0, discoveryQueued: 0, discoveryPlayed: 0,
   repostDeferred: 0, duplicatesExcluded: 0, listensPositive: 0, skipsLearning: 0, listensNeutral: 0,
+  transitionPlayed: 0, transitionChanged: 0, transitionAudioPlayed: 0,
 }
 type TrackCounter = keyof typeof tracks
 const flags = new Map(Object.keys(tracks).map((name, i) => [name, 1 << i]))
 type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; session?: number
-  linked?: boolean; audio?: 'track' | 'seed' }
+  linked?: boolean; audio?: 'track' | 'seed'; transition?: boolean; redirected?: boolean; measured?: boolean }
 
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
 // hits must not turn a single recording into a hundred successful matches.
@@ -75,6 +76,9 @@ export function createFlowMetrics(changed: () => void) {
       if ((impact.session ?? 0) < -.01) mark('sessionNegativePlayed', key)
       if (impact.linked) mark('connectionsPlayed', key)
       if (impact.audio) mark(impact.audio === 'track' ? 'soundPlayed' : 'soundSeedPlayed', key)
+      if (impact.transition) mark('transitionPlayed', key)
+      if (impact.redirected) mark('transitionChanged', key)
+      if (impact.measured) mark('transitionAudioPlayed', key)
     }
     if (impact.ranked) {
       mark('mbRankedQueued', id)

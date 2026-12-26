@@ -59,6 +59,9 @@ for (const path of paths) {
     console.log(`Открытия · в очереди ${sum('discoveryQueued')}, играли ${sum('discoveryPlayed')}`)
     console.log(`Повторы · исключено копий ${sum('duplicatesExcluded')}, отложено возможных перезаливов ${sum('repostDeferred')}`)
   }
+  if (rows.some(row => 'transitionPlayed' in row)) {
+    console.log(`Переходы · играло после подбора по настроению ${sum('transitionPlayed')}, из них с аудиоанализом ${sum('transitionAudioPlayed')}. Подбор изменил выбор трека ${sum('transitionChanged')} раз`)
+  }
   printed = true
 }
 if (!printed) console.log('Лог потока пока пуст. Можно указать файл командой npm run flow:stats -- "путь к flow-metrics.jsonl".')

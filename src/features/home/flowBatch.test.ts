@@ -16,7 +16,7 @@ vi.mock('../recommendations/service', () => ({
   recommendationService: {
     manualFlowKeys: () => [], flowRecordingGroup: (key: string) => key,
     getFlowCandidates: () => [], getSnapshot: () => ({ retryAt: Infinity }),
-    flowAudioScore: () => Object.assign(() => 0, { viaSeeds: () => 0 }), warmLibraryAudio: () => {},
+    flowAudioScore: () => Object.assign(() => 0, { viaSeeds: () => 0, transition: () => undefined }), warmLibraryAudio: () => {},
   },
 }))
 
@@ -49,7 +49,7 @@ describe('Flow rotation', () => {
     const expand = vi.spyOn(starter, 'starterFlow').mockResolvedValueOnce({
       candidates: Array.from({ length: 10 }, (_, i) => candidate(stream(i + 500))),
       seedIds: [], pending: Promise.resolve([]), extras: () => [],
-      plan: { position: 0, previousArtist: '', picks: new Map(), slots: Array(8).fill('personal') },
+      plan: { position: 0, previousArtist: '', picks: new Map(), moods: new Map(), slots: Array(8).fill('personal') },
     })
     const pool = libraryPool(data, [])
     expect(pool.sparse).toBe(false)

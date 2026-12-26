@@ -32,9 +32,9 @@ describe('Local My flow metrics', () => {
   it('distinguishes real audio, indirect evidence and discovery without counting repeated snapshots', () => {
     const stats = createFlowMetrics(() => {})
     const source = stats.choice({} as Track, { session: .3, linked: true, audio: 'track' })
-    stats.stage(pick, stats.choice(source, { discovery: true }))
+    stats.stage(pick, stats.choice(source, { discovery: true, transition: true, redirected: true, measured: true }))
     stats.observe(pick)
-    expect(stats.snapshot()).toMatchObject({ discoveryQueued: 1, discoveryPlayed: 0, soundPlayed: 0 })
+    expect(stats.snapshot()).toMatchObject({ discoveryQueued: 1, discoveryPlayed: 0, soundPlayed: 0, transitionPlayed: 0 })
     stats.observe(pick, true)
     stats.observe(pick, true)
     const indirect = { ...pick, sourceId: '79', flowEntry: 'next' }
@@ -50,6 +50,7 @@ describe('Local My flow metrics', () => {
     stats.listen({ ...skipped, id: 'tap', elapsedSec: .5, coveredSec: .5 })
     stats.listen({ ...skipped, id: 'full', endReason: 'end', elapsedSec: 180, coveredSec: 180 })
     expect(stats.snapshot()).toMatchObject({ soundPlayed: 1, soundSeedPlayed: 1, discoveryPlayed: 1,
+      transitionPlayed: 1, transitionChanged: 1, transitionAudioPlayed: 1,
       sessionPositivePlayed: 1, sessionNegativePlayed: 1, connectionsPlayed: 1,
       skipsLearning: 1, listensNeutral: 1, listensPositive: 1 })
     expect(JSON.stringify(stats.snapshot())).not.toContain('test-play')

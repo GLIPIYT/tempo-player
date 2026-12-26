@@ -11,14 +11,17 @@ type Reaction = { row: FlowVote; at: number; value: number }
 
 // Each axis is bounded independently so an artist with a lot of tags cannot
 // take over the session. A missing genre or tempo contributes nothing.
-function styleProfile(anchors: ReadonlyMap<FlowVote, number>) {
+function styleProfile(anchors: ReadonlyMap<FlowVote, number>, skimmed?: ReadonlySet<FlowVote>) {
   const weights: Weights = new Map()
   function add(feature: string, value: number) {
     weights.set(feature, (weights.get(feature) ?? 0) + value)
   }
-  for (const [row, value] of anchors) {
+  for (const [row, strength] of anchors) {
     const t = voteTraits(row)
-    if (t.artists[0]) add('a:' + t.artists[0], value)
+    if (t.artists[0]) add('a:' + t.artists[0], strength)
+    // Several quick wheel selections are weaker evidence about an entire
+    // style than a deliberate skip. Keep the track and artist signals intact.
+    const value = skimmed?.has(row) ? strength * .25 : strength
     for (const genre of t.genres) add('g:' + genre, value / t.genres.length)
     for (const tag of t.tags) add('t:' + tag, value / Math.sqrt(t.tags.length))
     for (const version of t.versions) add('v:' + version, value / t.versions.length)
@@ -58,14 +61,24 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
       .map(e => ({ ...e, value: e.value * (e.manual ? 3 : 2.4) })),
   ].sort((a, b) => b.until - a.until)
   const latest = timeline[0]?.until ?? 0
+  const skimmed = new Set<FlowVote>()
+  const streak: FlowVote[] = []
   let cursor = now
   for (const item of timeline) {
     if (cursor - item.until >= SESSION_GAP || now - item.until > 60 * MINUTE || recent.size >= SESSION_SIZE) break
+    if (cursor - item.until > 12_000) streak.length = 0
     cursor = item.at
     const row = item.row
     const key = voteTraits(row).recording ?? row.group ?? row.key
     if (selection.has(key)) continue
     selection.add(key)
+    // Only inferred skips participate. Explicit reactions and longer plays
+    // end the run, including when the latest click was a dislike.
+    if ('revision' in item && item.value < 0 && item.until - item.at <= 12_000) {
+      streak.push(row)
+      if (streak.length === 3) streak.forEach(entry => skimmed.add(entry))
+      else if (streak.length > 3) skimmed.add(row)
+    } else streak.length = 0
     const strength = item.value * Math.pow(.79, recent.size) * Math.exp(-(latest - item.until) / (30 * MINUTE))
     recent.set(row, strength)
     exact.set(row.key, strength)
@@ -81,7 +94,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
     selection.add(key)
     weekly.set(item.row, item.value * Math.exp(-(now - item.at) / (3 * DAY)))
   }
-  const recentStyle = styleProfile(recent)
+  const recentStyle = styleProfile(recent, skimmed)
   const weekStyle = styleProfile(weekly)
   const fromList = playlists.activate(recent)
   const weekList = playlists.activate(weekly)

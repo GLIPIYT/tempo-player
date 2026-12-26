@@ -8,6 +8,7 @@ import { flowAcoustics } from '../recommendations/profile'
 import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
 import { mixTracksToUnified } from '../../utils/unified'
+import { FlowTransitions, trackMood } from './flowTransitions'
 
 function song(id: number, patch: Partial<Track> = {}): Track {
   return {
@@ -26,6 +27,68 @@ const songs = Array.from({ length: 24 }, (_, i) => song(i + 1, { playCount: 14 }
 const likes = new Set<number>()
 
 describe('My flow', () => {
+  it('keeps the opener, eases toward the next style and preserves every eligible local song', () => {
+    const tracks = [song(1, { genre: 'Ambient' }), song(2, { genre: 'Hardstyle' }), song(3, { genre: 'Chill' })]
+    expect(flowBase([], tracks, likes).map(t => t.id)).toEqual([1, 3, 2])
+    expect(tracks.map(t => t.id)).toEqual([1, 2, 3])
+    // Mood must never override the artist gap.
+    tracks[2].artistName = tracks[0].artistName
+    expect(flowBase([], tracks, likes).map(t => t.id)).toEqual([1, 2, 3])
+  })
+
+  it('carries mood across refills, leaves unrelated playback behind and respects stronger evidence', () => {
+    const previous = mixTracksToUnified([song(31, { genre: 'chill' })], 'mix')
+    const energetic = pick(100, { affinity: 1.6 })
+    energetic.track.tags = ['energetic']
+    const calm = pick(101, { affinity: 1.4 })
+    calm.track.tags = ['mellow']
+    const choose = (tail: typeof previous) => blendFlow([], [], [energetic, calm], likes, 0,
+      0, undefined, undefined, undefined, [], tail)[0].externalId
+    expect(choose([])).toBe('100')
+    expect(choose(previous)).toBe('101')
+    expect(choose(mixTracksToUnified([song(31, { genre: 'chill' })], 'hour'))).toBe('100')
+    energetic.origins = ['a', 'b']
+    expect(choose(previous)).toBe('100')
+  })
+
+  it('considers the next library song when inserting a recommendation', () => {
+    const tracks = [song(1), song(2, { genre: 'Ambient' })]
+    const a = pick(8, { affinity: 1.6 })
+    const b = pick(9, { affinity: 1.5 })
+    a.track.genre = 'metal'
+    b.track.genre = 'lofi'
+    expect(blendFlow(tracks, [], [a, b], likes, 1)[1].externalId).toBe('9')
+  })
+
+  it('uses the cached measurements without needing likes, ignoring malformed windows', () => {
+    const features = new Map([.24, .81, .29, NaN].map((energy, i) => {
+      const key = 'local:' + (i + 1)
+      const vector = Array(48).fill(.5)
+      vector[46] = energy
+      return [key, { trackKey: key, revision: 1, updatedAt: 1,
+        data: { audio: { sonara: { version: 2, windowSchema: 1, windows: [vector, vector] } } } }]
+    }))
+    const audio = flowAcoustics(features, [])
+    expect(audio.transition('local:4')).toBeUndefined()
+    expect(audio.transition('local:1')?.energy).toBeCloseTo(.24)
+    expect(flowBase([], [song(1), song(2), song(3)], likes, undefined, undefined, [], audio)
+      .map(t => t.id)).toEqual([1, 3, 2])
+  })
+
+  it('keeps unknowns neutral, blends set labels and gradually relaxes the same-style bonus', () => {
+    const trail = new FlowTransitions([])
+    const row = flowVote(song(1))
+    const mood = trackMood({ ...row, genre: 'indie rock' })
+    trail.add(mood)
+    const first = trail.score(mood)
+    expect(first).toBeGreaterThan(0)
+    expect(trail.score(trackMood(row))).toBe(0)
+    expect(trackMood(row, undefined, ['chill', 'energy']).energy).toBeCloseTo(.565)
+    trail.add(mood)
+    trail.add(mood)
+    expect(trail.score(mood)).toBeLessThan(first)
+  })
+
   it('spaces a favourite across uploads, including a previous queue and recent listening', () => {
     const taste = buildFlowTaste([], [], [], [{ name: 'cupsize' }])
     const top = Array.from({ length: 15 }, (_, i) => {

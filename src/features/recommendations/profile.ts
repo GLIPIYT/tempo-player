@@ -415,6 +415,13 @@ export function flowAcoustics(features: ReadonlyMap<string, RecommendationContex
   // An unheard online song is not an acoustic match. A known neighbouring
   // seed is weaker evidence and is reported separately from a direct score.
   return Object.assign(score, {
+    transition(key: string) {
+      // Unlike taste scoring, matching neighbours also works without votes.
+      const windows = sonaraWindows(features.get(key))
+      if (!windows) return
+      const mean = (axis: number) => (windows[0][axis] + windows[1][axis]) / 2
+      return { tempo: mean(35), danceability: mean(37), energy: mean(46), valence: mean(47) }
+    },
     viaSeeds(key: string, seeds: readonly string[]) {
       if (!refs.length || !seeds.length || measure(key) !== null) return 0
       let sum = 0, count = 0

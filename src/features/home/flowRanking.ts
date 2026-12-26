@@ -10,6 +10,7 @@ import { flowVariation } from './flowVariation'
 import { ARTIST_GAP, ArtistWindow } from './flowArtists'
 import { FlowCopies, possibleRepost } from './flowCopies'
 import { FlowDiscovery } from './flowDiscovery'
+import { FlowSlot, FlowTransitions, type FlowAudioRead, type FlowMood } from './flowTransitions'
 
 export interface FlowCandidate {
   track: ScTrack
@@ -38,7 +39,8 @@ const weight = (track: Track, liked: ReadonlySet<number>, feedback?: FlowTaste) 
 // Prioritize the hour's songs and fill sparse histories from the user's own
 // library. Prefer a local copy to another upload of the same recording.
 export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<number>, feedback?: FlowTaste, rotation?: string,
-  previousArtists: readonly string[] = [], sound?: (key: string) => number) {
+  previousArtists: readonly string[] = [], sound?: ((key: string) => number) & { transition?: FlowAudioRead },
+  previous: readonly UnifiedTrack[] = []) {
   const seen = new Set<string>()
   const songs = [...hour, ...library].filter(track => {
     const key = sourceKey(track)
@@ -47,7 +49,8 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     return true
   })
   const head = new Set(hour)
-  const ranked: { song: Track; artist: string; score: number }[] = []
+  const transitions = new FlowTransitions(previous, sound?.transition)
+  const ranked: { song: Track; artist: string; score: number; mood: FlowMood }[] = []
   const copies = new FlowCopies<number>()
   songs.forEach((song, i) => {
     const artist = norm(song.artistName)
@@ -63,26 +66,30 @@ export function flowBase(hour: Track[], library: Track[], liked: ReadonlySet<num
     const other = copies.find(row)
     if (other != null) {
       ranked[other].score = Math.max(ranked[other].score, score)
-      if (song.source === 'local' && ranked[other].song.source !== 'local') ranked[other].song = song
+      if (song.source === 'local' && ranked[other].song.source !== 'local') {
+        ranked[other].song = song
+        ranked[other].mood = transitions.describe(row)
+      }
       return
     }
     copies.add(row, ranked.length)
-    ranked.push({ song, artist: feedback?.artistKey(song) ?? artist, score })
+    ranked.push({ song, artist: feedback?.artistKey(song) ?? artist, score, mood: transitions.describe(row) })
   })
   const counts = new Map<string, number>()
   const result: Track[] = []
   const artists = new ArtistWindow(previousArtists)
   while (ranked.length && result.length < 24) {
-    let best = -Infinity, bestTier = -1, index = 0
+    const choice = new FlowSlot<number>()
     for (let i = 0; i < ranked.length; i++) {
-      const { score, artist } = ranked[i]
+      const { score, artist, mood } = ranked[i]
       const tier = artists.priority(artist)
+      if (tier < choice.tier) continue
       const adjusted = score - (artist ? (counts.get(artist) ?? 0) * .32 : 0)
-      if (tier > bestTier || (tier === bestTier && adjusted > best)) {
-        best = adjusted; bestTier = tier; index = i
-      }
+      choice.consider(i, tier, adjusted, transitions.score(mood))
     }
-    const { song, artist } = ranked.splice(index, 1)[0]
+    const { song, artist, mood } = ranked.splice(choice.best ?? 0, 1)[0]
+    flowMetrics.choice(song, choice.impact(mood))
+    transitions.add(mood)
     result.push(song)
     artists.add(artist)
     counts.set(artist, (counts.get(artist) ?? 0) + 1)
@@ -116,7 +123,7 @@ function sameLength(a: number | null, b: number | null) {
 
 export function blendFlow(base: Track[], library: Track[], candidates: FlowCandidate[], liked: ReadonlySet<number>,
   spacing?: number, preceding = 0, feedback?: FlowTaste, starter?: StarterPlan, rotation?: string,
-  previousArtists: readonly string[] = [], previous: readonly UnifiedTrack[] = []) {
+  previousArtists: readonly string[] = [], previous: readonly UnifiedTrack[] = [], read?: FlowAudioRead) {
   const pure = spacing === 0
   if (pure) base = []
   else if (feedback?.blocked.size) base = base.filter(track => !feedback.isBlocked(track))
@@ -130,7 +137,12 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   const taste = new Map<string, number>()
   const inFlow = new Set(base.map(sourceKey))
   const baseCopies = new FlowCopies<boolean>()
-  for (const track of base) baseCopies.add(feedback?.rowFor(track) ?? flowVote(track), true)
+  const transitions = new FlowTransitions(previous, read, starter?.moods)
+  const baseMoods = base.map(track => {
+    const row = feedback?.rowFor(track) ?? flowVote(track)
+    baseCopies.add(row, true)
+    return transitions.describe(row)
+  })
   for (const track of [...base, ...library]) {
     const id = sourceKey(track)
     if (byId.has(id) || feedback?.isBlocked(track)) continue
@@ -159,7 +171,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   }
 
   type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string
-    seeds: string[]; discovery: boolean; repost: boolean; quality: number }
+    seeds: string[]; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
   const pool = new Map<string, Pick>()
   const groups = new Map<string, string>()
   const copies = new FlowCopies<string>()
@@ -227,7 +239,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       && (audio > .08 || branch > .05 || seed > .2 || tasteScore > .18 || genre > .12
         || item.seeds.some(id => feedback.channelVote(id) > .18))
     pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0],
-      seeds: item.seeds, discovery, repost, quality })
+      seeds: item.seeds, discovery, repost, quality, mood: transitions.describe(row) })
   })
 
   // Keep the relevance threshold and the best version of each recording
@@ -246,6 +258,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   for (let i = 0; i <= base.length || (pure && result.length < limit); i++) {
     if (i > 0 && !pure) {
       result.push(base[i - 1])
+      transitions.add(baseMoods[i - 1])
       trail.add(baseArtists[i - 1])
       discovery.afterRepost = possibleRepost(base[i - 1])
       gap--
@@ -258,7 +271,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     const upcoming = baseArtists.slice(i, i + ARTIST_GAP - 1)
     const slot = starter?.slots[result.length]
     const explore = discovery.due()
-    let best: Pick | undefined, top = -Infinity, bestTier = -1
+    const choice = new FlowSlot<Pick>()
     let deferred: string | undefined
     for (const pick of pool.values()) {
       if (spacing == null && used.has(pick.artist)) continue
@@ -273,19 +286,22 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       // artist spacing ahead of exploration and fall back for a sparse pool.
       const tier = artistTier * 4 + Number(!!channelMatch) + Number(novelty) * 2
         + (!consecutive && artistTier >= ARTIST_GAP ? 12 : 0)
-      if (tier < bestTier) continue
+      if (tier < choice.tier) continue
       const bonus = !direction ? 0 : slot === 'explore'
         ? direction.discovery * 2 + Math.min(0, direction.preference) : direction.preference * 1.6
       const score = pick.score + bonus - (used.has(pick.artist) ? 2 : 0) - discovery.repetition(pick.seeds)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
-      if (tier > bestTier || score > top) { top = score; best = pick; bestTier = tier }
+      choice.consider(pick, tier, score, transitions.score(pick.mood, baseMoods[i]))
     }
+    const best = choice.best
     if (!best) { if (pure) break; continue }
     // Let the next refill seek more artists before committing a long
     // same-artist tail. Always leave a playable batch for a small pool.
     if (pure && result.length >= ARTIST_GAP && trail.priority(best.artist) < ARTIST_GAP) break
     if (deferred && !best.repost) flowMetrics.mark('repostDeferred', deferred)
     pool.delete(best.key)
+    flowMetrics.choice(best.track, choice.impact(best.mood))
+    transitions.add(best.mood)
     if (starter && best.track.provenance) {
       best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt
     }

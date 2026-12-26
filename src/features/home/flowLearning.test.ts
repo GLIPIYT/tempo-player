@@ -103,6 +103,21 @@ describe('Listening memory in My flow', () => {
     expect(getFlowTaste().seedStrength(first)).toBeGreaterThan(0)
   })
 
+  it('learns less about an entire genre during rapid scrolling while retaining the track signal', () => {
+    const probe = song(25, 'Unrelated', 'rock')
+    const skips = [first, song(3, 'Other', 'rock'), song(4, 'Last', 'rock')]
+    const withGap = (gap: number) => skips.map((track, i) => play(track, now - 5000 - i * gap, 4))
+    learnFlowListening(withGap(6000))
+    const quick = getFlowTaste().contextScore(probe)
+    const vote = getFlowTaste().channelVote('local:1')
+    expect(quick).toBeLessThan(0)
+    expect(vote).toBeLessThan(0)
+    generation++
+    learnFlowListening(withGap(minute), undefined, generation)
+    expect(getFlowTaste().contextScore(probe)).toBeLessThan(quick)
+    expect(getFlowTaste().channelVote('local:1')).toBeCloseTo(vote)
+  })
+
   it('keeps one skip temporary even after several clicks in the same evening', () => {
     const recent = [play(first, now - 3 * minute, 5), play(first, now - minute, 4)]
     learnFlowListening(recent)

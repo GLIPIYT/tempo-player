@@ -54,6 +54,9 @@ const COUNTER_KEYS: &[&str] = &[
     "listensPositive",
     "skipsLearning",
     "listensNeutral",
+    "transitionPlayed",
+    "transitionChanged",
+    "transitionAudioPlayed",
 ];
 static LOG_WRITE: Mutex<()> = Mutex::new(());
 
