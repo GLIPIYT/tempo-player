@@ -60,9 +60,10 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
   // An explicit favourite followed by Next is still a favourite.
   const rated = new Set(actions.map(e => e.row.key))
   const timeline = [
-    ...actions.map(e => ({ ...e, until: e.at })),
+    ...actions.map(e => ({ ...e, until: e.at, quickSkip: false })),
     ...listens.slice(0, 32).filter(e => !rated.has(e.key))
-      .map(e => ({ ...e, value: e.value * (e.manual ? 3 : 2.4) })),
+      .map(e => ({ ...e, value: e.value * (e.manual ? 3 : 2.4),
+        quickSkip: !e.skim && e.value < 0 && e.until - e.at <= 12_000 })),
   ].sort((a, b) => b.until - a.until)
   const latest = timeline[0]?.until ?? 0
   const skimmed = new Set<FlowVote>()
@@ -76,9 +77,9 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
     const key = voteTraits(row).recording ?? row.group ?? row.key
     if (selection.has(key)) continue
     selection.add(key)
-    // Only inferred skips participate. Explicit reactions and longer plays
-    // end the run, including when the latest click was a dislike.
-    if ('revision' in item && !item.skim && item.value < 0 && item.until - item.at <= 12_000) {
+    // Explicit reactions end a run. Wheel gestures already have a lower
+    // weight, so they should not take a second discount here.
+    if (item.quickSkip) {
       streak.push(row)
       if (streak.length === 3) streak.forEach(entry => skimmed.add(entry))
       else if (streak.length > 3) skimmed.add(row)
