@@ -1,9 +1,7 @@
 export const ru: Record<string, string> = {
-  'When you return to this version or newer, your settings will be restored. New likes and playlists will stay.': 'При возврате на эту или более новую версию Tempo вернёт настройки и сохранит новые лайки и плейлисты.',
   'Backing up your profile before rollback…': 'Создаём резервную копию перед откатом…',
   'Could not create the backup. Rollback stopped.': 'Не удалось создать резервную копию. Откат остановлен.',
   'Roll back to': 'Откатиться на',
-  'Confirm rollback': 'Подтвердить откат',
   'Could not restore settings. Tempo will retry at the next launch.': 'Не удалось вернуть настройки. Tempo повторит попытку при следующем запуске.',
   'Library and settings restored from the rollback backup.': 'Библиотека и настройки восстановлены из резервной копии.',
   'Settings restored. Your library changes are still here.': 'Настройки восстановлены. Изменения в библиотеке сохранены.',
@@ -335,7 +333,7 @@ export const ru: Record<string, string> = {
   'Done': 'Готово',
   'Release notes': 'Описание версии',
   'Skip version': 'Пропустить версию',
-  'Before rollback, Tempo will save your settings and library.': 'Перед откатом Tempo сохранит настройки и библиотеку.',
+  'Before rollback, Tempo will back up your settings and library.': 'Перед откатом Tempo создаст резервную копию настроек и библиотеки.',
   'Major update': 'Огромное обновление',
   'Bug Fix': 'Bug Fix',
   'No saved tracks by this artist yet.': 'У этого исполнителя пока нет сохранённых треков.',

@@ -1,67 +1,21 @@
 import { memo, useEffect, useId, useRef } from 'react'
+import { waveLayers } from './releaseWaveShape'
 
-// Sample one closed period. Only SVG paths animate, outside React's render loop.
-const tau = Math.PI * 2
-function line(phase: number, layer: number, side: number) {
-  const count = 80
-  const samples = Array.from({ length: count + 1 }, (_, index) => {
-    const t = index / count
-    const x = t * 320
-    const bell = (center: number, width: number) => Math.exp(-(((t - center) / width) ** 2))
-    const amplitude = 1.8 + 34 * bell(.59 + Math.sin(phase) * .058, .166)
-      + 10 * bell(.31 + .04 * Math.cos(phase), .14) + 10 * bell(.83, .092)
-    const a = t * tau
-    const wave = .72 * Math.sin(7 * a - phase * 3 + layer)
-      + .26 * Math.sin(11 * a - phase * 2 - layer) + .11 * Math.sin(4 * a + phase)
-    const y = layer ? 48 + amplitude * wave * .78 :
-      48 + side * amplitude * (.23 + .86 * Math.abs(wave))
-    return [x, +y.toFixed(2)]
-  })
-  if (side < 0) samples.reverse()
-  return samples.map(([x, y], i) => {
-    if (!i) return (side < 0 ? 'L' : 'M') + x + ' ' + y
-    const [prevX, prevY] = samples[i - 1]
-    return 'Q' + prevX + ' ' + prevY + ' ' + (prevX + x) / 2 + ' ' + ((prevY + y) / 2).toFixed(2)
-  }).join('') + 'L' + samples.at(-1)!.join(' ')
-}
-
-// A small speed variation gives betas a livelier rhythm without pausing
-// or reversing the phase. The speed at both ends of the loop is identical.
-function phaseAt(step: number, beta: boolean) {
-  const phase = tau * step / 36
-  return beta ? phase + .11 * Math.sin(2 * phase) + .025 * Math.sin(4 * phase) : phase
-}
-
-// Reuse the two animations across selections instead of rebuilding thousands
-// of coordinates every time the user browses releases.
-const cache = new Map<string, { start: string; frames: string }[]>()
-function waveLayers(beta: boolean, animate: boolean) {
-  const key = !animate ? 'still' : beta ? 'beta' : 'regular'
-  const saved = cache.get(key)
-  if (saved) return saved
-  const layers = [0, 1.65, 3.35].map(layer => {
-    const make = (step: number) => {
-      const phase = phaseAt(step, beta)
-      return line(phase, layer, 1) + (layer ? '' : line(phase, layer, -1) + 'Z')
-    }
-    const frames = animate ? Array.from({ length: 37 }, (_, i) => make(i)) : [make(0)]
-    return { start: frames[0], frames: frames.join(';') }
-  })
-  cache.set(key, layers)
-  return layers
-}
-
-// Track the pointer on the heading because its labels partially overlap the
-// artwork. Only the focus and transform change, never the cached wave paths.
-function useWaveFocus(animate: boolean) {
+// Run custom geometry only during interaction. The idle SVG animation keeps
+// time underneath, so leaving the header doesn't restart it.
+function useWaveFocus(animate: boolean, beta: boolean) {
   const svg = useRef<SVGSVGElement>(null)
   const wave = useRef<SVGGElement>(null)
+  const responsive = useRef<SVGGElement>(null)
   const lens = useRef<SVGEllipseElement>(null)
   const glow = useRef<SVGGElement>(null)
   useEffect(() => {
     const canvas = svg.current, heading = canvas?.parentElement
     const base = wave.current, spot = lens.current, light = glow.current
-    if (!canvas || !heading || !base || !spot || !light) return
+    const active = responsive.current
+    if (!canvas || !heading || !base || !active || !spot || !light) return
+    const paths = active.querySelectorAll('path')
+    const layers = waveLayers(beta, animate)
     let x = 160, y = 48, strength = 0
     let goalX = x, goalY = y, goal = 0, last = 0, frame = 0
 
@@ -76,21 +30,27 @@ function useWaveFocus(animate: boolean) {
         (goal > 0 && (Math.abs(goalX - x) + Math.abs(goalY - y)) > .2)
       if (!settling && !goal) {
         light.setAttribute('display', 'none')
-        base.removeAttribute('transform')
+        active.setAttribute('display', 'none')
+        base.removeAttribute('display')
+        strength = 0
         last = 0
         return
       }
       spot.setAttribute('cx', String(x))
-      const pull = animate ? strength * (y - 48) * .14 : 0
       if (animate) {
-        const rise = 1 + .13 * strength
-        const tilt = strength * (x - 160) / 140
-        base.setAttribute('transform', 'translate(160 ' + (48 + pull) + ') rotate(' + tilt +
-          ') scale(1 ' + rise + ') translate(-160 -48)')
+        const time = canvas.getCurrentTime()
+        const focus = { x, y, strength }
+        paths.forEach((path, i) => {
+          path.setAttribute('d', layers[i].at(time, focus))
+        })
+        if (active.hasAttribute('display')) {
+          base.setAttribute('display', 'none')
+          active.removeAttribute('display')
+        }
       }
       light.setAttribute('display', 'inline')
       light.setAttribute('opacity', String(strength * .93))
-      if (settling) frame = requestAnimationFrame(draw)
+      if (settling || (animate && goal)) frame = requestAnimationFrame(draw)
       else last = 0
     }
     const schedule = () => { if (!frame) frame = requestAnimationFrame(draw) }
@@ -116,21 +76,32 @@ function useWaveFocus(animate: boolean) {
     window.addEventListener('blur', leave)
     return () => {
       cancelAnimationFrame(frame)
+      active.setAttribute('display', 'none')
+      base.removeAttribute('display')
+      light.setAttribute('display', 'none')
       heading.removeEventListener('pointermove', move)
       heading.removeEventListener('pointerleave', leave)
       heading.removeEventListener('pointercancel', leave)
       window.removeEventListener('blur', leave)
     }
-  }, [animate])
-  return { svg, wave, lens, glow }
+  }, [animate, beta])
+  return { svg, wave, responsive, lens, glow }
 }
 
 export default memo(function ReleaseWave({ beta }: { beta: boolean }) {
   const gradient = useId()
   const animate = typeof window !== 'undefined' && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-  const { svg, wave, lens, glow } = useWaveFocus(animate)
-  const layers = waveLayers(beta, animate)
+  const { svg, wave, responsive, lens, glow } = useWaveFocus(animate, beta)
+  const paths = waveLayers(beta, animate)
   const tint = 'url(#' + gradient + ')'
+  const renderPaths = (idle: boolean) => paths.map(({ start, frames, duration }, i) => (
+    <path key={i} d={start} stroke={tint}
+      strokeWidth={i ? 1.15 : 1.6} strokeLinejoin="round" opacity={i ? .66 : 1}
+      fill={i ? 'none' : tint} fillOpacity=".29">
+      {idle && animate && <animate attributeName="d" values={frames}
+        dur={duration + 's'} repeatCount="indefinite" />}
+    </path>
+  ))
   return <svg ref={svg} className="pulse" viewBox="0 0 320 96" aria-hidden="true">
     <defs>
       <linearGradient id={gradient} x1="0" x2="1" y1=".32" y2=".6">
@@ -145,13 +116,9 @@ export default memo(function ReleaseWave({ beta }: { beta: boolean }) {
         <ellipse ref={lens} cx="160" cy="48" rx="74" ry="76" fill={'url(#' + gradient + '-focus)'} />
       </mask>
     </defs>
-    <g ref={wave} id={gradient + '-wave'}>
-      {layers.map(({ start, frames }, i) => <path key={i} d={start} stroke={tint}
-        strokeWidth={i ? 1.15 : 1.6} strokeLinejoin="round" opacity={i ? .66 : 1}
-        fill={i ? 'none' : tint} fillOpacity=".29">
-        {animate && <animate attributeName="d" values={frames}
-          dur={beta ? (i ? '4.9s' : '4.1s') : (i ? '5.2s' : '4.4s')} repeatCount="indefinite" />}
-      </path>)}
+    <g id={gradient + '-wave'}>
+      <g ref={wave}>{renderPaths(true)}</g>
+      <g ref={responsive} display="none">{animate && renderPaths(false)}</g>
     </g>
     <g ref={glow} display="none" mask={'url(#' + gradient + '-mask)'}>
       <use href={'#' + gradient + '-wave'} />

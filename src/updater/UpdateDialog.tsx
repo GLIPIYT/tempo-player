@@ -31,7 +31,7 @@ interface Props {
   onDismiss: () => void
 }
 
-type Phase = 'offer' | 'confirm-rollback' | 'downloading' | 'installing' | 'failed'
+type Phase = 'offer' | 'downloading' | 'installing' | 'failed'
 
 const CONFETTI_COLORS = ['#ff6b6b', '#ffd166', '#06d6a0', '#48bfe3', '#c77dff']
 
@@ -112,10 +112,6 @@ function InstallActions({ release, currentVersion, onDismiss, lock }: {
 
   const begin = async () => {
     if (operationRunning.current || busy || !release.assetUrl || isCurrent || !currentVersion) return
-    if (rollback && phase === 'offer') {
-      setPhase('confirm-rollback')
-      return
-    }
     operationRunning.current = true
     lock(true)
     setError(null)
@@ -174,15 +170,6 @@ function InstallActions({ release, currentVersion, onDismiss, lock }: {
       <button className="release-button" onClick={onDismiss}>{t('Done')}</button>
     </footer>
   }
-  if (phase === 'confirm-rollback') {
-    return <footer className="confirm">
-      <div className="status" role="status"><ShieldCheck size={18} />
-        <span>{t('Before rollback, Tempo will save your settings and library.')} {t('When you return to this version or newer, your settings will be restored. New likes and playlists will stay.')}</span>
-      </div>
-      <button className="skip" onClick={() => setPhase('offer')}>{t('Cancel')}</button>
-      <button className="release-button primary" onClick={() => void begin()}>{t('Confirm rollback')}</button>
-    </footer>
-  }
   if (busy) {
     return <footer>
       {phase === 'downloading' ? <div className="download" role="status">
@@ -200,7 +187,9 @@ function InstallActions({ release, currentVersion, onDismiss, lock }: {
   }
   return <footer className={error ? 'with-error' : undefined}>
     {error && <div className="error" role="alert">{error}</div>}
-    {!rollback && <button className="skip" onClick={toggleSkip}>{t(skipped ? 'Undo skip' : 'Skip version')}</button>}
+    {rollback ? <div className="status backup-note"><ShieldCheck size={16} />
+      <span>{t('Before rollback, Tempo will back up your settings and library.')}</span>
+    </div> : <button className="skip" onClick={toggleSkip}>{t(skipped ? 'Undo skip' : 'Skip version')}</button>}
     {release.assetSize ? <span className="size">{formatBytes(release.assetSize)}</span> : null}
     <button className="release-button primary" onClick={() => void begin()}>
       {rollback ? <History size={16} /> : <Download size={16} />}

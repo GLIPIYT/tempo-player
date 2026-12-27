@@ -17,7 +17,6 @@ function loadPrefs() {
 }
 function DemoActions({ release, close }: { release: ReleaseInfo; close: () => void }) {
   const [progress, setProgress] = useState<number | null>(null)
-  const [confirm, setConfirm] = useState(false)
   const [skipped, setSkipped] = useState(false)
   const busy = progress !== null && progress < 100
   const difference = compareVersions(release.version, installed)
@@ -27,16 +26,10 @@ function DemoActions({ release, close }: { release: ReleaseInfo; close: () => vo
     return () => window.clearInterval(handle)
   }, [busy])
   return (
-    <footer className={confirm ? 'confirm' : undefined}>
+    <footer>
       {difference === 0 ? <><div className="status"><CircleCheck size={16} />Версия установлена</div>
         <button className="release-button" onClick={close}>Готово</button></>
-        : confirm ? <>
-          <div className="status" role="status"><ShieldCheck size={18} />
-            <span>Перед откатом Tempo сохранит настройки и библиотеку.</span>
-          </div>
-          <button className="skip" onClick={() => setConfirm(false)}>Отмена</button>
-          <button className="release-button primary" onClick={() => { setConfirm(false); setProgress(0) }}>Подтвердить откат</button>
-        </> : progress !== null ? <>
+        : progress !== null ? <>
           <div className="status" role="status">{busy ? 'Загрузка · ' + progress + '%' : 'Демонстрация завершена'}</div>
           {busy && <progress max={100} value={progress} />}
           <button className="release-button" onClick={() => setProgress(null)}>{busy ? 'Отмена' : 'Готово'}</button>
@@ -46,7 +39,12 @@ function DemoActions({ release, close }: { release: ReleaseInfo; close: () => vo
           </button>}
           {difference > 0
             ? <button className="release-button primary" onClick={() => setProgress(0)}><ArrowDownToLine size={16} />Скачать и установить</button>
-            : <button className="release-button primary" onClick={() => setConfirm(true)}><History size={16} />Откатиться на {release.version}</button>}
+            : <>
+              <div className="status backup-note"><ShieldCheck size={16} />
+                <span>{ru['Before rollback, Tempo will back up your settings and library.']}</span>
+              </div>
+              <button className="release-button primary" onClick={() => setProgress(0)}><History size={16} />Откатиться на {release.version}</button>
+            </>}
         </>}
     </footer>
   )

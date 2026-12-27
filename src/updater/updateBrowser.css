@@ -147,9 +147,8 @@
 .tempo-updates .skip { font-weight:550; font-size:13px; color:var(--muted) }
 .tempo-updates .release-button { flex:none; min-height:36px; padding:0 16px; border:1px solid var(--rule); border-radius:10px; font-weight:620; font-size:13px }
 .tempo-updates footer .release-button { margin-left:auto }
-.tempo-updates footer.confirm .status { line-height:1.35; margin-right:auto }
-.tempo-updates footer.confirm .release-button { flex:none; margin:0 }
-.tempo-updates footer.confirm { min-height:68px; padding-block:12px }
+.tempo-updates .backup-note { flex:1; line-height:1.4; padding-block:8px }
+.tempo-updates .backup-note + .size { white-space:nowrap }
 .tempo-updates .release-button.primary { background:var(--hot); color:var(--action-ink); box-shadow:0 3px 15px -6px var(--stroke) }
 .tempo-updates .release-button.primary:hover { background:color-mix(in srgb,var(--hot),var(--ink) 15%) }
 .tempo-updates progress { accent-color:var(--hot); flex:1; min-width:24px; height:6px }
@@ -164,8 +163,8 @@
   .tempo-updates .notes-bar, .tempo-updates footer { padding-inline:18px }
   .tempo-updates article { padding-inline:18px 8px }
   .tempo-updates .pulse { width:39% }
-  .tempo-updates footer.confirm { flex-wrap:wrap; justify-content:flex-end }
-  .tempo-updates footer.confirm .status { flex-basis:100% }
+  .tempo-updates footer:has(.backup-note) { flex-wrap:wrap; padding-block:10px }
+  .tempo-updates footer .backup-note { flex-basis:100%; padding:0 }
   .tempo-updates .version .update-release-kind { font-size:9px; padding:2px 4px }
 }
 @media (max-width:680px) {

@@ -37,6 +37,7 @@ it('marks beta versions while keeping Latest on the stable release', () => {
   expect(beta).not.toContain('>Latest</span>')
   expect(stable).toContain('>Latest</span>')
   expect(markup).toContain('Download and install')
+  expect(markup).not.toContain('back up your settings')
 })
 
 it('keeps rollback separate from install and skip', () => {
@@ -44,6 +45,8 @@ it('keeps rollback separate from install and skip', () => {
     <UpdateDialog releases={[release('1.6.3')]} initialVersion="1.6.3" currentVersion="1.7.0-beta2" onDismiss={() => {}} />,
   )
   expect(markup).toContain('Roll back to 1.6.3')
+  expect(markup).toContain('Before rollback, Tempo will back up your settings and library.')
+  expect(markup).not.toContain('Confirm rollback')
   expect(markup).not.toContain('Skip version')
   expect(markup).not.toContain('Download and install')
   expect(markup).toContain('data-kind="minor"')
