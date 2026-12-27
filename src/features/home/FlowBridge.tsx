@@ -18,6 +18,7 @@ import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 import { spreadShuffledArtists } from './flowArtists'
 import { useAdaptiveFlow } from './useAdaptiveFlow'
+import { eligibleForFlow } from './flowEligibility'
 
 async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean, refresh: boolean,
   languageMode: FlowLanguageMode) {
@@ -60,12 +61,19 @@ export default function FlowBridge() {
     [inFlow, feedback, languageMode])
   const appliedLanguage = useRef<string | null>(null)
   const checkedLegacy = useRef(false)
-  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; interval: number; language?: string
+  const pending = useRef<{ queue: UnifiedTrack[]; mode: number; shuffle: boolean; interval: number; recovery: number; language?: string
     work: ReturnType<typeof nextBatch> } | null>(null)
   const [retry, setRetry] = useState(0)
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
   const current = queue[index]
+  const recovery = inFlow ? feedback.recovery() : 0
+  const lastRecovery = useRef(0)
+  useEffect(() => {
+    if (recovery === 2 && lastRecovery.current !== 2) flowMetrics.count('recoveryStarted')
+    if (recovery === 1 && lastRecovery.current === 2) flowMetrics.count('recoveryEased')
+    lastRecovery.current = recovery
+  }, [recovery])
   const adaptRefill = useAdaptiveFlow(queue, index, feedback, mode)
   useFlowCacheRetention(temporaryFlowCache, current?.source === 'soundcloud' ? current.sourceId : null)
   const originals = useFlowOriginals()
@@ -119,16 +127,15 @@ export default function FlowBridge() {
     if (index < 0 || !queue.some(entry => entry.homeMixKey === 'mix')) return
     // A parked queue can be restored long after a vote. Prune only generated
     // entries, never a song the listener explicitly queued or a playlist.
-    if (feedback.blocked.size) {
-      let pruned = false
-      for (let i = queue.length - 1; i >= 0; i--) {
-        const entry = queue[i]
-        if (entry.homeMixKey !== 'mix' || !entry.flowEntry || !feedback.isBlocked(entry)) continue
-        playerController.removeFromQueue(i, entry.flowEntry)
-        pruned = true
-      }
-      if (pruned) return
+    let pruned = false
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const entry = queue[i]
+      if (entry.homeMixKey !== 'mix' || !entry.flowEntry) continue
+      if (i > index ? eligibleForFlow(entry, feedback) : !feedback.isBlocked(entry)) continue
+      playerController.removeFromQueue(i, entry.flowEntry)
+      pruned = true
     }
+    if (pruned) return
     const upcoming = queue.slice(index + 1).filter(entry => entry.homeMixKey === 'mix')
     // Re-evaluate only the generated tail when a preference changes. Keep
     // the current song intact and do not refill endlessly on offline fallback.
@@ -169,7 +176,7 @@ export default function FlowBridge() {
     const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= FLOW_RESERVE
       && upcoming.every(entry => !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
     const refresh = changed || enrich || legacy
-    if (!refresh && upcoming.length >= (adaptRefill ? 8 : FLOW_RESERVE)) return
+    if (!refresh && upcoming.length >= (adaptRefill || recovery ? 8 : FLOW_RESERVE)) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {
@@ -186,14 +193,14 @@ export default function FlowBridge() {
       // Reuse the request unless feedback changed the discovery cadence.
       const active = pending.current
       const reuse = !refresh && active && active.queue === queue && active.mode === mode && active.shuffle === shuffle
-        && active.interval === feedback.discoveryInterval && active.language === language?.signature
+        && active.interval === feedback.discoveryInterval && active.language === language?.signature && active.recovery === recovery
       const work = reuse ? active.work : nextBatch(previous, mode, shuffle, legacy, refresh, languageMode)
       if (!refresh && !reuse) {
-        pending.current = { queue, mode, shuffle, interval: feedback.discoveryInterval, language: language?.signature, work }
+        pending.current = { queue, mode, shuffle, interval: feedback.discoveryInterval, recovery, language: language?.signature, work }
         const clear = () => { if (pending.current?.work === work) pending.current = null }
         void work.then(clear, clear)
       }
-      const batch = (await work)?.filter(entry => !feedback.isBlocked(entry))
+      const batch = (await work)?.filter(entry => eligibleForFlow(entry, feedback))
       if (!stillCurrent()) return
       if (legacy) {
         checkedLegacy.current = true
@@ -214,6 +221,6 @@ export default function FlowBridge() {
       void refill().catch(() => { if (stillCurrent()) later() })
     }, refresh || upcoming.length < 4 || pending.current ? 0 : 100)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current, language, languageMode, adaptRefill])
+  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current, language, languageMode, adaptRefill, recovery])
   return null
 }

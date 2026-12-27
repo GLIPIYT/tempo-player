@@ -29,6 +29,26 @@ const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
 })
 
 describe('Local My flow metrics', () => {
+  it('deduplicates rejected recordings and attributes a confirmed recovery outcome to the actual control', () => {
+    const stats = createFlowMetrics(() => {})
+    stats.filtered('kids', 'soundcloud:123')
+    stats.filtered('kids', 'soundcloud:123')
+    stats.filtered('weak', 'soundcloud:456')
+    stats.stage(pick, stats.choice({} as Track, { recovery: true }))
+    stats.adapted(pick.flowEntry!)
+    stats.observe(pick, true)
+    stats.observe(pick, true)
+    stats.navigate(pick, 'skipHome')
+    const event = { id: 'moved', finished: true, startReason: 'queue', endReason: 'select',
+      durationSec: 180, elapsedSec: 5, coveredSec: 5,
+      track: { sourceId: pick.sourceId, traits: { flowEntry: pick.flowEntry } } } as ListeningEvent
+    stats.listen(event)
+    stats.listen(event)
+    expect(stats.snapshot()).toMatchObject({ filteredKids: 1, filteredWeak: 1, recoveryQueued: 1, recoveryPlayed: 1,
+      recoverySkipped: 1, skipHome: 1, skipOther: 0, adaptAuto: 1, adaptAutoSkipped: 1 })
+    expect(JSON.stringify(stats.snapshot())).not.toContain('soundcloud:')
+  })
+
   it('distinguishes confirmed moves, changed winners and actual first outcomes per slot', () => {
     const stats = createFlowMetrics(() => {})
     stats.stage(pick, stats.choice({} as Track, { memory: .12, memoryChanged: true }))

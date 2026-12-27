@@ -3,6 +3,9 @@ import type { ScTrack, Track, UnifiedTrack } from '../../types/models'
 import { normalizeRecordingText } from '../recommendations/identity'
 import { buildFlowTime, type FlowTimeEvent } from './flowTime'
 import type { FlowContext } from './flowContext'
+import { flowContentReason, isKidsMusic, type FlowContentReason } from './flowContent'
+import type { buildSeedMemory } from './flowSeedMemory'
+import type { RecoveryLevel } from './flowRecovery'
 
 // Only these fields are needed from a liked library row. Never retain artwork,
 // paths, audio or the player's queue in the taste profile.
@@ -45,7 +48,7 @@ export function flowVote(track: FlowInput): FlowVote {
   }
   const unified = 'sourceId' in track
   return {
-    key, title: track.title, artist: unified ? track.artists.join(', ') : track.artistName ?? '',
+    key, title: track.title, artist: unified ? track.artists?.join(', ') ?? '' : track.artistName ?? '',
     genre: unified ? track.traits?.genre ?? null : track.genre, seconds: track.durationSec,
     group: track.provenance?.recordingGroup, seedIds: track.provenance?.seedIds?.slice(0, 2),
     tags: unified ? flowTags(track.traits?.tags) : undefined, bpm: unified ? track.traits?.bpm ?? undefined : undefined,
@@ -153,7 +156,7 @@ const affinity = (map: Counts, key: string, prior: number) => {
 export type ListeningVote = { row: FlowVote; value: number }
 export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = [],
   artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = [], context?: FlowContext,
-  seedMemory: (seeds: readonly string[]) => number = () => 0) {
+  seedMemory: ReturnType<typeof buildSeedMemory> = () => 0, recovery: () => RecoveryLevel = () => 0) {
   const time = buildFlowTime(timeEvents)
   const preferred = new Set(artistLikes.map(artist => flowArtistName(artist.name)).filter(Boolean))
   const accounts = new Set(artistLikes.flatMap(artist => artist.scId ? [artist.scId] : []))
@@ -176,6 +179,17 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   const cache = new WeakMap<FlowInput, Traits>()
   const scores = new WeakMap<FlowInput, number>()
   const timeRows = new WeakMap<FlowInput, FlowVote>()
+  const content = new WeakMap<FlowInput, FlowContentReason | null>()
+  const kidsListens = new Set<string>()
+  let kidsLiked = false
+  function contentReason(track: FlowInput) {
+    let reason = content.get(track)
+    if (reason === undefined) {
+      reason = flowContentReason(timeRow(track), kidsLiked || kidsListens.size >= 2) ?? null
+      content.set(track, reason)
+    }
+    return reason
+  }
   function timeRow(track: FlowInput) {
     let row = timeRows.get(track)
     if (!row) { row = flowVote(track); timeRows.set(track, row) }
@@ -224,6 +238,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     if (match(info.recording, row.seconds)) continue
     liked.add(row.key)
     const weight = likeWeight(row.key)
+    if (weight >= .5 && !kidsLiked && isKidsMusic(row)) kidsLiked = true
     likeMass += weight
     if (languageVotes.length < 512) languageVotes.push({ row, value: weight })
     learn(info, weight)
@@ -242,6 +257,9 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
     learn(info, value)
     creditSeeds(row, value)
     engagement.set(row.key, value)
+    if (value > 0 && !kidsLiked && kidsListens.size < 2 && isKidsMusic(row)) {
+      kidsListens.add(row.group || info.recording || row.key)
+    }
   }
   function blockingKey(track: FlowInput, group?: string) {
     if (!blocked.size) return undefined
@@ -310,7 +328,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
     liked, likeWeight, likeMass, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
-    sessionImpact, seedMemory, languageVotes, discoveryInterval: context?.discoveryInterval ?? 6 }
+    sessionImpact, seedMemory, recovery, contentReason, languageVotes, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

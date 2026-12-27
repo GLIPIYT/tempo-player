@@ -5,6 +5,7 @@ import { useT } from '../../i18n'
 import { fmtTime } from '../../utils/format'
 import Cover from '../common/Cover'
 import { fromQueue } from '../../features/home/mixOrder'
+import { flowMetrics } from '../../features/home/flowMetrics'
 import { trackToUnified } from '../../utils/unified'
 import TrackContextMenu, { type TrackContextRequest } from '../common/TrackContextMenu'
 import { useQueueWorkspace } from '../../player/queueWorkspace'
@@ -38,6 +39,10 @@ export default memo(function QueuePanel({
   const [offset, setOffset] = useState(0)
   const [capacity, setCapacity] = useState(24)
   const [context, setContext] = useState<TrackContextRequest | null>(null)
+  const playAt = (index: number) => {
+    flowMetrics.navigate(queue[queueIndex], 'skipQueue')
+    p.playQueueIndex(index)
+  }
   const flowContext = (event: React.MouseEvent, index: number) => {
     const entry = queue[index]
     if (entry?.homeMixKey !== 'mix') return
@@ -45,7 +50,7 @@ export default memo(function QueuePanel({
     event.stopPropagation()
     const track = fromQueue(entry)
     setContext({ x: event.clientX, y: event.clientY, track, tracks: [track], index: 0,
-      playback: { track: trackToUnified(track), fromFlow: true, playNow: () => p.playQueueIndex(index) } })
+      playback: { track: trackToUnified(track), fromFlow: true, playNow: () => playAt(index) } })
   }
   const hasRows = queue.length > 0
 
@@ -181,7 +186,7 @@ export default memo(function QueuePanel({
                 setDragFrom(null)
                 setDragOver(null)
               }}
-              onClick={now ? undefined : () => p.playQueueIndex(index)}
+              onClick={now ? undefined : () => playAt(index)}
             >
               <span className="qrow-num">{index + 1}</span>
               <Cover

@@ -7,6 +7,7 @@ import { DAY } from '../recommendations/listeningSignals'
 import { adjustedLikes, collectLikePlay, type LikePlay } from '../recommendations/likeSignals'
 import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
 import { flowContext } from './flowContext'
+import { flowRecovery } from './flowRecovery'
 import { buildSeedMemory } from './flowSeedMemory'
 import { PlaylistLinks } from './flowConnections'
 import { flowCatalogTags } from './flowCatalog'
@@ -67,10 +68,10 @@ let playlists = new PlaylistLinks()
 export function prepareFlowPlaylists(groups: RecommendationContext['flowPlaylists']) {
   return playlists.updated(groups ?? [])
 }
-const reactions = new Map<string, { row: FlowVote; at: number; value: number }>()
-function reactTo(row: FlowVote, value: number) {
+const reactions = new Map<string, { row: FlowVote; at: number; value: number; flow: boolean }>()
+function reactTo(row: FlowVote, value: number, flow = false) {
   reactions.delete(row.key)
-  if (value) reactions.set(row.key, { row, at: Date.now(), value })
+  if (value) reactions.set(row.key, { row, at: Date.now(), value, flow })
   while (reactions.size > 8) reactions.delete(reactions.keys().next().value!)
 }
 // The native queue trims its played prefix to 24 entries. Remember recent
@@ -143,7 +144,8 @@ function publish() {
   const { votes, timed } = summarizeListens(recent.filter(item => item.value !== 0), now)
   taste = buildFlowTaste(likes.values(), dislikes, votes, artistLikes, timed,
     flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes, adjustments),
-    buildSeedMemory(recent, now))
+    buildSeedMemory(recent, now, likes.values()),
+    flowRecovery(recent, reactions.values(), new Set(Array.from(likes.values(), row => row.key)), now))
   flowMetrics.cadence(taste.discoveryInterval)
   flowMetrics.likeFeedback(adjustments)
   for (const listener of listeners) listener()
@@ -264,7 +266,7 @@ export function dislikeFlowTrack(track: FlowInput) {
   if (exposure === 'new' || (exposure === 'legacy' && !taste.knownArtist(taste.artistKey(track)))) {
     row.discoveryAt = Date.now()
   }
-  reactTo(row, -1.2)
+  reactTo(row, -1.2, !!exposure || ('flowEntry' in track && !!track.flowEntry))
   save([row, ...dislikes])
   if (row.discoveryAt) flowMetrics.count('discoveryDislikes')
   return row.key
@@ -314,7 +316,7 @@ export function updateFlowLike(id: number, liked: boolean, source: FlowInput | u
     likes.set(id, row)
   } else likes.delete(id)
   if (!row) { publish(); return }
-  reactTo(row, liked ? 1.2 : 0)
+  reactTo(row, liked ? 1.2 : 0, !!row.seedIds?.length || recentStreams.has(row.key))
   const blockedKey = liked && source ? taste.blockingKey(source) : undefined
   const next = blockedKey ? dislikes.filter(item => item.key !== blockedKey) : dislikes
   if (liked && row.key.startsWith('soundcloud:') && (row.genre || row.aliases?.length || row.seedIds?.length || row.tags?.length || row.bpm)) {

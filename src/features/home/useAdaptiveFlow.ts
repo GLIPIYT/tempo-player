@@ -47,7 +47,15 @@ export function useAdaptiveFlow(queue: UnifiedTrack[], index: number, taste: Flo
         pending.current = undefined
       } else if (a !== proposed.first || b !== proposed.second || index >= proposed.left) pending.current = undefined
     }
-    if (!pair || !ready || handled.current === pair || Date.now() - pair.end > 30_000) return
+    if (!pair || handled.current === pair || Date.now() - pair.end > 30_000) return
+    if (!ready) {
+      const skipped = queue.findIndex(track => track.flowEntry === pair.skipped)
+      if (skipped >= 0 && index > skipped + 1) {
+        handled.current = pair
+        flowMetrics.count('adaptMovedOn')
+      }
+      return
+    }
     if (needMore) return
     const snapshot = playerController.getSnapshot()
     if (snapshot.queue !== queue || snapshot.queueIndex !== index

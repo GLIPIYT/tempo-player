@@ -7,6 +7,7 @@ import { scTrackToUnified } from '../../providers/soundcloudProvider'
 import { chooseOriginal, flowCredit, flowOwnerKeys, originalConfidence, soundCloudSongLink } from './flowCredits'
 import { beforeCatalog, withCatalog } from './flowCatalog'
 import { flowMetrics } from './flowMetrics'
+import { eligibleForFlow } from './flowEligibility'
 import { directStream } from './flowPlaylistCache'
 import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
@@ -143,7 +144,7 @@ export function originalTail(queue: UnifiedTrack[], index: number, feedback: Flo
     if (!item.flowPick || item.source !== 'soundcloud' || item.dbId != null) return [item]
     const match = originalFor(item.sourceId)
     if (!match) return [item]
-    if (feedback.isBlocked(match) || ids.has(match.id) || recent(match)) {
+    if (!eligibleForFlow(withCatalog(match), feedback) || ids.has(match.id) || recent(match)) {
       changed = true
       return []
     }
@@ -173,7 +174,7 @@ export function originalPreview(tracks: Track[], taste: FlowTaste, recent?: (tra
     if (track.source !== 'soundcloud' || track.id >= 0) return [track]
     const original = originalFor(track.externalId)
     if (!original) return [track]
-    if (ids.has(original.id) || taste.isBlocked(original) || recent?.(original)) return []
+    if (ids.has(original.id) || !eligibleForFlow(withCatalog(original), taste) || recent?.(original)) return []
     if (!directStream(original)) return [track]
     ids.add(original.id)
     rememberSoundCloudTrack(original)

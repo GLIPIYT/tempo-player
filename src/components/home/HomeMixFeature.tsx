@@ -13,6 +13,7 @@ import type { HourMix } from '../../utils/hourMixes'
 import { playerController } from '../../player/controller'
 import { usePlayerField } from '../../player/usePlayer'
 import { playHomeMix, selectMixTrack } from '../../features/home/mixPlayback'
+import { flowMetrics } from '../../features/home/flowMetrics'
 import Cover from '../common/Cover'
 import { dislikeInFlow } from '../common/dislikeInFlow'
 import { useLikes } from '../../hooks/useLikes'
@@ -198,6 +199,7 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     } else if (view.index + 1 < view.tracks.length) {
       const { wheel } = pendingNext.current
       pendingNext.current = null
+      flowMetrics.navigate(current, wheel ? 'skipCover' : 'skipHome')
       selectMixTrack(mix, view.tracks, view.index + 1, wheel)
     }
   }, [current, endless, mix, view])
@@ -218,7 +220,10 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
     }
     const index = wrapped(cursor, view.tracks.length)
     if (view.active && index === view.index) void playerController.toggle()
-    else selectMixTrack(mix, view.tracks, index, wheel)
+    else {
+      if (endless) flowMetrics.navigate(current, wheel ? 'skipCover' : 'skipHome')
+      selectMixTrack(mix, view.tracks, index, wheel)
+    }
   }
   const context = (event: MouseEvent, index: number) => onTrackMenu(event, view.tracks[index], view.tracks, index, mix)
 

@@ -13,6 +13,7 @@ export interface FlowListen extends FlowTimeEvent {
   until: number
   manual: boolean
   skim?: boolean
+  inFlow?: boolean
   exposure?: ReturnType<typeof artistExposure>
   playlist?: number
 }
@@ -35,6 +36,7 @@ export function collectListen(history: Map<string, FlowListen>, event: Listening
     until: Math.min(now, event.endedAt ?? at + event.elapsedSec * 1000),
     manual: event.startReason === 'manual', playlist: event.playlistId,
     skim: value < 0 && wheelSkim(event),
+    inFlow: !!track.traits?.flowEntry,
     exposure: artistExposure(track.provenance?.recommendationId),
   })
   return true

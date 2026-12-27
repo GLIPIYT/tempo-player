@@ -6,6 +6,7 @@ import type { FlowCandidate } from './flowRanking'
 import type { FlowTaste } from './flowTaste'
 import { flowVariation as jitter } from './flowVariation'
 import { artistShortlist } from './flowArtists'
+import { eligibleForFlow } from './flowEligibility'
 import type { FlowLanguage } from './flowLanguage'
 
 type Sets = ReturnType<typeof cachedFlowSets>
@@ -135,7 +136,7 @@ export async function starterFlow(feedback: FlowTaste, locale: string | null, ca
     }).sort((a, b) => b.priority - a.priority)
     let accepted = 0
     for (const { track, random } of artistShortlist(shuffled, item => feedback.artistKey(item.track), shuffled.length)) {
-      if (references.has(track.id) || feedback.isBlocked(track)) continue
+      if (references.has(track.id) || !eligibleForFlow(track, feedback)) continue
       const direction = { channel: id, preference, discovery }
       references.set(track.id, direction)
       const interest = feedback.seedStrength(track)

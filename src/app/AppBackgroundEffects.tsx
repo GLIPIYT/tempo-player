@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { onLibraryChanged, onScanProgress } from '../api/events'
 import { playerController } from '../player/controller'
 import { composePlayerApi } from '../player/usePlayer'
+import { flowMetrics } from '../features/home/flowMetrics'
 import { bumpLibraryVersion } from '../utils/libraryVersion'
 import { likesStore } from '../utils/likesStore'
 
@@ -32,6 +33,7 @@ function Shortcuts() {
       } else if (noModifiers && e.code === 'ArrowRight') {
         if (e.repeat) return
         e.preventDefault()
+        flowMetrics.navigate(player.currentTrack, 'skipShortcut')
         player.next()
       } else if (noModifiers && e.code === 'ArrowLeft') {
         if (e.repeat) return

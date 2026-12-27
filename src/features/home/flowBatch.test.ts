@@ -6,6 +6,7 @@ import { getFlowTaste, recentFlowStreams, rememberFlowPass, resetFlowListening, 
 import type { ListeningEvent } from '../recommendations/types'
 import { flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary } from './flowBatch'
 import { recommendationService } from '../recommendations/service'
+import { buildFlowTaste, flowVote } from './flowTaste'
 import * as starter from './flowStarter'
 
 const sets = vi.hoisted(() => new Map<string, { tracks: ScTrack[] }>())
@@ -33,6 +34,22 @@ const data = { total: 2, mixLibrary: tracks, played: [], topTracks: [], likedTra
 
 describe('Flow rotation', () => {
   beforeEach(() => { vi.restoreAllMocks(); resetFlowListening(); sets.clear() })
+
+  it('tries curated sources instead of lowering the floor when a large streaming pool is weak', async () => {
+    const taste = buildFlowTaste([flowVote(stream(99))], [])
+    const weak = Array.from({ length: 14 }, (_, i) => ({
+      track: stream(i + 100), group: 'sc:' + (i + 100), affinity: .1, seeds: [], origins: [], alternates: [],
+    }))
+    vi.spyOn(recommendationService, 'getFlowCandidates').mockReturnValueOnce(weak)
+    const fallback = vi.spyOn(starter, 'starterFlow').mockResolvedValueOnce({
+      candidates: [{ track: stream(500), group: 'sc:500', affinity: 1.5, seeds: [], origins: ['set:ru'] }],
+      seedIds: [], pending: Promise.resolve([]), extras: () => [],
+      plan: { position: 0, previousArtist: '', picks: new Map(), moods: new Map(), slots: ['playlist'] },
+    })
+    const result = await makeFlowBatch(data, libraryPool(data, [], taste, [], 'all'), [], 0)
+    expect(fallback).toHaveBeenCalledOnce()
+    expect(result.map(track => track.externalId)).toEqual(['500'])
+  })
 
   it('keeps the initial wheel intact and only commits a short refill as taste changes', () => {
     const planned = Array.from({ length: 30 }, (_, i) => song(i + 1))

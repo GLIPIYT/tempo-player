@@ -10,6 +10,7 @@ import { playingMix, shuffleMix } from './mixOrder'
 import { QueueController } from '../../player/queue'
 import { mixTracksToUnified } from '../../utils/unified'
 import { FlowTransitions, trackMood } from './flowTransitions'
+import { buildSeedMemory } from './flowSeedMemory'
 
 function song(id: number, patch: Partial<Track> = {}): Track {
   return {
@@ -28,6 +29,49 @@ const songs = Array.from({ length: 24 }, (_, i) => song(i + 1, { playCount: 14 }
 const likes = new Set<number>()
 
 describe('My flow', () => {
+  it('keeps content checks even for the last local song or a strongly endorsed remote result', () => {
+    const episode = pick(10, { origins: ['a', 'b'], affinity: 2 })
+    Object.assign(episode.track, { title: 'Podlodka #3 - IoC, DI и DIP', artist: 'Podlodka Podcast', durationMs: 7214000 })
+    const kids = pick(11, { origins: ['a', 'b'], affinity: 2 })
+    Object.assign(kids.track, { artist: 'Малышарики', genre: "Children's Music", durationMs: 57000 })
+    const taste = buildFlowTaste([], [])
+    expect(blendFlow([], [], [episode, kids], likes, 0, 0, taste)).toEqual([])
+    expect(flowBase([song(1, { genre: 'Подкасты' })], [], likes, taste)).toEqual([])
+    expect(taste.isBlocked(kids.track)).toBe(false)
+    const interested = buildFlowTaste([flowVote(kids.track)], [])
+    expect(blendFlow([], [], [episode, kids], likes, 0, 0, interested).map(t => t.externalId)).toEqual(['11'])
+  })
+
+  it('keeps the relevance floor with a personalized SC-only queue and still bootstraps a new listener', () => {
+    const taste = buildFlowTaste([flowVote(pick(123).track)], [])
+    const weak = pick(44, { affinity: .3 })
+    expect(blendFlow([], [], [weak], likes, 0, 0, taste)).toEqual([])
+    expect(blendFlow([song(1)], [], [weak], likes, 1, 0, taste)).toEqual([song(1)])
+    const start = pick(45, { affinity: 1.25, seeds: [], origins: ['set:ru'] })
+    expect(blendFlow([], [], [start], likes, 0, 0, buildFlowTaste([], []))[0].externalId).toBe('45')
+  })
+
+  it('attenuates an unrelated single parent even when its branch score is high', () => {
+    const parent = { ...flowVote(pick(1).track), genre: 'metal' }
+    const memory = buildSeedMemory([], Date.now(), [parent])
+    const taste = buildFlowTaste([parent], [], [], [], [], undefined, memory)
+    const distant = pick(2, { affinity: 2, seeds: [parent.key] })
+    const close = pick(3, { affinity: 1.3, seeds: [parent.key] })
+    distant.track.genre = 'ambient'
+    close.track.genre = 'metal'
+    expect(blendFlow([], [], [distant, close], likes, 0, 0, taste).map(t => t.externalId)).toEqual(['3'])
+  })
+
+  it('promotes supported artists during a skip streak without defeating spacing or forcing a repeat', () => {
+    const old = pick(101, { affinity: 1, reserve: true })
+    const fresh = pick(102, { affinity: 2, origins: ['a', 'b'] })
+    const taste = buildFlowTaste([flowVote(old.track)], [], [], [], [], undefined, undefined, () => 2)
+    const next = (artists: string[]) => blendFlow([], [], [fresh, old], likes, 0, 0, taste, undefined, undefined, artists)[0]
+    expect(next([]).externalId).toBe('101')
+    expect(next(['band101']).externalId).toBe('102')
+    expect(blendFlow([], [], [fresh], likes, 0, 0, taste)).toHaveLength(1)
+  })
+
   it('keeps the opener, eases toward the next style and preserves every eligible local song', () => {
     const tracks = [song(1, { genre: 'Ambient' }), song(2, { genre: 'Hardstyle' }), song(3, { genre: 'Chill' })]
     expect(flowBase([], tracks, likes).map(t => t.id)).toEqual([1, 3, 2])
@@ -250,6 +294,7 @@ describe('My flow', () => {
     const reserve = (interval: number) => familiarReserve(features, { ...taste, discoveryInterval: interval },
       [pick(500)], key => key, track => !['501', '502'].includes(track.id))
     expect(reserve(6)).toEqual([])
+    expect(familiarReserve(features, { ...taste, recovery: () => 2 }, [], key => key, () => true).length).toBeGreaterThan(0)
     expect(reserve(9).map(item => item.track.id)).toEqual(['505', '506', '508'])
     const queued = blendFlow([], [], reserve(9), likes, 0, 0, taste)
     expect(queued[0].provenance?.recommendationId).toMatch(/:reserve:known$/)

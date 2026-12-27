@@ -2,6 +2,7 @@ import { api } from '../../api/client'
 import { learnFlowListening, prepareFlowPlaylists, resetFlowListening } from '../home/flowFeedback'
 import { artistShortlist } from '../home/flowArtists'
 import { familiarReserve } from './flowReserve'
+import { eligibleForFlow } from '../home/flowEligibility'
 import { flowMetrics } from '../home/flowMetrics'
 import { skipStreaks } from './listeningSignals'
 import { savedLikeTimes } from './likeSignals'
@@ -1606,7 +1607,7 @@ class RecommendationService {
       const key = keyOf(track)
       return !seen.has(key) && playable(track) && !recent.has(group) && !this.isReserved(group)
         && this.skipCooldownUntil(group) <= now && this.skipCooldownUntil(key) <= now && !this.radioSeen.has(group)
-        && !alreadyPlayed?.(track, group) && !feedback?.isBlocked(track, group)
+        && !alreadyPlayed?.(track, group) && eligibleForFlow(track, feedback, group)
     }
     const pool = [...this.published, ...this.candidates, ...this.discoveryPool].filter(item => {
       const key = keyOf(item.track)
@@ -1625,7 +1626,7 @@ class RecommendationService {
     }).filter(item => item.seeds.length).sort((a, b) => Number(b.origins.length > 1) - Number(a.origins.length > 1)
       || (b.affinity + (feedback?.score(b.track) ?? 0)) - (a.affinity + (feedback?.score(a.track) ?? 0)))
     const picks = artistShortlist(ranked, item => feedback?.artistKey(item.track) ?? item.track.artist, 144, 2)
-    if (!feedback || feedback.discoveryInterval <= 6) return picks
+    if (!feedback || (feedback.discoveryInterval <= 6 && !feedback.recovery())) return picks
     return [...picks, ...familiarReserve(this.features.values(), feedback, ranked, this.flowRecordingGroup, available)]
   }
 

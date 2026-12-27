@@ -78,6 +78,13 @@ for (const path of paths) {
   if (rows.some(row => 'transitionPlayed' in row)) {
     console.log(`Переходы · играло после подбора по настроению ${sum('transitionPlayed')}, из них с аудиоанализом ${sum('transitionAudioPlayed')}. Подбор изменил выбор трека ${sum('transitionChanged')} раз`)
   }
+  if (rows.some(row => 'filteredSpeech' in row)) {
+    console.log(`Отсев по записям · речь ${sum('filteredSpeech')}, детские ${sum('filteredKids')}, длинные и сборники ${sum('filteredLong')}, короткие ${sum('filteredShort')}, слабое совпадение ${sum('filteredWeak')}`)
+    console.log(`Сходство · снижен вес исходной песни для ${sum('sourceLimited')} записей, уменьшен бонус памяти для ${sum('memoryLimited')}`)
+    console.log(`Возврат к знакомым · серий ${sum('recoveryStarted')}, ослаблений после прослушивания ${sum('recoveryEased')}. С приоритетом в очереди ${sum('recoveryQueued')}, запущено ${sum('recoveryPlayed')}, успешных ${sum('recoveryPositive')}, пропусков ${sum('recoverySkipped')}`)
+    console.log(`Пропуски · обложки ${sum('skipCover')}, кнопки потока ${sum('skipHome')}, очередь ${sum('skipQueue')}, плеер ${sum('skipPlayer')}, клавиатура ${sum('skipShortcut')}, другие ${sum('skipOther')}`)
+    console.log(`Перестановки · успели уйти дальше ${sum('adaptMovedOn')}. Первых запусков из очереди ${sum('adaptAuto')}, успешных ${sum('adaptAutoPositive')}, пропусков ${sum('adaptAutoSkipped')}`)
+  }
   if (rows.some(row => 'adaptPairs' in row)) {
     console.log(`Колесо · быстрых переходов со слабым весом ${sum('wheelSkims')}, без оценки ${sum('wheelNeutral')}. Обычные пропуски · из очереди ${sum('queueSkips')}, остальные ${sum('manualSkips')}`)
     console.log(`Адаптация · пар пропусков ${sum('adaptPairs')}, оставили порядок ${sum('adaptKept')}, предложено перестановок ${sum('adaptProposed')}, подтверждено ${sum('adaptApplied')}`)

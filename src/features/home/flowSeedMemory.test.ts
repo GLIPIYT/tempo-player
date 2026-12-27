@@ -68,4 +68,43 @@ describe('buildSeedMemory', () => {
     expect(memory(['local:seed'])).toBe(0)
     expect(memory(['soundcloud:seed', 'soundcloud:seed'])).toBeCloseTo(memory(['soundcloud:seed']))
   })
+
+  it('transfers evidence only to candidates with matching traits and keeps no-candidate scoring stable', () => {
+    const sourceListen = listen('child', ['soundcloud:seed'], 1)
+    const memory = buildSeedMemory([sourceListen], now)
+    const similar = { ...sourceListen.row, key: 'soundcloud:candidate', title: 'New Song', genre: 'indie rock', seconds: 180 }
+    const mismatch = { ...similar, key: 'soundcloud:other', genre: 'drum and bass', seconds: 480 }
+    expect(memory(['soundcloud:seed'], similar)).toBeGreaterThan(0)
+    expect(memory(['soundcloud:seed'], mismatch)).toBe(0)
+    expect(memory(['soundcloud:seed'], { key: 'soundcloud:unknown', title: '', artist: '', genre: null, seconds: null })).toBe(0)
+    expect(memory(['soundcloud:seed'])).toBeCloseTo(buildSeedMemory([sourceListen], now)(['soundcloud:seed']))
+  })
+
+  it('uses the candidate likeness to separate conflicting successful and skipped recommendations', () => {
+    const liked = listen('liked', ['soundcloud:seed'], 1)
+    const skipped = { ...listen('skipped', ['soundcloud:seed'], -1), row: {
+      ...listen('skipped', ['soundcloud:seed'], -1).row, genre: 'drum and bass', seconds: 480,
+    } }
+    const memory = buildSeedMemory([liked, skipped], now)
+    const indie = { ...liked.row, key: 'soundcloud:candidate', title: 'Second track', genre: 'indie rock', seconds: 180 }
+    const dnb = { ...indie, key: 'soundcloud:candidate-dnb', genre: 'drum and bass', seconds: 480 }
+    expect(memory(['soundcloud:seed'], indie)).toBeGreaterThan(0)
+    expect(memory(['soundcloud:seed'], dnb)).toBeLessThan(0)
+  })
+
+  it('compares local audio when available and treats missing audio as neutral', () => {
+    const evidenceRow = { ...listen('child', ['soundcloud:seed'], 1).row, genre: null, artist: '', tags: [] }
+    const child = { ...listen('child', ['soundcloud:seed'], 1), row: evidenceRow }
+    const candidate = { ...evidenceRow, key: 'soundcloud:candidate', title: 'Different track' }
+    const memory = buildSeedMemory([child], now)
+    const similarRead = (key: string) => key === evidenceRow.key
+      ? { energy: .2, valence: .2, tempo: .4, danceability: .2 }
+      : { energy: .22, valence: .22, tempo: .42, danceability: .22 }
+    const mismatchedRead = (key: string) => key === evidenceRow.key
+      ? { energy: .2, valence: .2, tempo: .4, danceability: .2 }
+      : { energy: .85, valence: .8, tempo: .87, danceability: .9 }
+    expect(memory(['soundcloud:seed'], candidate, similarRead)).toBeGreaterThan(0)
+    expect(memory(['soundcloud:seed'], candidate, mismatchedRead)).toBe(0)
+    expect(memory(['soundcloud:seed'], candidate, () => undefined)).toBe(0)
+  })
 })

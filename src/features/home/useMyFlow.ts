@@ -5,6 +5,7 @@ import type { HomePageData, ScTrack, Track } from '../../types/models'
 import type { HourMix } from '../../utils/hourMixes'
 import { recommendationService } from '../recommendations/service'
 import { flowMode, flowWindow, libraryBatch, libraryPool, makeFlowBatch, sampleFlowLibrary, warmFlowLibrary } from './flowBatch'
+import { eligibleForFlow } from './flowEligibility'
 import { useFlowRotation, useFlowTaste } from './flowFeedback'
 import { usePlayerField } from '../../player/usePlayer'
 import { fromQueue } from './mixOrder'
@@ -90,7 +91,7 @@ export function useMyFlow(hour: HourMix | undefined, picks: Track[], data: HomeP
     // re-ranks the next batch. A dislike must take effect synchronously.
     if (!restored.length && (!historyReady || (data && !library && !batch))) return undefined
     const reuse = batch?.mode === mode && batch.rotation === rotation && (batch.base === base || batch.tracks.length > 0)
-    const preview = reuse ? batch.tracks.filter(track => !feedback.isBlocked(track)) : mode === 0 ? [] : base
+    const preview = reuse ? batch.tracks.filter(track => eligibleForFlow(track, feedback)) : mode === 0 ? [] : base
     const tracks = restored.length ? restored
       : flowWindow(mode >= 0 && originals ? originalPreview(preview, feedback, pool?.recent) : preview, true)
     if (!tracks.length && data && mode >= 0 && !reuse) return undefined

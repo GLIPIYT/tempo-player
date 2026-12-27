@@ -10,7 +10,7 @@ import type { RecommendationFeature } from './types'
 export function familiarReserve(features: Iterable<RecommendationFeature>, feedback: FlowTaste,
   active: readonly FlowCandidate[], groupFor: (key: string) => string,
   available: (track: ScTrack, group: string) => boolean): FlowCandidate[] {
-  if (feedback.discoveryInterval <= 6) return []
+  if (feedback.discoveryInterval <= 6 && !feedback.recovery()) return []
   const groups = new Set(active.map(item => item.group))
   const ids = new Set(active.map(item => item.track.id))
   const byArtist = new Map<string, number>()

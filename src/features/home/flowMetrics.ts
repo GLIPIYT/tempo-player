@@ -4,6 +4,7 @@ import type { ListeningEvent } from '../recommendations/types'
 import type { LikeAdjustment } from '../recommendations/likeSignals'
 import { listeningSignal, wheelSkim } from '../recommendations/listeningSignals'
 import { artistExposure } from './flowOpenness'
+import type { FlowContentReason } from './flowContent'
 
 const events = {
   mbRequests: 0, mbChecks: 0, mbMatches: 0, mbMisses: 0, mbErrors: 0, mbCancelled: 0,
@@ -14,7 +15,15 @@ const events = {
   wheelSkims: 0, wheelNeutral: 0, queueSkips: 0, manualSkips: 0,
   adaptPairs: 0, adaptKept: 0, adaptProposed: 0, adaptApplied: 0, adaptPlayed: 0, adaptPositive: 0, adaptSkipped: 0,
   memoryBoosted: 0, memoryReduced: 0, memoryChangedQueued: 0, memoryChangedPlayed: 0, memoryPositive: 0, memorySkipped: 0,
+  filteredSpeech: 0, filteredKids: 0, filteredLong: 0, filteredShort: 0, filteredWeak: 0,
+  sourceLimited: 0, memoryLimited: 0, recoveryStarted: 0, recoveryQueued: 0,
+  recoveryPlayed: 0, recoveryPositive: 0, recoverySkipped: 0, recoveryEased: 0,
+  adaptMovedOn: 0, adaptAuto: 0, adaptAutoPositive: 0, adaptAutoSkipped: 0,
+  skipCover: 0, skipHome: 0, skipQueue: 0, skipShortcut: 0, skipPlayer: 0, skipOther: 0,
 }
+const exclusions = { speech: 'filteredSpeech', kids: 'filteredKids', long: 'filteredLong', short: 'filteredShort',
+  weak: 'filteredWeak', parent: 'sourceLimited', memory: 'memoryLimited' } as const
+type Navigation = 'skipCover' | 'skipHome' | 'skipQueue' | 'skipShortcut' | 'skipPlayer'
 const tracks = {
   mbCheckedTracks: 0, mbFoundTracks: 0, mbTaggedTracks: 0, mbRecoveredArtists: 0,
   mbRankedTracks: 0, mbRankedQueued: 0, mbRankedPlayed: 0,
@@ -28,7 +37,7 @@ const tracks = {
 type TrackCounter = keyof typeof tracks
 const flags = new Map(Object.keys(tracks).map((name, i) => [name, 1 << i]))
 type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; familiar?: boolean; session?: number
-  memory?: number; memoryChanged?: boolean
+  memory?: number; memoryChanged?: boolean; recovery?: boolean
   linked?: boolean; audio?: 'track' | 'seed'; transition?: boolean; redirected?: boolean; measured?: boolean }
 
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
@@ -57,6 +66,12 @@ export function createFlowMetrics(changed: () => void) {
   const choices = new WeakMap<Track, Impact>()
   const entries = new Map<string, Impact & { sourceId: string }>()
   const promoted = new Set<string>()
+  const commands = new Map<string, { at: number; source: Navigation }>()
+  function navigate(item: UnifiedTrack | null | undefined, source: Navigation) {
+    if (!item?.flowEntry || item.homeMixKey !== 'mix') return
+    commands.set(item.flowEntry, { at: Date.now(), source })
+    if (commands.size > 64) commands.delete(commands.keys().next().value!)
+  }
   function adapted(slot: string) {
     count('adaptApplied')
     promoted.add(slot)
@@ -79,6 +94,11 @@ export function createFlowMetrics(changed: () => void) {
     counts[key]++
     changed()
     return true
+  }
+  // An item can be inspected before and after original lookup, or on every
+  // refill. Report distinct keys per reason, never one exclusion per render.
+  function filtered(reason: FlowContentReason | 'weak' | 'parent' | 'memory', key: string) {
+    if (first('scQueued', 'filter:' + reason + ':' + key)) count(exclusions[reason])
   }
   function choice(track: Track, impact: Impact) {
     choices.set(track, { ...choices.get(track), ...impact })
@@ -103,7 +123,9 @@ export function createFlowMetrics(changed: () => void) {
     // comparison on a later refill; snapshot repeats are not new choices.
     const slot = item.flowEntry
     if (impact?.memoryChanged && first('scQueued', 'memory:' + slot)) count('memoryChangedQueued')
+    if (impact?.recovery && first('scQueued', 'recovery:' + slot)) count('recoveryQueued')
     if (playing && first('scPlayed', 'slot:' + slot)) {
+      if (impact?.recovery) count('recoveryPlayed')
       if (promoted.has(slot)) count('adaptPlayed')
       if (impact?.memoryChanged) count('memoryChangedPlayed')
       if ((impact?.memory ?? 0) > .001) count('memoryBoosted')
@@ -157,21 +179,34 @@ export function createFlowMetrics(changed: () => void) {
     if (!event.finished || (!slot && !event.track.provenance?.recommendationId?.startsWith('flow:'))) return
     const value = listeningSignal(event)
     if (!mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)) return
+    const command = slot ? commands.get(slot) : undefined
+    if (slot) commands.delete(slot)
+    if (value < 0) {
+      const age = (event.endedAt ?? Date.now()) - (command?.at ?? 0)
+      count(event.track.traits?.flowWheel ? 'skipCover'
+        : command && age >= -250 && age < 5000 ? command.source : 'skipOther')
+    }
     if (wheelSkim(event) && value <= 0) count(value ? 'wheelSkims' : 'wheelNeutral')
     else if (value < 0) count(event.startReason === 'queue' ? 'queueSkips' : 'manualSkips')
     // Compare each promoted slot with its first decisive outcome only.
     if (slot && value && first('listensPositive', 'outcome:' + slot)) {
       const impact = entries.get(slot)
+      if (impact?.recovery && impact.sourceId === event.track.sourceId) count(value > 0 ? 'recoveryPositive' : 'recoverySkipped')
       if (impact?.memoryChanged && impact.sourceId === event.track.sourceId) {
         count(value > 0 ? 'memoryPositive' : 'memorySkipped')
       }
       if (promoted.has(slot)) count(value > 0 ? 'adaptPositive' : 'adaptSkipped')
     }
+    if (slot && promoted.has(slot) && (event.startReason === 'queue' || event.startReason === 'autoplay')
+      && first('scPlayed', 'adaptAuto:' + slot)) {
+      count('adaptAuto')
+      if (value) count(value > 0 ? 'adaptAutoPositive' : 'adaptAutoSkipped')
+    }
     if (value && artistExposure(event.track.provenance?.recommendationId) === 'new') {
       count(value < 0 ? 'discoverySkips' : 'discoveryPositive')
     }
   }
-  return { count, mark, choice, stage, observe, listen, cadence, adapted, likeFeedback, snapshot: () => ({ ...counts }) }
+  return { count, mark, filtered, navigate, choice, stage, observe, listen, cadence, adapted, likeFeedback, snapshot: () => ({ ...counts }) }
 }
 
 // Each line contains totals for the session, not a delta. Coalesce bursts

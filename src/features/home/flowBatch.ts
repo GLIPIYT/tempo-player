@@ -16,6 +16,7 @@ import { artistShortlist, artistTrail } from './flowArtists'
 import { trackToUnified } from '../../utils/unified'
 import { buildFlowLanguage, type FlowLanguageMode } from './flowLanguage'
 import { flowMetrics } from './flowMetrics'
+import { eligibleForFlow } from './flowEligibility'
 
 const none: Track[] = []
 // Keep the five upcoming covers on the wheel stable, then consult the
@@ -80,10 +81,10 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
   languageMode: FlowLanguageMode = 'auto') {
   const language = flowLanguageFor(feedback, languageMode)
   const liked = new Set(data.likedTracks.map(track => track.id))
-  const library = data.mixLibrary.filter(track => !feedback.isBlocked(track))
+  const library = data.mixLibrary.filter(track => eligibleForFlow(track, feedback))
   const stored = new Set(library.map(track => track.id))
   const history = [...data.topTracks.map(item => item.track), ...data.likedTracks, ...data.played, ...picks]
-    .filter(track => !feedback.isBlocked(track))
+    .filter(track => eligibleForFlow(track, feedback))
   for (const track of [...library, ...history]) if (feedback.liked.has(sourceKey(track))) liked.add(track.id)
   const available = (track: Track) => track.source === 'local' || stored.has(track.id) || track.fileSize > 0
   const saved = new Set(recommendationService.manualFlowKeys())
@@ -104,7 +105,7 @@ export function libraryPool(data: HomePageData, picks: Track[], feedback = getFl
     && new Set(rotation.map(sourceKey)).size < MIN_STREAM_LIBRARY
   const sound = recommendationService.flowAudioScore(feedback.acousticVotes())
   return { liked, history: history.filter(kept), feedback, local, offline, kept, sparse, rotation, rotationKey, recent, played, artists, sound, language,
-    hour: picks.filter(track => available(track) && !feedback.isBlocked(track)) }
+    hour: picks.filter(track => available(track) && eligibleForFlow(track, feedback)) }
 }
 
 export function queueKey(track: UnifiedTrack) {
@@ -230,7 +231,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   const recent = recentlyQueued(previous)
   const { feedback, language } = pool
   const allowed = (item: FlowCandidate) => !pool.recent(item.track, item.group)
-    && !feedback.isBlocked(item.track, item.group)
+    && eligibleForFlow(item.track, feedback, item.group)
   // Don't reintroduce a just-played recording via a different SC upload.
   let candidates: FlowCandidate[] = recommendationService.getFlowCandidates(feedback, pool.recent)
   // A full page of songs by three artists is still a small pool.
@@ -264,7 +265,7 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     // Don't use a skipped song as the starting point for related music.
     // Unplayed entries further down the queue are not evidence of taste.
     const sources = [...pool.history, ...previous.slice().reverse()]
-      .filter(track => track.source === 'soundcloud' && !feedback.isBlocked(track) && !language.skip(track)
+      .filter(track => track.source === 'soundcloud' && eligibleForFlow(track, feedback) && !language.skip(track)
         && feedback.seedStrength(track) >= 0 && feedback.channelVote(sourceKey(track)) >= 0
         && (!('sourceId' in track) || feedback.seedStrength(track) > 0 || track.flowEntry?.startsWith('first-')))
       .map(track => ({ track, score: feedback.seedStrength(track) + feedback.timeScore(track)
@@ -311,13 +312,13 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     const byId = new Map([...cachedFlowSets().values()].flatMap(page => page.tracks.map(track => [sourceKey(track), track] as const)))
     for (const row of pool.played) {
       const track = byId.get(row.key)
-      if (!track || !directStream(track) || protectedRows(track) || feedback.isBlocked(track)) continue
+      if (!track || !directStream(track) || protectedRows(track) || !eligibleForFlow(track, feedback)) continue
       candidates.push({ track, group: row.key, origins: ['rotation'], seeds: [], affinity: 1 })
       if (candidates.length >= 12) break
     }
   }
   const raw = candidates
-  candidates = resolvePoolOriginals(candidates, allowed)
+  candidates = resolvePoolOriginals(candidates, allowed).filter(item => eligibleForFlow(item.track, feedback, item.group))
   // Keep the starter position and language/mood channel on substitutions.
   if (starter) {
     const directions = new Map(raw.map(item => [item.group, starter.plan.picks.get(item.track.id)]))
@@ -334,10 +335,8 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   // A promoted discovery slot must not override a learned language rejection.
   const preferred = candidates.filter(item => !language.skip(item.track))
   if (preferred.length !== candidates.length) {
-    if (preferred.length || base.length) {
-      flowMetrics.count('languageFiltered', candidates.length - preferred.length)
-      candidates = preferred
-    } else flowMetrics.count('languageFallbacks')
+    flowMetrics.count('languageFiltered', candidates.length - preferred.length)
+    candidates = preferred
   }
   const matches = candidates.length && data.total > data.mixLibrary.length ? await matchLibrary(candidates, data.total) : none
   let preceding = 0
@@ -348,13 +347,26 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
     preceding++
   }
   const spacing = !base.length ? 0 : mode
-  candidates = candidates.map(item => {
+  const withAudio = (item: FlowCandidate) => {
     const key = 'soundcloud:' + item.track.id
-    return { ...item, languageScore: preferred.length ? language.score(item.track) : 0,
+    return { ...item, languageScore: language.score(item.track),
       sound: pool.sound(key), seedSound: pool.sound.viaSeeds(key, item.seeds) }
-  })
-  const ranked = blendFlow(base, [...pool.local, ...pool.history, ...matches.filter(pool.kept)], candidates, pool.liked,
+  }
+  candidates = candidates.map(withAudio)
+  const library = [...pool.local, ...pool.history, ...matches.filter(pool.kept)]
+  let ranked = blendFlow(base, library, candidates, pool.liked,
     spacing, preceding, feedback, starter?.plan, pool.rotationKey, pool.artists, previous, pool.sound.transition)
+  // A large discovery pool can still contain no suitable songs. Retry the
+  // curated sets once, using the same exclusions, history and quality floor.
+  if (!ranked.length && !starting && !base.length && flowSourceIds.length) {
+    const fallback = await starterFlow(feedback, recommendationLanguagePreference(), canRequest, previous, allowed, language)
+    if (fallback) {
+      candidates = resolvePoolOriginals(fallback.candidates, allowed)
+        .filter(item => allowed(item) && !language.skip(item.track)).map(withAudio)
+      ranked = blendFlow([], library, candidates, pool.liked, 0, 0, feedback, fallback.plan,
+        pool.rotationKey, pool.artists, previous, pool.sound.transition)
+    }
+  }
   // A short first batch lets the next refill react after just a few songs.
   const result = !base.length && pool.sparse ? ranked.slice(0, 8) : coldStart ? ranked.slice(0, 12) : ranked
   const chosen = new Set(result.filter(track => track.source === 'soundcloud').map(track => track.externalId))
@@ -369,13 +381,16 @@ export async function makeFlowBatch(data: HomePageData, pool: ReturnType<typeof 
   }
   if (result.length) return result
   // In SC-only mode, use familiar SC tracks if the service has no new picks.
-  const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId)
+  const known = [...pool.history, ...pool.local].filter(track => track.source === 'soundcloud' && track.externalId
+    && !language.skip(track) && (pool.liked.has(track.id) || feedback.seedStrength(track) > 0
+      || (track.playCount > 0 && track.playCount > track.skipCount)))
   const unused = known.filter(track => !pool.recent(track))
   if (unused.length) return flowBase([], unused, pool.liked, feedback, pool.rotationKey, pool.artists, pool.sound, previous, language)
   // Only after exhausting discovery, try the oldest part of the listening
   // window. Never relax the queue exclusion, even for an alternate upload.
   const cooling = recentRecordings(pool.played.slice(-64), previous, recommendationService.flowRecordingGroup)
-  const reserve = (mode === 0 ? known : pool.local).filter(track => !recent.has(sourceKey(track)) && !cooling(track))
+  const reserve = (mode === 0 ? known : pool.local).filter(track =>
+    !language.skip(track) && !recent.has(sourceKey(track)) && !cooling(track))
   const oldest = new Map(pool.played.map((row, i) => [row.key, i]))
   const eligible = reserve.filter(track => oldest.has(sourceKey(track)))
     .sort((a, b) => oldest.get(sourceKey(a))! - oldest.get(sourceKey(b))!)

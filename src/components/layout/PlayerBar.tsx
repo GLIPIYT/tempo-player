@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
+import { flowMetrics } from '../../features/home/flowMetrics'
 import {
   AudioLines, MonitorPlay, Check,
   ChevronDown,
@@ -295,7 +296,10 @@ function PlayerBarContent() {
       </button>
     ),
     next: (
-      <button className="icon-btn" onClick={() => p.next()} aria-label={t('Next track')}>
+      <button className="icon-btn" onClick={() => {
+        flowMetrics.navigate(p.currentTrack, 'skipPlayer')
+        p.next()
+      }} aria-label={t('Next track')}>
         <SkipForward size={17} />
       </button>
     ),
