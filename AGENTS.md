@@ -19,8 +19,8 @@
 
 ## Git workflow
 
-- Work on `dev` and push completed changes to `origin/dev`. This includes fixes, documentation, and beta releases.
-- Update `main` only when the user requests a stable release. Merge the approved changes from `dev` into `main` before publishing that release, then return to `dev` for ongoing work.
+- Work on `dev` and push changes, fixes, and documentation to `origin/dev`.
+- Update `main` only for releases, including beta prereleases. Fast-forward it to the exact approved release tag from `dev` and keep working on `dev`. Never push intermediate changes to `main`. Publishing a beta must leave the latest stable release unchanged.
 - Do not create feature branches or separate Git worktrees. Subagents must use this project checkout and coordinate file ownership.
 
 ## Development preview
