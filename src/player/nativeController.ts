@@ -69,7 +69,8 @@ type AppAudioPreferences = Pick<AppSettings, 'audio' | 'soundcloud' | 'ytdlp'>
 
 type NativeCommand =
   | { op: 'queueTab'; action: 'create' | 'switch' | 'remove' | 'discard' }
-  | { op: 'playAt'; index: number; trackKey: string }
+  | { op: 'playAt'; index: number; trackKey: string; flowWheel?: boolean }
+  | { op: 'swapFlowTail'; cursor: string; first: string; second: string }
   | { op: 'replace'; tracks: UnifiedTrack[]; index: number; play: boolean }
   | { op: 'migrate'; settings: NativeSettingsValues; tracks: UnifiedTrack[]; index: number }
   | { op: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'clear' }
@@ -310,11 +311,11 @@ export class NativePlayerController {
     this.send({ op: 'replace', tracks: queue, index: startIndex, play: true })
   }
 
-  playQueueIndex(index: number): void {
+  playQueueIndex(index: number, flowWheel?: boolean): void {
     const track = this.snapshot.queue[index]
     if (!Number.isInteger(index) || !track) return
     this.cancelContinuation()
-    this.send({ op: 'playAt', index, trackKey: queueKey(track) })
+    this.send({ op: 'playAt', index, trackKey: queueKey(track), flowWheel })
   }
 
   toggle(): Promise<void> {
@@ -421,6 +422,11 @@ export class NativePlayerController {
   extendFlow(tracks: UnifiedTrack[], refresh: boolean): void {
     const cursor = this.snapshot.flowCursor
     if (cursor) this.send({ op: 'extendFlow', cursor, tracks, refresh })
+  }
+
+  swapFlowTail(first: string, second: string): void {
+    const cursor = this.snapshot.flowCursor
+    if (cursor) this.send({ op: 'swapFlowTail', cursor, first, second })
   }
 
   addToQueue(track: UnifiedTrack): void {

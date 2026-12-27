@@ -137,19 +137,27 @@ export class FlowSlot<T> {
   private baseline?: T
   private top = -Infinity
   private raw = -Infinity
+  private withoutMemory?: T
+  private noMemoryScore = -Infinity
   private considered = false
 
-  consider(item: T, tier: number, score: number, adjustment: number) {
+  consider(item: T, tier: number, score: number, adjustment: number, memory = 0) {
     if (tier < this.tier) return
     if (tier > this.tier) {
       this.tier = tier
-      this.top = this.raw = -Infinity
+      this.top = this.raw = this.noMemoryScore = -Infinity
       this.considered = false
     }
     if (adjustment !== 0) this.considered = true
-    if (score > this.raw) { this.raw = score; this.baseline = item }
-    if (score + adjustment > this.top) { this.top = score + adjustment; this.best = item }
+    if (score + adjustment > this.noMemoryScore) {
+      this.noMemoryScore = score + adjustment
+      this.withoutMemory = item
+    }
+    if (score + memory > this.raw) { this.raw = score + memory; this.baseline = item }
+    if (score + memory + adjustment > this.top) { this.top = score + memory + adjustment; this.best = item }
   }
+
+  memoryChanged() { return this.best !== this.withoutMemory }
 
   impact(mood: FlowMood) {
     return { transition: this.considered, redirected: this.best !== this.baseline,

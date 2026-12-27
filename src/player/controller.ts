@@ -445,10 +445,10 @@ export class PlayerController {
     void this.startPlayableFromCurrent()
   }
 
-  playQueueIndex(index: number): void {
+  playQueueIndex(index: number, flowWheel = false): void {
     if (!this.queueCtl.select(index)) return
     this.cancelRadio()
-    this.finishListening('select')
+    this.finishListening('select', flowWheel)
     this.nextStartReason = 'manual'
     this.pendingTrackChangeReason = 'manual'
     this.loadedSourceId = null
@@ -669,6 +669,10 @@ export class PlayerController {
     this.queueCtl.extendFlow(tracks, refresh)
     this.preloadNext()
     this.emit()
+  }
+
+  swapFlowTail(first: string, second: string): void {
+    if (this.queueCtl.swapFlowTail(first, second)) this.emit()
   }
 
   addToQueue(t: UnifiedTrack): void {
@@ -1401,19 +1405,19 @@ export class PlayerController {
     await this.startPlayableFromCurrent()
   }
 
-  private finishSession(id: string | null, reason: ListeningEndReason): void {
+  private finishSession(id: string | null, reason: ListeningEndReason, flowWheel = false): void {
     if (!id) return
     const session = this.listening.get(id)
     if (!session) return
-    const event = session.accumulator.finish(reason)
+    const event = session.accumulator.finish(reason, flowWheel)
     this.listening.delete(id)
     if (this.activeSessionId === id) this.activeSessionId = null
     if (event) this.persistListening(event)
   }
 
-  private finishListening(reason: ListeningEndReason): void {
+  private finishListening(reason: ListeningEndReason, flowWheel = false): void {
     this.engine.samplePlayback()
-    for (const id of this.listening.keys()) this.finishSession(id, reason)
+    for (const id of this.listening.keys()) this.finishSession(id, reason, flowWheel && id === this.activeSessionId)
   }
 
   private checkpointListening(): void {

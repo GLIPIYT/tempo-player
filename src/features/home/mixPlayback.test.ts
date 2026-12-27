@@ -52,6 +52,16 @@ describe('Home mix playback', () => {
     expect(player.playTracks).not.toHaveBeenCalled()
   })
 
+  it('tags a wheel selection only for the active Flow, never the ordinary Next button', () => {
+    const currentTrack = { ...queue[3], homeMixKey: 'mix', flowEntry: 'a' }
+    const next = { ...queue[1], homeMixKey: 'mix', flowEntry: 'b' }
+    player.getSnapshot.mockReturnValue({ queue: [currentTrack, next], currentTrack })
+    const flow = { ...mix, key: 'mix', kind: 'flow' as const }
+    selectMixTrack(flow, tracks, 1, true)
+    selectMixTrack(flow, tracks, 1)
+    expect(player.playQueueIndex.mock.calls).toEqual([[1, true], [1]])
+  })
+
   it('starts a new queue only when the chosen mix is not loaded', () => {
     selectMixTrack({ ...mix, key: 'different' }, tracks, 1)
     expect(player.playTracks).toHaveBeenCalledWith(tracks.map(track => ({ ...track, homeMixKey: 'different' })), 1)

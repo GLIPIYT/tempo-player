@@ -178,7 +178,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
   }
 
   type Pick = { artist: string; key: string; score: number; track: Track; origin: string; id: string; reserve?: boolean
-    seeds: string[]; newArtist: boolean; familiar: boolean; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
+    seeds: string[]; memory: number; newArtist: boolean; familiar: boolean; discovery: boolean; repost: boolean; quality: number; mood: FlowMood }
   const pool = new Map<string, Pick>()
   const groups = new Map<string, string>()
   const copies = new FlowCopies<string>()
@@ -251,7 +251,8 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       && (audio > .08 || branch > .05 || seed > .2 || tasteScore > .18 || genre > .12
         || item.seeds.some(id => feedback.channelVote(id) > .18))
     pool.set(key, { artist: credit, key, score, track, id: sc.id, origin: item.origins[0], reserve: item.reserve,
-      seeds: item.seeds, newArtist, familiar, discovery, repost, quality, mood: transitions.describe(row) })
+      seeds: item.seeds, memory: feedback?.seedMemory(item.seeds) ?? 0,
+      newArtist, familiar, discovery, repost, quality, mood: transitions.describe(row) })
   })
 
   // Keep the relevance threshold and the best version of each recording
@@ -308,7 +309,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
       const score = pick.score + bonus + (familiar ? familiarBonus : 0)
         - (used.has(pick.artist) ? 2 : 0) - discovery.repetition(pick.seeds)
         - (usedSeeds.get(direction?.channel ?? pick.origin) ?? 0) * .65
-      choice.consider(pick, tier, score, transitions.score(pick.mood, baseMoods[i]))
+      choice.consider(pick, tier, score, transitions.score(pick.mood, baseMoods[i]), pick.memory)
     }
     const best = choice.best
     if (!best) { if (pure) break; continue }
@@ -317,7 +318,7 @@ export function blendFlow(base: Track[], library: Track[], candidates: FlowCandi
     if (pure && result.length >= ARTIST_GAP && trail.priority(best.artist) < ARTIST_GAP) break
     if (deferred && !best.repost) flowMetrics.mark('repostDeferred', deferred)
     pool.delete(best.key)
-    flowMetrics.choice(best.track, choice.impact(best.mood))
+    flowMetrics.choice(best.track, { ...choice.impact(best.mood), memory: best.memory, memoryChanged: choice.memoryChanged() })
     transitions.add(best.mood)
     if (starter && best.track.provenance) {
       best.track.provenance.recommendationId = 'flow:starter:' + (starter.position + result.length) + ':' + best.id + ':' + best.track.addedAt

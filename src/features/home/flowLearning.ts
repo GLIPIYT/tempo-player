@@ -1,4 +1,4 @@
-import { DAY, listeningSignal, localDay } from '../recommendations/listeningSignals'
+import { DAY, listeningSignal, localDay, wheelSkim } from '../recommendations/listeningSignals'
 import type { ListeningEvent } from '../recommendations/types'
 import { flowCatalogTags } from './flowCatalog'
 import { flowTags, type FlowVote, type ListeningVote } from './flowTaste'
@@ -12,6 +12,7 @@ export interface FlowListen extends FlowTimeEvent {
   day: number
   until: number
   manual: boolean
+  skim?: boolean
   exposure?: ReturnType<typeof artistExposure>
   playlist?: number
 }
@@ -26,13 +27,14 @@ export function collectListen(history: Map<string, FlowListen>, event: Listening
   const row: FlowVote = {
     key, title: track.title, artist: track.artists.join(', '), seconds: event.durationSec ?? track.durationSec,
     genre: track.traits?.genre ?? null, group: track.provenance?.recordingGroup,
-    seedIds: track.provenance?.seedIds?.slice(0, 2),
+    seedIds: track.provenance?.seedIds?.slice(0, 8),
     tags: flowTags([...(tags ?? []), ...(track.traits?.tags ?? [])]), bpm: track.traits?.bpm ?? undefined,
   }
   history.set(event.id, {
     row, key, at, value, revision: event.revision, day: localDay(at),
     until: Math.min(now, event.endedAt ?? at + event.elapsedSec * 1000),
     manual: event.startReason === 'manual', playlist: event.playlistId,
+    skim: value < 0 && wheelSkim(event),
     exposure: artistExposure(track.provenance?.recommendationId),
   })
   return true

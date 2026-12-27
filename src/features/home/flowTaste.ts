@@ -152,7 +152,8 @@ const affinity = (map: Counts, key: string, prior: number) => {
 
 export type ListeningVote = { row: FlowVote; value: number }
 export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly FlowVote[], listening: Iterable<ListeningVote> = [],
-  artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = [], context?: FlowContext) {
+  artistLikes: readonly FlowArtist[] = [], timeEvents: Iterable<FlowTimeEvent> = [], context?: FlowContext,
+  seedMemory: (seeds: readonly string[]) => number = () => 0) {
   const time = buildFlowTime(timeEvents)
   const preferred = new Set(artistLikes.map(artist => flowArtistName(artist.name)).filter(Boolean))
   const accounts = new Set(artistLikes.flatMap(artist => artist.scId ? [artist.scId] : []))
@@ -309,7 +310,7 @@ export function buildFlowTaste(likes: Iterable<FlowVote>, dislikes: readonly Flo
   }
   return { isBlocked, blockingKey, score, timeScore, contextScore, artistKey, recordingKey, seedStrength, rowFor: timeRow,
     liked, likeWeight, likeMass, blocked, channelVote, positiveCount, artistLikes, acousticVotes, knownArtist, supportedArtist, branchScore,
-    sessionImpact, languageVotes, discoveryInterval: context?.discoveryInterval ?? 6 }
+    sessionImpact, seedMemory, languageVotes, discoveryInterval: context?.discoveryInterval ?? 6 }
 }
 
 export type FlowTaste = ReturnType<typeof buildFlowTaste>

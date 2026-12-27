@@ -57,7 +57,8 @@ export interface RecommendationProvenance {
   selection?: 'manual' | 'queue' | 'autoplay'
 }
 export interface RecommendationTrack {
-  traits?: { genre?: string | null; tags?: string[] | null; bpm?: number | null; version?: string | null }
+  traits?: { genre?: string | null; tags?: string[] | null; bpm?: number | null; version?: string | null
+    flowEntry?: string; flowWheel?: boolean }
   trackKey: string
   source: SourceId
   sourceId: string

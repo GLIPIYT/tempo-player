@@ -274,6 +274,61 @@ impl NativeQueue {
         Ok(())
     }
 
+    /// Swap two generated Flow entries beyond the five generated entries the
+    /// listener can see next. Manual queue additions do not consume that
+    /// visible window. Entry IDs are kept intact so the shuffle base and the
+    /// active ordering continue to refer to the same queue records.
+    pub fn swap_flow_tail(&mut self, first: &str, second: &str) -> bool {
+        if first.trim().is_empty() || second.trim().is_empty() || first == second {
+            return false;
+        }
+        let Some(current_index) = self.index else { return false };
+        if self.items.get(current_index).is_none_or(|entry| entry.track["homeMixKey"] != "mix") {
+            return false;
+        }
+
+        fn generated_key(entry: &QueueEntry) -> Option<&str> {
+            if entry.track["homeMixKey"] != "mix" { return None; }
+            entry.track["flowEntry"].as_str().filter(|key| !key.trim().is_empty())
+        }
+        fn unique_index(entries: &[QueueEntry], matches: impl Fn(&QueueEntry) -> bool) -> Option<usize> {
+            let mut found = entries.iter().enumerate()
+                .filter_map(|(index, entry)| matches(entry).then_some(index));
+            let index = found.next()?;
+            found.next().is_none().then_some(index)
+        }
+        let find = |key: &str| unique_index(&self.items, |entry| generated_key(entry) == Some(key));
+        let (Some(first_index), Some(second_index)) = (find(first), find(second)) else {
+            return false;
+        };
+        let visible_end = self.items.iter().enumerate().skip(current_index + 1)
+            .filter(|(_, entry)| generated_key(entry).is_some())
+            .take(5)
+            .last()
+            .map(|(index, _)| index)
+            .unwrap_or(current_index);
+        if first_index <= visible_end || second_index <= visible_end {
+            return false;
+        }
+
+        let first_entry = &self.items[first_index];
+        let second_entry = &self.items[second_index];
+        if first_entry.track["flowPick"] != second_entry.track["flowPick"]
+            || first_entry.track["flowSpacing"] != second_entry.track["flowSpacing"]
+        {
+            return false;
+        }
+        let base_index = |id: &str| unique_index(&self.base, |entry| entry.id == id);
+        let (Some(base_first), Some(base_second)) = (base_index(&first_entry.id), base_index(&second_entry.id)) else {
+            return false;
+        };
+
+        self.items.swap(first_index, second_index);
+        self.base.swap(base_first, base_second);
+        self.touch();
+        true
+    }
+
     pub fn move_item(&mut self, from: usize, to: usize) {
         let len = self.items.len();
         if from >= len || to >= len || from == to {
@@ -536,6 +591,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn flow_track(entry: &str, pick: bool, spacing: u64) -> Value {
+        json!({
+            "homeMixKey": "mix", "flowEntry": entry, "flowPick": pick,
+            "flowSpacing": spacing, "source": "soundcloud", "sourceId": entry
+        })
+    }
+
     #[test]
     fn artist_spacing_preserves_the_head_manual_tracks_and_source_slots() {
         let mut entries: Vec<_> = ["a", "a", "b", "c", "d", "a"]
@@ -608,5 +670,76 @@ mod tests {
         queue.set_shuffled(false);
         assert_eq!(order(queue.items()), base);
         assert_eq!(queue.current().unwrap().id, target.id);
+    }
+
+    #[test]
+    fn swap_flow_tail_skips_manual_insertions_and_keeps_the_visible_prefix() {
+        let mut queue = NativeQueue::default();
+        let mut tracks = vec![flow_track("current", true, 2)];
+        for index in 0..5 {
+            tracks.push(flow_track(&format!("visible-{index}"), true, 2));
+            if index == 1 {
+                tracks.push(json!({"homeMixKey":"mix", "source":"local", "sourceId":"manual"}));
+            }
+        }
+        tracks.push(flow_track("tail-a", true, 2));
+        tracks.push(flow_track("tail-b", true, 2));
+        queue.replace(tracks, 0).unwrap();
+        let visible_ids = queue.items()[..7].iter().map(|entry| entry.id.clone()).collect::<Vec<_>>();
+        let tail_a_id = queue.items()[7].id.clone();
+        let tail_b_id = queue.items()[8].id.clone();
+        let revision = queue.revision();
+
+        assert!(queue.swap_flow_tail("tail-a", "tail-b"));
+        assert_eq!(queue.items()[..7].iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(), visible_ids);
+        assert_eq!(queue.items()[7].id, tail_b_id);
+        assert_eq!(queue.items()[8].id, tail_a_id);
+        assert!(queue.revision() > revision);
+        let base_a = queue.base.iter().position(|entry| entry.track["flowEntry"] == "tail-a").unwrap();
+        let base_b = queue.base.iter().position(|entry| entry.track["flowEntry"] == "tail-b").unwrap();
+        assert!(base_b < base_a);
+    }
+
+    #[test]
+    fn swap_flow_tail_preserves_unshuffled_order_when_shuffle_is_enabled() {
+        let mut queue = NativeQueue::default();
+        let tracks = (0..12).map(|index| flow_track(&format!("e{index}"), true, 2)).collect();
+        queue.set_shuffled(true);
+        queue.replace(tracks, 0).unwrap();
+        // The two entries can be in either order before shuffling.
+        let current_key = queue.current().unwrap().track["flowEntry"].as_str().unwrap().to_owned();
+        let eligible = queue.items().iter().skip(6).take(2)
+            .map(|entry| entry.track["flowEntry"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let mut expected = queue.base.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>();
+        let first = expected.iter().position(|id| id == &queue.items()[6].id).unwrap();
+        let second = expected.iter().position(|id| id == &queue.items()[7].id).unwrap();
+        expected.swap(first, second);
+        assert!(queue.swap_flow_tail(&eligible[0], &eligible[1]));
+        assert_eq!(queue.current().unwrap().track["flowEntry"], current_key);
+        queue.set_shuffled(false);
+        assert_eq!(queue.items().iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn swap_flow_tail_rejects_invalid_or_ineligible_entries() {
+        let mut queue = NativeQueue::default();
+        let tracks = (0..9).map(|index| flow_track(&format!("e{index}"), true, 2)).collect();
+        queue.replace(tracks, 0).unwrap();
+        assert!(!queue.swap_flow_tail("", "e7"));
+        assert!(!queue.swap_flow_tail("e7", "e7"));
+        assert!(!queue.swap_flow_tail("e1", "e7")); // inside five upcoming generated tracks
+        assert!(!queue.swap_flow_tail("e7", "missing"));
+
+        queue.items[8].track["flowEntry"] = json!("e7");
+        assert!(!queue.swap_flow_tail("e7", "e6")); // ambiguous entry key
+        queue.items[8].track["flowEntry"] = json!("e8");
+        queue.items[8].track["flowPick"] = json!(false);
+        assert!(!queue.swap_flow_tail("e7", "e8"));
+        queue.items[8].track["flowPick"] = json!(true);
+        queue.items[8].track["flowSpacing"] = json!(3);
+        assert!(!queue.swap_flow_tail("e7", "e8"));
+
+        queue.items[0].track["homeMixKey"] = json!("hour");
+        assert!(!queue.swap_flow_tail("e7", "e8"));
     }
 }

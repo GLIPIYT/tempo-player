@@ -17,6 +17,7 @@ import { flowSource, originalFor, originalTail, useFlowOriginals, warmOriginals 
 import { warmFlowCatalog } from './flowCatalog'
 import { flowMetrics, flushFlowMetrics } from './flowMetrics'
 import { spreadShuffledArtists } from './flowArtists'
+import { useAdaptiveFlow } from './useAdaptiveFlow'
 
 async function nextBatch(previous: UnifiedTrack[], mode: number, shuffle: boolean, starterOnly: boolean, refresh: boolean,
   languageMode: FlowLanguageMode) {
@@ -65,6 +66,7 @@ export default function FlowBridge() {
   const hasSuggestions = useSyncExternalStore(recommendationService.subscribe,
     () => recommendationService.getSnapshot().tracks.length > 0)
   const current = queue[index]
+  const adaptRefill = useAdaptiveFlow(queue, index, feedback, mode)
   useFlowCacheRetention(temporaryFlowCache, current?.source === 'soundcloud' ? current.sourceId : null)
   const originals = useFlowOriginals()
   const playing = usePlayerField('isPlaying')
@@ -167,7 +169,7 @@ export default function FlowBridge() {
     const legacy = !checkedLegacy.current && generatedTail && upcoming.length >= FLOW_RESERVE
       && upcoming.every(entry => !entry.provenance?.recommendationId?.startsWith('flow:starter:'))
     const refresh = changed || enrich || legacy
-    if (!refresh && upcoming.length >= FLOW_RESERVE) return
+    if (!refresh && upcoming.length >= (adaptRefill ? 8 : FLOW_RESERVE)) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const stillCurrent = () => {
@@ -212,6 +214,6 @@ export default function FlowBridge() {
       void refill().catch(() => { if (stillCurrent()) later() })
     }, refresh || upcoming.length < 4 || pending.current ? 0 : 100)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current, language, languageMode])
+  }, [queue, index, mode, shuffle, retry, hasSuggestions, feedback, originals, current, language, languageMode, adaptRefill])
   return null
 }

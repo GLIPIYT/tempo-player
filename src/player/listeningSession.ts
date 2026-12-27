@@ -9,6 +9,9 @@ export class ListeningAccumulator {
 
   begin(track: UnifiedTrack, startReason: ListeningStartReason, generation = 0): ListeningEvent {
     const metadata = recommendationTrack(track)
+    if (track.homeMixKey === 'mix' && track.flowEntry) {
+      metadata.traits = { ...metadata.traits, flowEntry: track.flowEntry }
+    }
     this.anchor = null
     this.intervals = []
     this.event = {
@@ -67,10 +70,13 @@ export class ListeningAccumulator {
     return { ...this.event, track: { ...this.event.track } }
   }
 
-  finish(reason: ListeningEndReason): ListeningEvent | null {
+  finish(reason: ListeningEndReason, flowWheel = false): ListeningEvent | null {
     if (!this.event || this.event.finished) return null
     this.event.finished = true
     this.event.endReason = reason
+    if (flowWheel && this.event.track.traits?.flowEntry) {
+      this.event.track = { ...this.event.track, traits: { ...this.event.track.traits, flowWheel: true } }
+    }
     this.event.endedAt = Math.max(this.event.startedAt, Date.now())
     this.event.revision += 1
     this.anchor = null

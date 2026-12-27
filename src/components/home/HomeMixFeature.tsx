@@ -190,14 +190,15 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   }, [mix, preview, current, queue, t, originals, settings.soundcloud.flowMusicBrainz])
 
   const endless = mix?.kind === 'flow' && !!view?.active
-  const pendingNext = useRef<string | null>(null)
+  const pendingNext = useRef<{ entry: string; wheel: boolean } | null>(null)
   useEffect(() => {
     if (!pendingNext.current) return
-    if (!endless || !mix || !view || current?.flowEntry !== pendingNext.current) {
+    if (!endless || !mix || !view || current?.flowEntry !== pendingNext.current.entry) {
       pendingNext.current = null
     } else if (view.index + 1 < view.tracks.length) {
+      const { wheel } = pendingNext.current
       pendingNext.current = null
-      selectMixTrack(mix, view.tracks, view.index + 1)
+      selectMixTrack(mix, view.tracks, view.index + 1, wheel)
     }
   }, [current, endless, mix, view])
 
@@ -209,15 +210,15 @@ export default function HomeMixFeature(props: HomeMixFeatureProps) {
   </button>
 
   function close() { open(null) }
-  const choose = (cursor: number) => {
+  const choose = (cursor: number, wheel = false) => {
     pendingNext.current = null
     if (endless && cursor >= view.tracks.length && view.index === view.tracks.length - 1) {
-      pendingNext.current = current?.flowEntry ?? null
+      pendingNext.current = current?.flowEntry ? { entry: current.flowEntry, wheel } : null
       return
     }
     const index = wrapped(cursor, view.tracks.length)
     if (view.active && index === view.index) void playerController.toggle()
-    else selectMixTrack(mix, view.tracks, index)
+    else selectMixTrack(mix, view.tracks, index, wheel)
   }
   const context = (event: MouseEvent, index: number) => onTrackMenu(event, view.tracks[index], view.tracks, index, mix)
 

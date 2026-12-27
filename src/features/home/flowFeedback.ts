@@ -7,6 +7,7 @@ import { DAY } from '../recommendations/listeningSignals'
 import { adjustedLikes, collectLikePlay, type LikePlay } from '../recommendations/likeSignals'
 import { collectListen, summarizeListens, type FlowListen } from './flowLearning'
 import { flowContext } from './flowContext'
+import { buildSeedMemory } from './flowSeedMemory'
 import { PlaylistLinks } from './flowConnections'
 import { flowCatalogTags } from './flowCatalog'
 import { artistExposure } from './flowOpenness'
@@ -141,7 +142,8 @@ function publish() {
     .sort((a, b) => b.at - a.at)
   const { votes, timed } = summarizeListens(recent.filter(item => item.value !== 0), now)
   taste = buildFlowTaste(likes.values(), dislikes, votes, artistLikes, timed,
-    flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes, adjustments))
+    flowContext(recent, playlists, reactions.values(), now, dislikes, likes.values(), artistLikes, adjustments),
+    buildSeedMemory(recent, now))
   flowMetrics.cadence(taste.discoveryInterval)
   flowMetrics.likeFeedback(adjustments)
   for (const listener of listeners) listener()

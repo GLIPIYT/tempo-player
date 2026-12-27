@@ -29,6 +29,29 @@ const candidate = (track: ScTrack, alternates: ScTrack[] = []) => ({
 })
 
 describe('Local My flow metrics', () => {
+  it('distinguishes confirmed moves, changed winners and actual first outcomes per slot', () => {
+    const stats = createFlowMetrics(() => {})
+    stats.stage(pick, stats.choice({} as Track, { memory: .12, memoryChanged: true }))
+    stats.observe(pick)
+    stats.observe(pick)
+    expect(stats.snapshot()).toMatchObject({ memoryChangedQueued: 1, memoryChangedPlayed: 0, adaptApplied: 0 })
+    stats.adapted(pick.flowEntry!)
+    stats.observe(pick, true)
+    stats.observe(pick, true)
+    const play = { id: 'listened', finished: true, endReason: 'end', durationSec: 180, elapsedSec: 161, coveredSec: 161,
+      track: { sourceId: pick.sourceId, traits: { flowEntry: pick.flowEntry } } } as ListeningEvent
+    stats.listen(play)
+    stats.listen(play)
+    stats.listen({ ...play, id: 'again', endReason: 'next', elapsedSec: 5, coveredSec: 5 })
+    const skim = { ...play, id: 'skim', endReason: 'select' as const, elapsedSec: 5, coveredSec: 5,
+      track: { ...play.track, traits: { flowEntry: 'other-slot', flowWheel: true } } }
+    stats.listen(skim)
+    stats.listen({ ...skim, id: 'tap', elapsedSec: 1, coveredSec: 1 })
+    expect(stats.snapshot()).toMatchObject({ memoryChangedPlayed: 1, memoryBoosted: 1, memoryPositive: 1, memorySkipped: 0,
+      adaptApplied: 1, adaptPlayed: 1, adaptPositive: 1, adaptSkipped: 0, wheelSkims: 1, wheelNeutral: 1 })
+    expect(JSON.stringify(stats.snapshot())).not.toContain('other-slot')
+  })
+
   it('distinguishes reserve tracks from familiar priority after queue restoration and reports current like adjustments', () => {
     const stats = createFlowMetrics(() => {})
     const restored = { ...pick, provenance: { origin: 'home' as const, recommendationId: 'flow:starter:2:512:1:reserve:known' } }

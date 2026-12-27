@@ -72,6 +72,23 @@ const COUNTER_KEYS: &[&str] = &[
     "transitionPlayed",
     "transitionChanged",
     "transitionAudioPlayed",
+    "wheelSkims",
+    "wheelNeutral",
+    "queueSkips",
+    "manualSkips",
+    "adaptPairs",
+    "adaptKept",
+    "adaptProposed",
+    "adaptApplied",
+    "adaptPlayed",
+    "adaptPositive",
+    "adaptSkipped",
+    "memoryBoosted",
+    "memoryReduced",
+    "memoryChangedQueued",
+    "memoryChangedPlayed",
+    "memoryPositive",
+    "memorySkipped",
 ];
 static LOG_WRITE: Mutex<()> = Mutex::new(());
 

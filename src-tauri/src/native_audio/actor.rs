@@ -880,7 +880,9 @@ impl Actor {
                         return Ok(());
                     };
                     self.invalidate_continuation();
-                    self.finish_session("select");
+                    let wheel = command.get("flowWheel").and_then(Value::as_bool) == Some(true)
+                        && entry.track["homeMixKey"] == "mix";
+                    self.finish_session(if wheel { "flow-wheel" } else { "select" });
                     self.pending_track_change_reason = Some("manual".into());
                     self.last_position = 0.0;
                     self.load_attempts = 0;
@@ -952,6 +954,19 @@ impl Actor {
                     persist = !self.persisted.initialized || previous != self.persisted.settings;
                     self.persisted.initialized = true;
                     changed = true;
+                    Ok(())
+                }
+                "swapFlowTail" => {
+                    if self.recap.locked() || self.persisted.queue.flow_cursor().as_deref()
+                        != Some(command["cursor"].as_str().ok_or("missing flow cursor")?) {
+                        return Ok(());
+                    }
+                    let first = command["first"].as_str().ok_or("missing first flow entry")?;
+                    let second = command["second"].as_str().ok_or("missing second flow entry")?;
+                    if self.persisted.queue.swap_flow_tail(first, second) {
+                        changed = true;
+                        persist = true;
+                    }
                     Ok(())
                 }
                 "extendFlow" => {
@@ -1148,6 +1163,15 @@ impl Actor {
                     {
                         if let Some(playlist_id) = current.get("listeningPlaylistId") {
                             track["listeningPlaylistId"] = playlist_id.clone();
+                        }
+                        // Library edits can replace the metadata during a play.
+                        // Keep the original queue slot and recommendation source.
+                        if current["homeMixKey"] == "mix" {
+                            for key in ["homeMixKey", "flowEntry", "flowPick", "flowSpacing", "flowArtist", "provenance"] {
+                                if let Some(value) = current.get(key) {
+                                    track[key] = value.clone();
+                                }
+                            }
                         }
                         self.active_track = Some(track.clone());
                         let _ = self.listening.update_metadata(&track);
@@ -2441,7 +2465,7 @@ impl Actor {
         if let Some(event) = self.listening.finish(reason) {
             self.listening_writer.record(event);
         }
-        self.finish_fading_session(reason);
+        self.finish_fading_session(if reason == "flow-wheel" { "select" } else { reason });
     }
 
     fn listening_generation(&self) -> i64 {

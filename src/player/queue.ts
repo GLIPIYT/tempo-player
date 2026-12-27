@@ -166,6 +166,34 @@ export class QueueController {
     for (const track of tracks) this.append(track)
   }
 
+  swapFlowTail(first: string, second: string): boolean {
+    if (!first || !second || first === second || this.current()?.homeMixKey !== 'mix') return false
+    let visible = 5, a = -1, b = -1
+    for (let i = 0; i < this.items.length; i++) {
+      const entry = this.items[i]
+      if (entry.homeMixKey !== 'mix' || !entry.flowEntry) continue
+      const protectedSlot = i <= this.index || visible-- > 0
+      if (entry.flowEntry === first) {
+        if (protectedSlot || a >= 0) return false
+        a = i
+      } else if (entry.flowEntry === second) {
+        if (protectedSlot || b >= 0) return false
+        b = i
+      }
+    }
+    if (a < 0 || b < 0) return false
+    const left = this.items[a], right = this.items[b]
+    if (left.flowPick !== right.flowPick || left.flowSpacing !== right.flowSpacing) return false
+    const x = this.base.indexOf(left), y = this.base.indexOf(right)
+    if (x < 0 || y < 0) return false
+    this.items[a] = right
+    this.items[b] = left
+    this.base[x] = right
+    this.base[y] = left
+    this.invalidateSnapshot()
+    return true
+  }
+
   append(t: UnifiedTrack): void {
     this.invalidateSnapshot()
     this.base.push(t)

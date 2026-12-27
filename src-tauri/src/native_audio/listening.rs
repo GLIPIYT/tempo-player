@@ -155,7 +155,14 @@ impl ListeningAccumulator {
             return None;
         }
         active.event.revision += 1;
-        active.event.end_reason = Some(valid_end_reason(reason).to_string());
+        // Keep the stored reason compatible with older versions on rollback.
+        let wheel = reason == "flow-wheel";
+        if wheel {
+            if let Some(traits) = active.event.track.traits.as_mut().filter(|t| t.get("flowEntry").is_some()) {
+                traits["flowWheel"] = Value::Bool(true);
+            }
+        }
+        active.event.end_reason = Some(valid_end_reason(if wheel { "select" } else { reason }).to_string());
         active.event.ended_at = Some(now_ms().max(active.event.started_at));
         active.event.finished = true;
         active.anchor = None;
@@ -202,8 +209,15 @@ fn recommendation_track(track: &TrackPayload) -> Result<RecommendationTrack, Str
         .get("provenance")
         .cloned()
         .and_then(|value| serde_json::from_value::<Provenance>(value).ok());
+    let mut traits = track.0.get("traits").cloned().filter(Value::is_object);
+    if track.string("homeMixKey") == Some("mix") {
+        if let Some(entry) = track.string("flowEntry").filter(|s| !s.is_empty() && s.len() <= 96) {
+            let data = traits.get_or_insert_with(|| Value::Object(Default::default()));
+            data["flowEntry"] = Value::String(entry.to_string());
+        }
+    }
     Ok(RecommendationTrack {
-        traits: track.0.get("traits").cloned().filter(Value::is_object),
+        traits,
         track_key,
         source,
         source_id,
@@ -386,6 +400,34 @@ fn run_writer(db: std::sync::Arc<Db>, receiver: Receiver<WriterMessage>, app: ta
                 let _ = ack.send(last_error.take().map_or(Ok(()), Err));
             }
             WriterMessage::Stop => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wheel_gestures_keep_compatible_end_reason_and_only_tag_the_playing_flow_slot() {
+        for (mix, reason, tagged) in [
+            ("mix", "flow-wheel", true),
+            ("mix", "select", false),
+            ("hour", "flow-wheel", false),
+        ] {
+            let track = serde_json::json!({
+                "source": "local", "sourceId": "24", "dbId": 24, "durationSec": 160,
+                "homeMixKey": mix, "flowEntry": "slot", "traits": { "genre": "indie" }
+            });
+            let mut session = ListeningAccumulator::default();
+            session.begin(&track, "queue", 1).unwrap();
+            session.active.as_mut().unwrap().event.elapsed_sec = 3.0;
+            let event = session.finish(reason).unwrap();
+            assert_eq!(event.end_reason.as_deref(), Some("select"));
+            let traits = event.track.traits.unwrap();
+            assert_eq!(traits["genre"], "indie");
+            assert_eq!(traits["flowEntry"].as_str(), (mix == "mix").then_some("slot"));
+            assert_eq!(traits["flowWheel"].as_bool(), tagged.then_some(true));
         }
     }
 }

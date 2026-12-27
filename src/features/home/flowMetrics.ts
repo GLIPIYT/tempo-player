@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type { Track, UnifiedTrack } from '../../types/models'
 import type { ListeningEvent } from '../recommendations/types'
 import type { LikeAdjustment } from '../recommendations/likeSignals'
-import { listeningSignal } from '../recommendations/listeningSignals'
+import { listeningSignal, wheelSkim } from '../recommendations/listeningSignals'
 import { artistExposure } from './flowOpenness'
 
 const events = {
@@ -11,6 +11,9 @@ const events = {
   scSearches: 0, scSearchErrors: 0, discoverySkips: 0, discoveryPositive: 0, discoveryDislikes: 0,
   familiarPriorityPlayed: 0, untrackedPicksPlayed: 0, reserveQueued: 0, reservePlayed: 0,
   indexHits: 0, indexAdded: 0, indexMissing: 0, languageFiltered: 0, languageFallbacks: 0,
+  wheelSkims: 0, wheelNeutral: 0, queueSkips: 0, manualSkips: 0,
+  adaptPairs: 0, adaptKept: 0, adaptProposed: 0, adaptApplied: 0, adaptPlayed: 0, adaptPositive: 0, adaptSkipped: 0,
+  memoryBoosted: 0, memoryReduced: 0, memoryChangedQueued: 0, memoryChangedPlayed: 0, memoryPositive: 0, memorySkipped: 0,
 }
 const tracks = {
   mbCheckedTracks: 0, mbFoundTracks: 0, mbTaggedTracks: 0, mbRecoveredArtists: 0,
@@ -25,6 +28,7 @@ const tracks = {
 type TrackCounter = keyof typeof tracks
 const flags = new Map(Object.keys(tracks).map((name, i) => [name, 1 << i]))
 type Impact = { replacedId?: string; ranked?: boolean; discovery?: boolean; familiar?: boolean; session?: number
+  memory?: number; memoryChanged?: boolean
   linked?: boolean; audio?: 'track' | 'seed'; transition?: boolean; redirected?: boolean; measured?: boolean }
 
 // Keep track IDs in memory only. Repeated renders, restored queues and cache
@@ -52,6 +56,12 @@ export function createFlowMetrics(changed: () => void) {
   const seen = new Map<string, number>()
   const choices = new WeakMap<Track, Impact>()
   const entries = new Map<string, Impact & { sourceId: string }>()
+  const promoted = new Set<string>()
+  function adapted(slot: string) {
+    count('adaptApplied')
+    promoted.add(slot)
+    if (promoted.size > 256) promoted.delete(promoted.values().next().value!)
+  }
   function count(key: keyof typeof events, amount = 1) {
     counts[key] += amount
     changed()
@@ -89,6 +99,16 @@ export function createFlowMetrics(changed: () => void) {
     const id = item.sourceId
     const staged = entries.get(item.flowEntry)
     const impact = staged?.sourceId === id ? staged : undefined
+    // Count slots here, not track IDs. The same song can win a different
+    // comparison on a later refill; snapshot repeats are not new choices.
+    const slot = item.flowEntry
+    if (impact?.memoryChanged && first('scQueued', 'memory:' + slot)) count('memoryChangedQueued')
+    if (playing && first('scPlayed', 'slot:' + slot)) {
+      if (promoted.has(slot)) count('adaptPlayed')
+      if (impact?.memoryChanged) count('memoryChangedPlayed')
+      if ((impact?.memory ?? 0) > .001) count('memoryBoosted')
+      if ((impact?.memory ?? 0) < -.001) count('memoryReduced')
+    }
     if (item.flowPick && item.source === 'soundcloud') {
       const source = item.provenance?.recommendationId
       const reserve = source?.startsWith('flow:') && source.includes(':reserve:')
@@ -133,14 +153,25 @@ export function createFlowMetrics(changed: () => void) {
   }
   // Only live, final playback events. Hydrating the history is not another play.
   function listen(event: ListeningEvent) {
-    if (!event.finished || !event.track.provenance?.recommendationId?.startsWith('flow:')) return
+    const slot = event.track.traits?.flowEntry
+    if (!event.finished || (!slot && !event.track.provenance?.recommendationId?.startsWith('flow:'))) return
     const value = listeningSignal(event)
-    const first = mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)
-    if (first && value && artistExposure(event.track.provenance.recommendationId) === 'new') {
+    if (!mark(value > 0 ? 'listensPositive' : value < 0 ? 'skipsLearning' : 'listensNeutral', 'event:' + event.id)) return
+    if (wheelSkim(event) && value <= 0) count(value ? 'wheelSkims' : 'wheelNeutral')
+    else if (value < 0) count(event.startReason === 'queue' ? 'queueSkips' : 'manualSkips')
+    // Compare each promoted slot with its first decisive outcome only.
+    if (slot && value && first('listensPositive', 'outcome:' + slot)) {
+      const impact = entries.get(slot)
+      if (impact?.memoryChanged && impact.sourceId === event.track.sourceId) {
+        count(value > 0 ? 'memoryPositive' : 'memorySkipped')
+      }
+      if (promoted.has(slot)) count(value > 0 ? 'adaptPositive' : 'adaptSkipped')
+    }
+    if (value && artistExposure(event.track.provenance?.recommendationId) === 'new') {
       count(value < 0 ? 'discoverySkips' : 'discoveryPositive')
     }
   }
-  return { count, mark, choice, stage, observe, listen, cadence, likeFeedback, snapshot: () => ({ ...counts }) }
+  return { count, mark, choice, stage, observe, listen, cadence, adapted, likeFeedback, snapshot: () => ({ ...counts }) }
 }
 
 // Each line contains totals for the session, not a delta. Coalesce bursts

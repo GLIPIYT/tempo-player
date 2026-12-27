@@ -2,6 +2,13 @@ import type { ListeningEvent } from './types'
 
 export const DAY = 86_400_000
 
+// Only a selection made through the cover wheel is a skim. Neither a manual
+// start nor a generic "select" end tells us what control was used.
+export function wheelSkim(event: ListeningEvent) {
+  return event.endReason === 'select' && !!event.track.traits?.flowEntry
+    && event.track.traits.flowWheel === true && event.elapsedSec < 12
+}
+
 export function localDay(at: number) {
   const date = new Date(at)
   return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate()
@@ -17,7 +24,9 @@ export function listeningSignal(event: ListeningEvent) {
     || event.elapsedSec < 1.5 || !Number.isFinite(event.coveredSec) || event.coveredSec < 0) return 0
   const share = Math.min(1, event.coveredSec / duration)
   if (share >= .65) return .12 + .28 * ((share - .65) / .35)
-  return skipped && share < .45 ? -.48 * (1 - share / .45) : 0
+  if (!skipped || share >= .45) return 0
+  // Apply once, before the signal fans out to artist, taste and seed history.
+  return -.48 * (1 - share / .45) * (wheelSkim(event) ? .25 : 1)
 }
 
 // Only repeated early exits on different days can suppress a discovery.
@@ -33,7 +42,7 @@ export function skipStreaks(events: Iterable<ListeningEvent>, group: (key: strin
     if (seen.has(event.id)) continue
     seen.add(event.id)
     const value = listeningSignal(event)
-    if (!value) continue
+    if (!value || (value < 0 && wheelSkim(event))) continue
     const key = group(event.trackKey)
     if (recovered.has(key)) continue
     if (value > 0) {

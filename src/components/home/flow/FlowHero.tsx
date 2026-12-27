@@ -14,7 +14,7 @@ type Props = WheelOptions & {
   index: number
   playing: boolean
   motion: boolean
-  choose: (index: number) => void
+  choose: (index: number, wheel?: boolean) => void
   shuffle: () => void
   open: (dialog: 'mixes' | 'songs') => void
   onMixMenu?: (event: MouseEvent) => void
@@ -90,7 +90,7 @@ export default function FlowHero({ like, dislike, mix, index, motion, playing, c
         <p title={mix.subtitle}>{mix.subtitle}</p>
       </header>
       {size > 0 ? <CoverWheel key={`wheel:${mix.key ?? mix.title}`} songs={mix.songs}
-        index={index} visible={visible} playing={playing} choose={choose} onTint={setCoverTint} t={t}
+        index={index} visible={visible} playing={playing} choose={i => choose(i, true)} onTint={setCoverTint} t={t}
         Artwork={Artwork} onTrackMenu={onTrackMenu} onArtist={onArtist} endless={endless} />
         : <p className="flow-empty">{t(mix.key === 'mix' ? 'No flow tracks yet. Add music or change your flow settings.' : 'No tracks match this rule. Try widening the filters.')}</p>}
       <div className="flow-foot">

@@ -53,7 +53,7 @@ for (const path of paths) {
   console.log(`Перезаливы · найдено оригиналов ${sum('originalsFound')}, заменено в очереди ${sum('originalsReplaced')}, заиграли ${sum('originalsPlayed')}, только ссылка при воспроизведении ${sum('originalsLinkOnly')}`)
   console.log(`Из них с помощью MusicBrainz · найдено ${sum('mbAssistedFound')}, заменено ${sum('mbAssistedReplaced')}`)
   if (rows.some(row => 'soundScored' in row)) {
-    console.log(`Завершённые прослушивания рекомендаций · положительных ${sum('listensPositive')}, пропусков с влиянием на вкус ${sum('skipsLearning')}, нейтральных ${sum('listensNeutral')}`)
+    console.log(`Завершённые прослушивания в потоке · положительных ${sum('listensPositive')}, пропусков с влиянием на вкус ${sum('skipsLearning')}, нейтральных ${sum('listensNeutral')}`)
     console.log(`Краткая память · среди заигравших треков получили прибавку ${sum('sessionPositivePlayed')}, штраф ${sum('sessionNegativePlayed')}, бонус за связи ${sum('connectionsPlayed')}`)
     console.log(`Звучание · оценка по аудио изменилась у ${sum('soundScored')}, из них играли ${sum('soundPlayed')}. По звучанию исходного трека в подборе · ${sum('soundSeedPlayed')}`)
     console.log(`Открытия · в очереди ${sum('discoveryQueued')}, играли ${sum('discoveryPlayed')}`)
@@ -77,6 +77,12 @@ for (const path of paths) {
   }
   if (rows.some(row => 'transitionPlayed' in row)) {
     console.log(`Переходы · играло после подбора по настроению ${sum('transitionPlayed')}, из них с аудиоанализом ${sum('transitionAudioPlayed')}. Подбор изменил выбор трека ${sum('transitionChanged')} раз`)
+  }
+  if (rows.some(row => 'adaptPairs' in row)) {
+    console.log(`Колесо · быстрых переходов со слабым весом ${sum('wheelSkims')}, без оценки ${sum('wheelNeutral')}. Обычные пропуски · из очереди ${sum('queueSkips')}, остальные ${sum('manualSkips')}`)
+    console.log(`Адаптация · пар пропусков ${sum('adaptPairs')}, оставили порядок ${sum('adaptKept')}, предложено перестановок ${sum('adaptProposed')}, подтверждено ${sum('adaptApplied')}`)
+    console.log(`Поднятые в очереди · запущено позиций ${sum('adaptPlayed')}, успешных прослушиваний ${sum('adaptPositive')}, пропусков ${sum('adaptSkipped')}`)
+    console.log(`Память источников · сыграло с бонусом ${sum('memoryBoosted')}, со штрафом ${sum('memoryReduced')}. Поменялся выбор в ${sum('memoryChangedQueued')} позициях, запущено ${sum('memoryChangedPlayed')}, успешных прослушиваний ${sum('memoryPositive')}, пропусков ${sum('memorySkipped')}`)
   }
   printed = true
 }

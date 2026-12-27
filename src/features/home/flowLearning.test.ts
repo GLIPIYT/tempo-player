@@ -39,6 +39,23 @@ describe('Listening memory in My flow', () => {
   })
   afterEach(() => { vi.useRealTimers() })
 
+  it('rebuilds seed preferences from listening history once and drops them on a history reset', async () => {
+    const event = play(first, now - 20 * minute)
+    event.trackKey = event.track.trackKey = 'soundcloud:579'
+    event.track.source = 'soundcloud'
+    event.track.sourceId = '579'
+    event.track.provenance = { origin: 'home', recommendationId: 'flow:579:known', seedIds: ['soundcloud:23'] }
+    learnFlowListening([event])
+    const bonus = getFlowTaste().seedMemory(['soundcloud:23'])
+    expect(bonus).toBeGreaterThan(0)
+    learnFlowListening([event], await prepareFlowPlaylists([]), generation)
+    expect(getFlowTaste().seedMemory(['soundcloud:23'])).toBeCloseTo(bonus)
+    resetFlowListening()
+    expect(getFlowTaste().seedMemory(['soundcloud:23'])).toBe(0)
+    learnFlowListening([event])
+    expect(getFlowTaste().seedMemory(['soundcloud:23'])).toBe(0)
+  })
+
   it('keeps a like made just before playback but softens it even if the skip finishes before the like is saved', () => {
     const at = now - 6 * minute
     const event = play(first, at, .524, { endReason: 'select' })

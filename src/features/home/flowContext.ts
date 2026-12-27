@@ -78,7 +78,7 @@ export function flowContext(listens: readonly FlowListen[], playlists: PlaylistL
     selection.add(key)
     // Only inferred skips participate. Explicit reactions and longer plays
     // end the run, including when the latest click was a dislike.
-    if ('revision' in item && item.value < 0 && item.until - item.at <= 12_000) {
+    if ('revision' in item && !item.skim && item.value < 0 && item.until - item.at <= 12_000) {
       streak.push(row)
       if (streak.length === 3) streak.forEach(entry => skimmed.add(entry))
       else if (streak.length > 3) skimmed.add(row)

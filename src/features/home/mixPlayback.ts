@@ -26,7 +26,7 @@ export function startMyFlow(mix: HourMix | null | undefined) {
   return true
 }
 
-export function selectMixTrack(mix: HourMix, tracks: Track[], index: number) {
+export function selectMixTrack(mix: HourMix, tracks: Track[], index: number, wheel = false) {
   const track = tracks[index]
   if (!track) return
   // The wheel omits manual additions. Its index can differ from both the
@@ -34,7 +34,11 @@ export function selectMixTrack(mix: HourMix, tracks: Track[], index: number) {
   const snapshot = playerController.getSnapshot()
   const position = snapshot.currentTrack?.homeMixKey === mix.key
     ? mixQueueIndex(snapshot.queue, mix.key, track) : -1
-  if (position >= 0) { playerController.playQueueIndex(position); return }
+  if (position >= 0) {
+    if (wheel && mix.key === 'mix') playerController.playQueueIndex(position, true)
+    else playerController.playQueueIndex(position)
+    return
+  }
   // With global shuffle enabled the preview has already been shuffled.
   // Send its permutation along with the canonical tracks so the first press
   // doesn't randomize the arc twice. Toggling shuffle off restores the mix.
