@@ -123,7 +123,7 @@
 .tempo-updates .tagline .beta { padding:1px 8px; border:1px solid var(--stroke) }
 .tempo-updates .headline h2 { margin:6px 0 0; font-size:clamp(28px,3vw,36px); letter-spacing:-1.35px; line-height:1.22; font-weight:720 }
 .tempo-updates .headline p { font-size:14px; font-weight:500; color:var(--soft); margin-top:3px }
-.tempo-updates .pulse { position:absolute; top:50%; right:-1%; width:48%; transform:translateY(-50%); overflow:visible; z-index:-1; filter:drop-shadow(0 1px 10px #8967cd44) }
+.tempo-updates .pulse { pointer-events:none; position:absolute; top:50%; right:-1%; width:48%; transform:translateY(-50%); overflow:visible; z-index:-1; filter:drop-shadow(0 1px 10px #8967cd44) }
 
 .tempo-updates .notes-bar { padding:0 30px; gap:14px }
 .tempo-updates .notes-bar strong { font-size:16px; font-weight:650; letter-spacing:-.2px }

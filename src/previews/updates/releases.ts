@@ -7,7 +7,7 @@ const files = import.meta.glob<string>('../../../docs/releases/v1.*.md', {
 })
 
 const versions = [
-  '1.7.0-beta2', '1.7.0-beta', '1.6.3', '1.6.2', '1.6.1', '1.6.0',
+  '1.7.0-beta3', '1.7.0-beta2', '1.7.0-beta', '1.6.3', '1.6.2', '1.6.1', '1.6.0',
   '1.5.1', '1.5.0', '1.4.2', '1.4.1', '1.4.0',
 ]
 export const releases: ReleaseInfo[] = versions.map(version => ({

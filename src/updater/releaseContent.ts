@@ -5,6 +5,7 @@ import type { Lang } from '../i18n'
 // Several published titles are just the tag. Give those the same short
 // descriptions as in the mockup without bundling the changelog history.
 const summaries: Record<string, [string, string]> = {
+  '1.7.0-beta3': ['Мой поток, поиск и откат', 'My Flow, search and rollback'],
   '1.7.0-beta2': ['Поток в ритме дня', 'My Flow adapts to your day'],
   '1.7.0-beta': ['Мой поток и новые плееры', 'My Flow and new player layouts'],
   '1.6.3': ['Бета-версии в списке', 'Beta releases in the update menu'],

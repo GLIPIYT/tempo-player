@@ -92,6 +92,52 @@ fn restores_preferences_only_on_return_and_preserves_old_build_activity() {
 }
 
 #[test]
+fn beta3_receipt_survives_an_intermediate_stable_install() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let db = seed(root);
+    let dir = prepare(root, "1.7.0-beta3", "1.6.2", &prefs())
+        .unwrap()
+        .keep();
+    drop(db);
+
+    // Older builds open tempo.db directly and do not read rollback receipts.
+    let path = root.join("tempo.db");
+    let older = Db::open_at(&path).unwrap();
+    let track = older
+        .upsert_sc_track("19", "New like", "B", 152_000, None)
+        .unwrap();
+    older.like_track(track).unwrap();
+    drop(older);
+    let stable = Db::open_at(&path).unwrap();
+    let list = stable.create_playlist("On 1.6.3").unwrap();
+    stable.playlist_add_track(list.id, track).unwrap();
+    stable.set_app_setting("sc_cache_limit_bytes", "666").unwrap();
+    drop(stable);
+
+    for version in ["1.6.2", "1.6.3", "1.7.0-beta2"] {
+        assert!(eligible(root, version).unwrap().is_empty());
+    }
+    let (returned, pending) = open_profile(root, "1.7.0-beta3").unwrap();
+    let receipt = pending.settings().unwrap().unwrap();
+    assert_eq!(receipt.source_version, "1.7.0-beta3");
+    assert!(!receipt.database_recovered);
+    assert_eq!(receipt.preferences, prefs());
+    assert_eq!(returned.list_liked_track_ids().unwrap().len(), 2);
+    assert_eq!(returned.get_playlist_tracks(list.id).unwrap().len(), 1);
+    assert_eq!(
+        returned
+            .get_app_setting("sc_cache_limit_bytes")
+            .unwrap()
+            .unwrap(),
+        "123"
+    );
+    assert!(dir.join("pending").exists());
+    pending.acknowledge().unwrap();
+    assert!(eligible(root, "1.7.0-beta3").unwrap().is_empty());
+}
+
+#[test]
 fn only_missing_reset_or_corrupt_libraries_are_replaced() {
     for case in ["deleted", "reset", "damaged", "emptied"] {
         let temp = tempfile::tempdir().unwrap();
